@@ -92,11 +92,8 @@ struct MessageDetailsView: View {
 
                         if !message.isUser {
                             assistantGenerationSection
-                            if message.generationRounds.isEmpty {
-                                assistantTimingSection
-                            } else {
-                                generationRoundsSection
-                            }
+                            assistantTimingSection
+                            generationRoundsSection
                             toolTraceSection
                         }
                     }
@@ -139,7 +136,9 @@ struct MessageDetailsView: View {
             detailRow("MESSAGE_PARENT_ID", fieldKey: "parentMessageID", source: .local) { valueCode(formatUUID(message.parentMessage?.id)) }
             detailRow("MESSAGE_CHILDREN", fieldKey: "childMessages.count", source: .local) { valueText("\(message.childMessages.count)") }
 
-            if !message.childMessages.isEmpty {
+            if message.childMessages.isEmpty {
+                detailRow("MESSAGE_CHILD_IDS", fieldKey: "childMessages[].id") { valueCode(nil) }
+            } else {
                 DisclosureGroup {
                     valueCode(message.childMessages.map(\.id.uuidString).joined(separator: "\n"))
                 } label: {
@@ -163,7 +162,7 @@ struct MessageDetailsView: View {
         sectionBox("COMMON_CONTENT", systemImage: "doc.text") {
             detailRow("MESSAGE_CHARACTER_COUNT", fieldKey: "characterCount", source: .local) { valueText("\(resolvedCharacterCount)") }
             detailRow("CHAT_IMAGE_ATTACHMENTS", fieldKey: "imageAttachments.count", source: .local) { valueText("\(message.imageAttachments.count)") }
-            if !message.assistantSegments.isEmpty {
+            if !message.isUser || !message.assistantSegments.isEmpty {
                 detailRow("MESSAGE_ASSISTANT_SEGMENTS", fieldKey: "assistantSegments", source: .local) {
                     valueCode(formatAssistantSegments(message.assistantSegments))
                 }
@@ -197,6 +196,9 @@ struct MessageDetailsView: View {
     @ViewBuilder
     private var generationRoundsSection: some View {
         sectionBox("MESSAGE_REQUEST_METADATA", systemImage: "chart.xyaxis.line") {
+            if message.generationRounds.isEmpty {
+                generationRoundDetails(nil)
+            }
             ForEach(Array(message.generationRounds.enumerated()), id: \.element.id) { index, round in
                 DisclosureGroup {
                     generationRoundDetails(round)
@@ -210,17 +212,15 @@ struct MessageDetailsView: View {
     }
 
     @ViewBuilder
-    private func generationRoundDetails(_ round: ChatGenerationRound) -> some View {
+    private func generationRoundDetails(_ round: ChatGenerationRound?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            detailRow("MODEL_IDENTIFIER", fieldKey: "requestedModel", source: .local) { valueCode(round.requestedModel) }
-            if let model = round.providerModel {
-                detailRow("MODEL_PROVIDER_MODEL", fieldKey: "model", source: .provider) { valueCode(model) }
-            }
-            detailRow("MESSAGE_REQUEST_ID", fieldKey: "id", source: .local) { valueCode(round.id.uuidString) }
-            detailRow("MESSAGE_REQUEST_URL", fieldKey: "requestURL", source: .local) { valueCode(round.requestURL) }
-            detailRow("MESSAGE_REQUEST_STYLE", fieldKey: "requestStyle", source: .local) { valueCode(round.requestStyle.rawValue) }
-            detailRow("THINKING_REQUESTED_PARAMETERS", fieldKey: "requestedThinking", source: round.requestedThinking == nil ? nil : .local) {
-                if let thinking = round.requestedThinking {
+            detailRow("MODEL_IDENTIFIER", fieldKey: "requestedModel", source: round == nil ? nil : .local) { valueCode(round?.requestedModel) }
+            detailRow("MODEL_PROVIDER_MODEL", fieldKey: "model", source: round?.providerModel == nil ? nil : .provider) { valueCode(round?.providerModel) }
+            detailRow("MESSAGE_REQUEST_ID", fieldKey: "id", source: round == nil ? nil : .local) { valueCode(round?.id.uuidString) }
+            detailRow("MESSAGE_REQUEST_URL", fieldKey: "requestURL", source: round == nil ? nil : .local) { valueCode(round?.requestURL) }
+            detailRow("MESSAGE_REQUEST_STYLE", fieldKey: "requestStyle", source: round == nil ? nil : .local) { valueCode(round?.requestStyle.rawValue) }
+            detailRow("THINKING_REQUESTED_PARAMETERS", fieldKey: "requestedThinking", source: round?.requestedThinking == nil ? nil : .local) {
+                if let thinking = round?.requestedThinking {
                     if thinking.isEmpty {
                         valueText(String(localized: "COMMON_DEFAULT", defaultValue: "Default"))
                     } else {
@@ -230,61 +230,56 @@ struct MessageDetailsView: View {
                     valueText(nil)
                 }
             }
-            if !round.reportedThinking.isEmpty {
-                detailRow("THINKING_REPORTED_PARAMETERS", fieldKey: "providerFields", source: .provider) {
-                    valueCode(JSONValue.object(round.reportedThinking).compactJSONString)
-                }
+            let thinking = round?.reportedThinking ?? [:]
+            detailRow("THINKING_REPORTED_PARAMETERS", fieldKey: "providerFields", source: thinking.isEmpty ? nil : .provider) {
+                valueCode(thinking.isEmpty ? nil : JSONValue.object(thinking).compactJSONString)
             }
-            if let previous = round.previousResponseID {
-                detailRow("MESSAGE_REQUEST_PREVIOUS_RESPONSE_ID", fieldKey: "previousResponseID", source: .local) { valueCode(previous) }
+            detailRow("MESSAGE_REQUEST_PREVIOUS_RESPONSE_ID", fieldKey: "previousResponseID", source: round?.previousResponseID == nil ? nil : .local) { valueCode(round?.previousResponseID) }
+            detailRow("MESSAGE_PROVIDER_RESPONSE_ID", fieldKey: "providerResponseID", source: round?.providerResponseID == nil ? nil : .provider) { valueCode(round?.providerResponseID) }
+            if round?.outcome == "completed", let finishReason = round?.finishReason {
+                metricRow("MESSAGE_FINISH_REASON", fieldKey: "outcome", value: finishReason, source: .provider)
+            } else {
+                metricRow("MESSAGE_FINISH_REASON", fieldKey: "outcome", value: round?.outcome, source: .local)
             }
-            detailRow("MESSAGE_PROVIDER_RESPONSE_ID", fieldKey: "providerResponseID", source: round.providerResponseID == nil ? nil : .provider) { valueCode(round.providerResponseID) }
-            detailRow("MESSAGE_FINISH_REASON", fieldKey: "outcome", source: round.outcome == "completed" && round.finishReason != nil ? .provider : .local) { valueText(round.outcome == "completed" ? (round.finishReason ?? round.outcome) : round.outcome) }
-            detailRow("METRIC_OUTPUT_TOKEN_COUNT", fieldKey: "usage.output_tokens", source: round.outputTokens == nil ? nil : .provider) { valueText(formatInt(round.outputTokens)) }
-            if let input = round.inputTokens {
-                detailRow(round.requestStyle == .anthropicMessages ? "METRIC_UNCACHED_INPUT_TOKENS" : "METRIC_INPUT_TOKEN_COUNT", fieldKey: "usage.input_tokens", source: .provider) { valueText(formatInt(input)) }
+
+            metricRow("METRIC_OUTPUT_TOKEN_COUNT", fieldKey: "usage.output_tokens", value: formatInt(round?.outputTokens), source: .provider)
+            metricRow(round?.requestStyle == .anthropicMessages ? "METRIC_UNCACHED_INPUT_TOKENS" : "METRIC_INPUT_TOKEN_COUNT", fieldKey: "usage.input_tokens", value: formatInt(round?.inputTokens), source: .provider)
+            metricRow("METRIC_REASONING_OUTPUT_TOKENS", fieldKey: "usage.output_tokens_details", value: formatInt(round?.reasoningTokens), source: .provider)
+            metricRow("METRIC_TOTAL_TOKEN_COUNT", fieldKey: "usage.total_tokens", value: formatInt(round?.totalTokens), source: .provider)
+            metricRow("METRIC_CACHED_TOKENS", fieldKey: "usage.cached_tokens", value: formatInt(round?.cachedTokens), source: .provider)
+            metricRow("METRIC_CACHE_WRITE_TOKENS", fieldKey: "usage.cache_write_tokens", value: formatInt(round?.cacheWriteTokens), source: .provider)
+            metricRow("METRIC_REPORTED_COST", fieldKey: "usage.cost", value: formatDouble(round?.reportedCost, decimals: 8), source: .provider)
+            if let rate = round?.providerTokensPerSecond {
+                metricRow("METRIC_TOKENS_PER_SECOND", fieldKey: "tokens_per_second", value: formatDouble(rate, decimals: 3), source: .provider)
+            } else {
+                metricRow("METRIC_TOKENS_PER_SECOND", fieldKey: "localTokensPerSecond", value: formatDouble(round?.localTokensPerSecond, decimals: 3), source: .local)
             }
-            if let reasoning = round.reasoningTokens {
-                detailRow("METRIC_REASONING_OUTPUT_TOKENS", fieldKey: "usage.output_tokens_details", source: .provider) { valueText(formatInt(reasoning)) }
-            }
-            if let total = round.totalTokens {
-                detailRow("METRIC_TOTAL_TOKEN_COUNT", fieldKey: "usage.total_tokens", source: .provider) { valueText(formatInt(total)) }
-            }
-            if let cached = round.cachedTokens {
-                detailRow("METRIC_CACHED_TOKENS", fieldKey: "usage.cached_tokens", source: .provider) { valueText(formatInt(cached)) }
-            }
-            if let written = round.cacheWriteTokens {
-                detailRow("METRIC_CACHE_WRITE_TOKENS", fieldKey: "usage.cache_write_tokens", source: .provider) { valueText(formatInt(written)) }
-            }
-            if let cost = round.reportedCost {
-                detailRow("METRIC_REPORTED_COST", fieldKey: "usage.cost", source: .provider) { valueText(formatDouble(cost, decimals: 8)) }
-            }
-            if let rate = round.providerTokensPerSecond {
-                detailRow("METRIC_TOKENS_PER_SECOND", fieldKey: "tokens_per_second", source: .provider) { valueText(formatDouble(rate, decimals: 3)) }
-            }
-            if let ttft = round.providerTimeToFirstToken {
-                detailRow("METRIC_TIME_TO_FIRST_TOKEN", fieldKey: "time_to_first_token_seconds", source: .provider) { valueText(formatInterval(ttft)) }
-            }
-            detailRow("METRIC_STREAM_STARTED_AT", fieldKey: "startedAt", source: .local) { valueDate(round.startedAt) }
-            detailRow("METRIC_FIRST_OUTPUT_AT", fieldKey: "firstOutputAt", source: round.firstOutputAt == nil ? nil : .local) { valueDate(round.firstOutputAt) }
-            detailRow("METRIC_STREAM_COMPLETED_AT", fieldKey: "endedAt", source: round.endedAt == nil ? nil : .local) { valueDate(round.endedAt) }
-            detailRow("METRIC_TIME_TO_FIRST_OUTPUT", fieldKey: "localTimeToFirstOutput", source: round.firstOutputAt == nil ? nil : .local) { valueText(formatInterval(round.localTimeToFirstOutput)) }
-            detailRow("METRIC_RESPONSE_DURATION", fieldKey: "localDuration", source: round.endedAt == nil ? nil : .local) { valueText(formatInterval(round.localDuration)) }
-            if let created = round.providerCreatedAt {
-                detailRow("METRIC_PROVIDER_CREATED_AT", fieldKey: "created_at", source: .provider) { valueDate(created) }
-            }
-            if let completed = round.providerCompletedAt {
-                detailRow("METRIC_PROVIDER_COMPLETED_AT", fieldKey: "completed_at", source: .provider) { valueDate(completed) }
-            }
-            if !round.toolCallIDs.isEmpty {
-                detailRow("TOOLS_CALLS", fieldKey: "toolCallIDs", source: .provider) { valueCode(round.toolCallIDs.joined(separator: "\n")) }
-            }
-            if !round.providerFields.isEmpty {
+            metricRow("METRIC_TIME_TO_FIRST_TOKEN", fieldKey: "time_to_first_token_seconds", value: formatInterval(round?.providerTimeToFirstToken), source: .provider)
+            dateRow("METRIC_STREAM_STARTED_AT", fieldKey: "startedAt", value: round?.startedAt, source: .local)
+            dateRow("METRIC_FIRST_OUTPUT_AT", fieldKey: "firstOutputAt", value: round?.firstOutputAt, source: .local)
+            dateRow("METRIC_STREAM_COMPLETED_AT", fieldKey: "endedAt", value: round?.endedAt, source: .local)
+            metricRow("METRIC_TIME_TO_FIRST_OUTPUT", fieldKey: "localTimeToFirstOutput", value: formatInterval(round?.localTimeToFirstOutput), source: .local)
+            metricRow("METRIC_RESPONSE_DURATION", fieldKey: "localDuration", value: formatInterval(round?.localDuration), source: .local)
+            dateRow("METRIC_PROVIDER_CREATED_AT", fieldKey: "created_at", value: round?.providerCreatedAt, source: .provider)
+            dateRow("METRIC_PROVIDER_COMPLETED_AT", fieldKey: "completed_at", value: round?.providerCompletedAt, source: .provider)
+            let toolCallIDs = round?.toolCallIDs ?? []
+            detailRow("TOOLS_CALLS", fieldKey: "toolCallIDs", source: toolCallIDs.isEmpty ? nil : .provider) { valueCode(toolCallIDs.joined(separator: "\n")) }
+            if let fields = round?.providerFields, !fields.isEmpty {
                 DisclosureGroup("MODEL_RETURNED_PROVIDER_DATA") {
-                    valueCode(JSONValue.object(round.providerFields).compactJSONString)
+                    valueCode(JSONValue.object(fields).compactJSONString)
                 }
+            } else {
+                detailRow("MODEL_RETURNED_PROVIDER_DATA", fieldKey: "providerFields") { valueCode(nil) }
             }
         }
+    }
+
+    private func metricRow(_ title: LocalizedStringResource, fieldKey: String, value: String?, source: MetricSourceBadge) -> some View {
+        detailRow(title, fieldKey: fieldKey, source: value == nil ? nil : source) { valueText(value) }
+    }
+
+    private func dateRow(_ title: LocalizedStringResource, fieldKey: String, value: Date?, source: MetricSourceBadge) -> some View {
+        detailRow(title, fieldKey: fieldKey, source: value == nil ? nil : source) { valueDate(value) }
     }
 
     @ViewBuilder
@@ -296,15 +291,12 @@ struct MessageDetailsView: View {
             detailRow("MESSAGE_REQUEST_ID", fieldKey: "requestID", source: .local) { valueCode(formatUUID(message.requestID)) }
             detailRow("MESSAGE_FINISH_REASON", fieldKey: "finishReason", source: finishReasonSourceBadge) { valueText(message.finishReason) }
             detailRow("MESSAGE_ERROR_DESCRIPTION", fieldKey: "errorDescription", source: .local) { valueWrappedText(message.errorDescription) }
-            if message.generationRounds.isEmpty {
-                detailRow("MESSAGE_PROVIDER_RESPONSE_ID", fieldKey: "providerResponseID", source: message.providerResponseID == nil ? nil : .provider) { valueCode(message.providerResponseID) }
-                if !message.providerResponseIDs.isEmpty {
-                    detailRow("MESSAGE_PROVIDER_RESPONSE_IDS", fieldKey: "providerResponseIDs", source: .provider) {
-                        valueCode(message.providerResponseIDs.enumerated().map { index, responseID in
-                            "\(index + 1). \(responseID)"
-                        }.joined(separator: "\n"))
-                    }
-                }
+            detailRow("MESSAGE_PROVIDER_RESPONSE_ID", fieldKey: "providerResponseID", source: message.providerResponseID == nil ? nil : .provider) { valueCode(message.providerResponseID) }
+            let responseIDs = message.providerResponseIDs
+            detailRow("MESSAGE_PROVIDER_RESPONSE_IDS", fieldKey: "providerResponseIDs", source: responseIDs.isEmpty ? nil : .provider) {
+                valueCode(responseIDs.enumerated().map { index, responseID in
+                    "\(index + 1). \(responseID)"
+                }.joined(separator: "\n"))
             }
         }
     }
@@ -312,9 +304,9 @@ struct MessageDetailsView: View {
     @ViewBuilder
     private var assistantTimingSection: some View {
         sectionBox("MESSAGE_TIMING", systemImage: "clock") {
-            detailRow("METRIC_STREAM_STARTED_AT", fieldKey: "streamStartedAt", source: message.streamStartedAt == nil ? nil : .local) { valueDate(message.streamStartedAt) }
-            detailRow("METRIC_STREAM_COMPLETED_AT", fieldKey: "streamCompletedAt", source: message.streamCompletedAt == nil ? nil : .local) { valueDate(message.streamCompletedAt) }
-            detailRow("METRIC_STREAM_DURATION", fieldKey: "streamDuration", source: message.streamDuration == nil ? nil : .local) { valueText(formatInterval(message.streamDuration)) }
+            dateRow("METRIC_STREAM_STARTED_AT", fieldKey: "streamStartedAt", value: message.resolvedStreamStartedAt, source: .local)
+            dateRow("METRIC_STREAM_COMPLETED_AT", fieldKey: "streamCompletedAt", value: message.resolvedStreamCompletedAt, source: .local)
+            metricRow("METRIC_STREAM_DURATION", fieldKey: "streamDuration", value: formatInterval(message.streamDuration), source: .local)
         }
     }
 
@@ -440,64 +432,66 @@ struct MessageDetailsView: View {
                 valueText(items.isEmpty ? String(localized: "COMMON_NONE", defaultValue: "None") : "\(items.count)")
             }
 
-            if !items.isEmpty {
-                detailRow("TOOLS_USED_LIST", fieldKey: "toolTrace[].toolName", source: .local) {
-                    valueCode(uniqueToolNames(from: items).joined(separator: "\n"))
-                }
+            detailRow("TOOLS_USED_LIST", fieldKey: "toolTrace[].toolName", source: .local) {
+                valueCode(uniqueToolNames(from: items).joined(separator: "\n"))
+            }
 
-                ForEach(items) { item in
-                    DisclosureGroup {
-                        VStack(alignment: .leading, spacing: 10) {
-                            detailRow("TOOL_ACTIVITY_ID", fieldKey: "toolTrace[].id", source: .local) {
-                                valueCode(item.activity.id)
-                            }
-                            detailRow("TOOLS_NAME", fieldKey: "toolTrace[].toolName", source: .local) {
-                                valueCode(item.activity.toolName)
-                            }
-                            detailRow("COMMON_TITLE", fieldKey: "toolTrace[].title", source: .local) {
-                                valueText(item.activity.title)
-                            }
-                            detailRow("MESSAGE_PHASE", fieldKey: "toolTrace[].phase", source: .local) {
-                                valueText(formatToolPhase(item.activity.phase))
-                            }
-                            detailRow(LocalizedStringResource("COMMON_SUMMARY", defaultValue: "Summary"), fieldKey: "toolTrace[].summary", source: .local) {
-                                valueWrappedText(item.activity.summary)
-                            }
+            ForEach(items) { item in
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 10) {
+                        detailRow("TOOL_ACTIVITY_ID", fieldKey: "toolTrace[].id", source: .local) {
+                            valueCode(item.activity.id)
+                        }
+                        detailRow("TOOLS_NAME", fieldKey: "toolTrace[].toolName", source: .local) {
+                            valueCode(item.activity.toolName)
+                        }
+                        detailRow("COMMON_TITLE", fieldKey: "toolTrace[].title", source: .local) {
+                            valueText(item.activity.title)
+                        }
+                        detailRow("MESSAGE_PHASE", fieldKey: "toolTrace[].phase", source: .local) {
+                            valueText(formatToolPhase(item.activity.phase))
+                        }
+                        detailRow(LocalizedStringResource("COMMON_SUMMARY", defaultValue: "Summary"), fieldKey: "toolTrace[].summary", source: .local) {
+                            valueWrappedText(item.activity.summary)
+                        }
+                        detailRow("COMMON_DISPLAYED_ITEMS", fieldKey: "toolTrace[].presentation", source: .local) {
                             if let presentation = item.activity.presentation, !presentation.items.isEmpty {
-                                detailRow("COMMON_DISPLAYED_ITEMS", fieldKey: "toolTrace[].presentation", source: .local) {
-                                    ChatToolPresentationView(presentation: presentation)
-                                }
+                                ChatToolPresentationView(presentation: presentation)
+                            } else {
+                                valueText(nil)
                             }
-                            if developerModeEnabled,
-                               let resultPayload = item.activity.resultPayload,
-                               !resultPayload.isEmpty {
-                                detailRow("TOOLS_RESULT_PAYLOAD", fieldKey: "toolTrace[].resultPayload", source: .local) {
-                                    valueCode(JSONValue.object(resultPayload).debugPreviewJSONString(
+                        }
+                        if developerModeEnabled {
+                            detailRow("TOOLS_RESULT_PAYLOAD", fieldKey: "toolTrace[].resultPayload", source: .local) {
+                                if let payload = item.activity.resultPayload, !payload.isEmpty {
+                                    valueCode(JSONValue.object(payload).debugPreviewJSONString(
                                         maxCharacters: 12_000,
                                         maxDepth: 8,
                                         maxCollectionItems: 80
                                     ))
+                                } else {
+                                    valueCode(nil)
                                 }
                             }
-                            detailRow("TOOL_PLACEMENT_SCOPE", fieldKey: "toolTrace[].scope", source: .local) {
-                                valueText(item.placement?.scope.rawValue)
-                            }
-                            detailRow("TOOL_PLACEMENT_OFFSET", fieldKey: "toolTrace[].offset", source: .local) {
-                                valueText(item.placement.map { "\($0.offset)" })
-                            }
                         }
-                        .padding(.top, 8)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: iconName(forToolName: item.activity.toolName))
-                                .foregroundStyle(.secondary)
-                            Text(item.activity.toolName)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer(minLength: 8)
-                            Text(formatToolPhase(item.activity.phase))
-                                .font(.caption)
-                                .foregroundStyle(color(for: item.activity.phase))
+                        detailRow("TOOL_PLACEMENT_SCOPE", fieldKey: "toolTrace[].scope", source: .local) {
+                            valueText(item.placement?.scope.rawValue)
                         }
+                        detailRow("TOOL_PLACEMENT_OFFSET", fieldKey: "toolTrace[].offset", source: .local) {
+                            valueText(item.placement.map { "\($0.offset)" })
+                        }
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: iconName(forToolName: item.activity.toolName))
+                            .foregroundStyle(.secondary)
+                        Text(item.activity.toolName)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 8)
+                        Text(formatToolPhase(item.activity.phase))
+                            .font(.caption)
+                            .foregroundStyle(color(for: item.activity.phase))
                     }
                 }
             }

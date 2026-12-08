@@ -163,6 +163,20 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
         guard hasFinalUsage else { return nil }
         return number("stats", "tokens_per_second") ?? number("timings", "predicted_per_second")
     }
+    var localTokensPerSecond: Double? {
+        guard let outputTokens, outputTokens > 0 else { return nil }
+        // Without a confirmed zero reasoning count, output tokens can include work before the first visible output.
+        if reasoningTokens == 0, outputTokens > 1,
+           let firstOutputAt,
+           let endedAt {
+            let outputDuration = endedAt.timeIntervalSince(firstOutputAt)
+            if outputDuration > 0 {
+                return Double(outputTokens) / outputDuration
+            }
+        }
+        guard let duration = localDuration, duration > 0 else { return nil }
+        return Double(outputTokens) / duration
+    }
     var providerTimeToFirstToken: Double? {
         number("stats", "time_to_first_token_seconds") ?? number("timings", "time_to_first_token_seconds")
     }
@@ -171,8 +185,8 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
     var providerCreatedAt: Date? { (number("created_at") ?? number("created")).map(Date.init(timeIntervalSince1970:)) }
     var providerCompletedAt: Date? { number("completed_at").map(Date.init(timeIntervalSince1970:)) }
 
-    mutating func absorb(_ dictionary: [String: Any]) {
-        let type = (dictionary["type"] as? String) ?? ""
+    mutating func absorb(_ dictionary: [String: Any], eventType: String? = nil) {
+        let type = (dictionary["type"] as? String) ?? eventType ?? ""
         let payload = (dictionary["response"] as? [String: Any])
             ?? (dictionary["result"] as? [String: Any])
             ?? (dictionary["message"] as? [String: Any]) ?? dictionary
@@ -182,6 +196,11 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
                       "incomplete_details", "error"]
         for key in fields + Self.thinkingParameterKeys.sorted() {
             if let value = payload[key] {
+                providerFields[key] = Self.merging(providerFields[key], JSONValue.normalized(value))
+            }
+        }
+        for key in ["usage", "stats", "timings"] where payload[key] == nil {
+            if let value = dictionary[key] {
                 providerFields[key] = Self.merging(providerFields[key], JSONValue.normalized(value))
             }
         }
@@ -209,6 +228,8 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
         }
         let containsUsage = payload["usage"] is [String: Any] || payload["stats"] is [String: Any]
             || payload["timings"] is [String: Any]
+            || dictionary["usage"] is [String: Any] || dictionary["stats"] is [String: Any]
+            || dictionary["timings"] is [String: Any]
         switch requestStyle {
         case .anthropicMessages:
             if containsUsage && (type == "message_delta" && finishReason != nil || type == "message" || type.isEmpty && finishReason != nil) { hasFinalUsage = true }
@@ -216,7 +237,7 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
             if containsUsage && (["response.completed", "response.done", "response.incomplete", "response.failed"].contains(type)
                 || type.isEmpty && ["completed", "incomplete", "failed"].contains(string("status") ?? "")) { hasFinalUsage = true }
         case .openAIChatCompletions:
-            let usageOnly = (dictionary["choices"] as? [[String: Any]])?.isEmpty == true
+            let usageOnly = (dictionary["choices"] as? [[String: Any]])?.isEmpty ?? true
             if containsUsage && (finishReason != nil || usageOnly || dictionary["object"] as? String == "chat.completion") { hasFinalUsage = true }
         case .lmStudioRESTV1:
             if containsUsage && (["chat.end", "response.completed"].contains(type) || type.isEmpty) { hasFinalUsage = true }

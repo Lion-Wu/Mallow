@@ -117,7 +117,7 @@ extension ChatService {
                 if activeEndpoint.style == .openAIResponses, let sequence, let previous, sequence <= previous {
                     // The reducer also ignores replayed events; their metadata must not regress the round.
                 } else {
-                    captureGenerationMetadata(dictionary)
+                    captureGenerationMetadata(dictionary, eventType: frame.eventType)
                 }
             }
             let activeStyle = activeEndpoint.style

@@ -186,8 +186,18 @@ extension ChatMessage {
         set { var value = document; value.generationRounds = newValue; document = value }
     }
 
+    var resolvedStreamStartedAt: Date? {
+        streamStartedAt ?? generationRounds.first?.startedAt
+    }
+
+    var resolvedStreamCompletedAt: Date? {
+        if let streamCompletedAt { return streamCompletedAt }
+        guard !isActive else { return nil }
+        return generationRounds.last?.endedAt
+    }
+
     var streamDuration: TimeInterval? {
-        guard let start = streamStartedAt, let end = streamCompletedAt else { return nil }
+        guard let start = resolvedStreamStartedAt, let end = resolvedStreamCompletedAt else { return nil }
         return end.timeIntervalSince(start)
     }
 

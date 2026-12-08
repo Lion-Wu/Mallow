@@ -194,11 +194,11 @@ extension ChatService {
         }
     }
 
-    func captureGenerationMetadata(_ dictionary: [String: Any]) {
+    func captureGenerationMetadata(_ dictionary: [String: Any], eventType: String? = nil) {
         guard var round = pendingResponseMetadata.generationRound else { return }
         let previous = round
-        round.absorb(dictionary)
-        let type = dictionary["type"] as? String ?? ""
+        round.absorb(dictionary, eventType: eventType)
+        let type = (dictionary["type"] as? String) ?? eventType ?? ""
         let delta = dictionary["delta"] as? [String: Any]
         let choices = dictionary["choices"] as? [[String: Any]] ?? []
         let hasToolOutput = type == "response.function_call_arguments.delta"
