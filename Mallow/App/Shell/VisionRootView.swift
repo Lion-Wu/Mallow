@@ -67,7 +67,7 @@ struct VisionRootView: View {
                         Button {
                             toggleSidebar()
                         } label: {
-                            Image(systemName: "sidebar.left")
+                            Image(systemName: "sidebar.leading")
                         }
                         .accessibilityLabel("SIDEBAR_ACTION_TOGGLE")
                     }

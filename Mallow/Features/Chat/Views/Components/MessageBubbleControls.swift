@@ -77,7 +77,7 @@ struct MessageBranchControls: View {
             Button {
                 onPrevious()
             } label: {
-                Text(verbatim: "←")
+                Image(systemName: "arrow.backward")
                     .font(.caption2.weight(.semibold))
             }
             .buttonStyle(.plain)
@@ -90,7 +90,7 @@ struct MessageBranchControls: View {
             Button {
                 onNext()
             } label: {
-                Text(verbatim: "→")
+                Image(systemName: "arrow.forward")
                     .font(.caption2.weight(.semibold))
             }
             .buttonStyle(.plain)

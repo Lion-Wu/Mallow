@@ -121,7 +121,7 @@ struct ChatSidebarPresentationController {
 
     private mutating func presentation(for session: ChatSession) -> CacheEntry {
         if let cached = cache[session.id],
-           cached.title == session.title,
+           cached.title == session.displayTitle,
            cached.sidebarPreviewText == session.sidebarPreviewText,
            cached.lastMessageAt == session.lastMessageAt,
            cached.lastMessageID == session.lastMessageID {
@@ -130,7 +130,7 @@ struct ChatSidebarPresentationController {
 
         let subtitle: String
         if session.lastMessageID == nil && session.lastMessageAt == nil {
-            subtitle = String(localized: "CHAT_FRESH_CONVERSATION", defaultValue: "Fresh conversation")
+            subtitle = String(localized: "CHAT_FRESH_CONVERSATION", defaultValue: "No messages yet")
         } else if session.sidebarPreviewText.isEmpty {
             subtitle = String(localized: "CHAT_NO_RECENT_REPLIES", defaultValue: "No recent replies")
         } else {
@@ -138,7 +138,7 @@ struct ChatSidebarPresentationController {
         }
 
         let entry = CacheEntry(
-            title: session.title,
+            title: session.displayTitle,
             lastMessageAt: session.lastMessageAt,
             lastMessageID: session.lastMessageID,
             sidebarPreviewText: session.sidebarPreviewText,
@@ -157,7 +157,7 @@ struct ChatSidebarPresentationController {
 
         let messageSearchText = searchMessages(in: session).map { searchText(for: $0) }
         let searchCorpus = normalizedSearchText(
-            ([session.title] + messageSearchText).joined(separator: "\n")
+            ([session.displayTitle] + messageSearchText).joined(separator: "\n")
         )
 
         let updatedEntry = CacheEntry(

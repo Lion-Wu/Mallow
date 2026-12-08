@@ -26,7 +26,7 @@ enum ClipboardToolModule {
                 summary: { arguments in
                     guard let text = ChatToolFormatting.stringValue("text", in: arguments) else { return nil }
                     return String(
-                        format: NSLocalizedString("TEXT_CHARACTER_COUNT", value: "%d characters", comment: "Tool activity summary"),
+                        format: NSLocalizedString("TEXT_CHARACTER_COUNT", value: "Character count: %d", comment: "Tool activity summary"),
                         text.count
                     )
                 },

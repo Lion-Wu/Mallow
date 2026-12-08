@@ -13,6 +13,8 @@ nonisolated struct ChatSessionBackup: Equatable, Sendable {
     var sidebarPreviewText: String
     var activeRootMessageID: UUID?
 
+    var displayTitle: String { AppLocalization.chatTitle(title) }
+
     init(_ model: ChatSession) {
         id = model.id
         title = model.title

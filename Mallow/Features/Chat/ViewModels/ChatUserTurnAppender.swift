@@ -46,7 +46,7 @@ struct ChatUserTurnAppender {
         }
         session.messages.append(userMessage)
 
-        if isPlaceholderTitle(session.title), !plan.text.isEmpty {
+        if session.title.isEmpty, !plan.text.isEmpty {
             session.title = plan.text
         }
 
@@ -54,9 +54,5 @@ struct ChatUserTurnAppender {
             message: userMessage,
             shouldClearEditingBaseMessageID: shouldClearEditingBaseMessageID
         )
-    }
-
-    private static func isPlaceholderTitle(_ title: String) -> Bool {
-        AppLocalization.localizedPlaceholderTitles().contains(title)
     }
 }

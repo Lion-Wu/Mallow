@@ -8,7 +8,7 @@ nonisolated struct DataRecoveryIssue: Identifiable, Sendable {
         case ownership, parent, identity, content, additionalSettings, database, selection
         var title: String {
             switch self {
-            case .ownership: String(localized: "DATA_CHAT_OWNERSHIP_MISSING", defaultValue: "Missing Chat Ownership")
+            case .ownership: String(localized: "DATA_CHAT_OWNERSHIP_MISSING", defaultValue: "Message Has No Associated Chat")
             case .parent: String(localized: "CHAT_INVALID_MESSAGE_CHAIN", defaultValue: "Invalid Message Chain")
             case .identity: String(localized: "DATA_IDENTITY_INVALID", defaultValue: "Missing or Duplicate Identity")
             case .content: String(localized: "DATA_UNREADABLE_FIELDS", defaultValue: "Unreadable Fields")
@@ -190,7 +190,7 @@ nonisolated enum DataManagementStore {
         let bySession = Dictionary(grouping: messages.compactMap { $0.sessionID == nil ? nil : $0 }, by: { $0.sessionID! })
         let chats = sessions.values.map { id, title, date, sessionBytes in
             let items = bySession[id] ?? []
-            return DataStorageChat(id: id, title: title, date: date, bytes: items.reduce(sessionBytes) { $0 + $1.bytes },
+            return DataStorageChat(id: id, title: AppLocalization.chatTitle(title), date: date, bytes: items.reduce(sessionBytes) { $0 + $1.bytes },
                 imageBytes: items.reduce(0) { $0 + $1.imageBytes }, messageCount: items.count)
         }.sorted { $0.bytes > $1.bytes }
         var preferences: [DataModelPreference] = []

@@ -34,15 +34,15 @@ extension String {
       ), citationLabel)
   }
 
-  static func markdownList(length: String) -> String {
+  static func markdownListItem(_ text: String, position: Int, count: Int) -> String {
     return String(format:
       NSLocalizedString(
         "MARKDOWN_LIST",
         bundle: .module,
-        value: "List with %@ items",
-        comment: "Description for a list with some items"
+        value: "List, item %1$lld of %2$lld: %3$@",
+        comment: "Accessibility label for a list item: 1-based position, total item count, and item text"
       ),
-      length)
+      Int64(position), Int64(count), text)
   }
 
   static let taskListItemChecked = NSLocalizedString(

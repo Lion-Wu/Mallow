@@ -12,6 +12,20 @@ typealias MarkdownLayoutView = UIView
 typealias MarkdownLayoutParagraph = ParagraphUIView
 #endif
 
+extension MarkdownLayoutView {
+  var isMarkdownRightToLeft: Bool {
+    #if canImport(AppKit)
+    userInterfaceLayoutDirection == .rightToLeft
+    #else
+    effectiveUserInterfaceLayoutDirection == .rightToLeft
+    #endif
+  }
+
+  func leadingX(inset: CGFloat, width: CGFloat) -> CGFloat {
+    isMarkdownRightToLeft ? bounds.width - inset - width : inset
+  }
+}
+
 final class MarkdownTableLayoutView: MarkdownViewportView {
   private var cells: [[NSMutableAttributedString]] = []
   private var contents: [NSMutableAttributedString] = []
@@ -24,6 +38,7 @@ final class MarkdownTableLayoutView: MarkdownViewportView {
   private var config: MarkdownRenderConfig?
   private weak var controller: MarkdownController?
   private var openURL: OpenURLAction?
+  private var columnsRightToLeft = false
   private let headerLayer = CALayer()
   private let borderLayer = CAShapeLayer()
   private(set) var measuredSize = CGSize.zero
@@ -50,6 +65,13 @@ final class MarkdownTableLayoutView: MarkdownViewportView {
   override var intrinsicContentSize: CGSize { measuredSize }
   #endif
   override func viewportDidChange() { placeCells() }
+
+  func setColumnsRightToLeft(_ value: Bool) {
+    guard columnsRightToLeft != value else { return }
+    columnsRightToLeft = value
+    updateGridLines()
+    invalidateContentLayout()
+  }
 
   func setTextAnimationEnabled(_ enabled: Bool) {
     config = config?.withShouldAnimateText(value: enabled)
@@ -122,7 +144,9 @@ final class MarkdownTableLayoutView: MarkdownViewportView {
         var x: CGFloat = 0
         for (col, width) in columnWidths.enumerated() {
           let index = row * columnWidths.count + col
-          let frame = CGRect(x: x + 12, y: y + 12, width: max(1, width - 32), height: rowHeights[row] - 24)
+          let textWidth = max(1, width - 32)
+          let origin = columnsRightToLeft ? measuredSize.width - x - 12 - textWidth : x + 12
+          let frame = CGRect(x: origin, y: y + 12, width: textWidth, height: rowHeights[row] - 24)
           if contents.indices.contains(index), frame.intersects(viewport) { frames[index] = frame }
           x += width
         }
@@ -167,7 +191,8 @@ final class MarkdownTableLayoutView: MarkdownViewportView {
     var x: CGFloat = 0
     for width in columnWidths.dropLast() {
       x += width
-      path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: measuredSize.height))
+      let boundary = columnsRightToLeft ? measuredSize.width - x : x
+      path.move(to: CGPoint(x: boundary, y: 0)); path.addLine(to: CGPoint(x: boundary, y: measuredSize.height))
     }
     for y in rowOrigins.dropFirst() {
       path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: measuredSize.width, y: y))

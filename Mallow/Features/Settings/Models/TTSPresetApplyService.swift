@@ -65,7 +65,7 @@ enum TTSPresetApplyError: LocalizedError, Sendable {
         case let .requestFailed(.gptWeights, statusCode?, _):
             return String(
                 format: NSLocalizedString(
-                    "PRESET_GPT_WEIGHTS_HTTP_ERROR", value: "Set GPT weights failed (HTTP %d)",
+                    "PRESET_GPT_WEIGHTS_HTTP_ERROR", value: "Couldn’t set GPT weights (HTTP %d)",
                     comment: "Shown when setting GPT weights fails with an HTTP status."
                 ),
                 statusCode
@@ -73,7 +73,7 @@ enum TTSPresetApplyError: LocalizedError, Sendable {
         case let .requestFailed(.sovitsWeights, statusCode?, _):
             return String(
                 format: NSLocalizedString(
-                    "PRESET_SOVITS_WEIGHTS_HTTP_ERROR", value: "Set SoVITS weights failed (HTTP %d)",
+                    "PRESET_SOVITS_WEIGHTS_HTTP_ERROR", value: "Couldn’t set SoVITS weights (HTTP %d)",
                     comment: "Shown when setting SoVITS weights fails with an HTTP status."
                 ),
                 statusCode
@@ -81,7 +81,7 @@ enum TTSPresetApplyError: LocalizedError, Sendable {
         case let .requestFailed(.gptWeights, nil, errorDescription):
             return String(
                 format: NSLocalizedString(
-                    "PRESET_GPT_WEIGHTS_ERROR", value: "Set GPT weights failed: %@",
+                    "PRESET_GPT_WEIGHTS_ERROR", value: "Couldn’t set GPT weights: %@",
                     comment: "Shown when setting GPT weights fails with an error."
                 ),
                 errorDescription
@@ -89,7 +89,7 @@ enum TTSPresetApplyError: LocalizedError, Sendable {
         case let .requestFailed(.sovitsWeights, nil, errorDescription):
             return String(
                 format: NSLocalizedString(
-                    "PRESET_SOVITS_WEIGHTS_ERROR", value: "Set SoVITS weights failed: %@",
+                    "PRESET_SOVITS_WEIGHTS_ERROR", value: "Couldn’t set SoVITS weights: %@",
                     comment: "Shown when setting SoVITS weights fails with an error."
                 ),
                 errorDescription

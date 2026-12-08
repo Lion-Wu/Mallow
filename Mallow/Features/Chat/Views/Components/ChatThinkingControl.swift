@@ -51,7 +51,7 @@ struct ChatThinkingControl: View {
             return NSLocalizedString("THINKING_LABEL", value: "Thinking", comment: "Thinking effort control label")
         }
         return String(
-            format: NSLocalizedString("THINKING_LEVEL_FORMAT", value: "Thinking %@", comment: "Thinking control label with effort"),
+            format: NSLocalizedString("THINKING_LEVEL_FORMAT", value: "Thinking effort: %@", comment: "Thinking control label with effort"),
             option.displayName
         )
     }

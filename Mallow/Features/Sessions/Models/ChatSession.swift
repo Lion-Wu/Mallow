@@ -14,6 +14,7 @@ final class ChatSession {
     var id: UUID
 
     // MARK: - Content
+    /// Empty until the user names the chat or sends its first nonempty text.
     var title: String
     var createdAt: Date
     var updatedAt: Date
@@ -33,7 +34,7 @@ final class ChatSession {
     @Transient private var didInitializeTransientPersistenceTracking = false
 
     // MARK: - Init
-    init(title: String = String(localized: "CHAT_TITLE_NEW", defaultValue: "New Chat")) {
+    init(title: String = "") {
         self.id = UUID()
         self.title = title
         self.createdAt = Date()
@@ -47,6 +48,8 @@ final class ChatSession {
 }
 
 extension ChatSession {
+    var displayTitle: String { AppLocalization.chatTitle(title) }
+
     /// Conversation activity time used for list sorting/grouping.
     /// Sidebar ordering should track message activity only.
     /// Metadata writes (e.g. branch selection/repair) must not reorder sessions.

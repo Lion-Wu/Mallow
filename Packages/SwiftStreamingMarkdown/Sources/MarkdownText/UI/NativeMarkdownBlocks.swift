@@ -150,13 +150,16 @@ final class MarkdownNativeCodeBlock: MarkdownNativeBlock {
   override func placeContent() {
     let buttonWidth = ceil((copied ? String.codeCopiedLabel : String.codeCopyLabel).size(
       withAttributes: [.font: Typography.smallTextFonts.normal]).width) + 24
-    let labelFrame = CGRect(x: 16, y: 12, width: max(0, bounds.width - buttonWidth - 48), height: headerHeight - 24)
+    let labelWidth = max(0, bounds.width - buttonWidth - 48)
+    let labelFrame = CGRect(x: leadingX(inset: 16, width: labelWidth), y: 12, width: labelWidth, height: headerHeight - 24)
     #if canImport(AppKit)
+    languageLabel.alignment = isMarkdownRightToLeft ? .right : .left
     languageLabel.frame = languageLabel.frame(forAlignmentRect: labelFrame)
     #else
+    languageLabel.textAlignment = isMarkdownRightToLeft ? .right : .left
     languageLabel.frame = labelFrame
     #endif
-    copyButton.frame = CGRect(x: bounds.width - buttonWidth - 16, y: 12, width: buttonWidth, height: headerHeight - 24)
+    copyButton.frame = CGRect(x: leadingX(inset: bounds.width - buttonWidth - 16, width: buttonWidth), y: 12, width: buttonWidth, height: headerHeight - 24)
     codeView.frame = CGRect(x: 16, y: headerHeight + 16, width: max(0, bounds.width - 32), height: codeView.textSize.height)
   }
 
@@ -190,6 +193,8 @@ final class MarkdownNativeCodeBlock: MarkdownNativeBlock {
 final class MarkdownNativeTableBlock: MarkdownNativeBlock {
   private let scrollView = MarkdownNativeScroll()
   private let grid = MarkdownTableLayoutView()
+  private var previousScrollRange: CGFloat = 0
+  private var wasRightToLeft = false
 
   func setTextAnimationEnabled(_ enabled: Bool) {
     grid.setTextAnimationEnabled(enabled)
@@ -237,12 +242,34 @@ final class MarkdownNativeTableBlock: MarkdownNativeBlock {
     CGSize(width: width, height: grid.measuredSize.height)
   }
   override func placeContent() {
-    scrollView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: grid.measuredSize.height)
-    grid.frame = CGRect(origin: .zero, size: grid.measuredSize)
-    // Placement can change the visible columns without changing the grid size.
-    grid.invalidateViewportLayout()
-    #if canImport(UIKit)
-    scrollView.contentSize = grid.measuredSize
+    let size = grid.measuredSize
+    let visibleWidth = min(bounds.width, size.width)
+    let scrollRange = size.width - visibleWidth
+    let rtl = isMarkdownRightToLeft
+    #if canImport(AppKit)
+    let oldOffset = scrollView.contentView.bounds.minX
+    #else
+    let oldOffset = scrollView.contentOffset.x
     #endif
+    scrollView.frame = CGRect(x: leadingX(inset: 0, width: visibleWidth), y: 0, width: visibleWidth, height: size.height)
+    grid.frame = CGRect(origin: .zero, size: size)
+    grid.setColumnsRightToLeft(rtl)
+    #if canImport(UIKit)
+    scrollView.contentSize = size
+    #endif
+    // Keep the same distance from the first column when a streamed table grows.
+    if rtl != wasRightToLeft || (rtl && scrollRange != previousScrollRange) {
+      let leadingOffset = wasRightToLeft ? previousScrollRange - oldOffset : oldOffset
+      let x = min(scrollRange, max(0, rtl ? scrollRange - leadingOffset : leadingOffset))
+      #if canImport(AppKit)
+      scrollView.contentView.scroll(to: NSPoint(x: x, y: 0))
+      scrollView.reflectScrolledClipView(scrollView.contentView)
+      #else
+      scrollView.contentOffset = CGPoint(x: x, y: 0)
+      #endif
+    }
+    wasRightToLeft = rtl
+    previousScrollRange = scrollRange
+    grid.invalidateViewportLayout()
   }
 }

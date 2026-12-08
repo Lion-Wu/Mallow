@@ -355,7 +355,7 @@ final class MarkdownDocumentLayoutView: MarkdownViewportView {
     for item in items {
       let height = item.size?.height ?? 0
       let width = item.renderable.nativeParagraph ? min(bounds.width, item.size?.width ?? bounds.width) : bounds.width
-      let frame = CGRect(x: 0, y: y, width: width, height: height)
+      let frame = CGRect(x: leadingX(inset: 0, width: width), y: y, width: width, height: height)
       // Exact measured geometry remains in the document even when its native
       // controls are outside the viewport. Mounting does not change scroll extent.
       if item.host != nil || viewport.intersects(frame) || ownsFirstResponder(item.view) {

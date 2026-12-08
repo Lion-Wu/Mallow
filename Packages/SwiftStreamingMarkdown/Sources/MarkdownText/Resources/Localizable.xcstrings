@@ -1,1842 +1,2405 @@
 {
-  "sourceLanguage": "en",
-  "strings": {
-    "A11Y_IMAGE": {
-      "comment": "Accessibility label for a block image that has no alt text",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "صورة"
+  "sourceLanguage" : "en",
+  "strings" : {
+    "A11Y_IMAGE" : {
+      "comment" : "Accessibility label for a block image that has no alt text",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صورة"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bild"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ছবি"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Image"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obrázek"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Imagen"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Billede"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Image"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "画像"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εικόνα"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이미지"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image"
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图片"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagen"
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "圖片"
-          }
-        }
-      }
-    },
-    "A11Y_ITEM_POSITION_IN_TABLE": {
-      "comment": "a11y understand their position in the table",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "الصف %d من %d، العمود %d من %d"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kuva"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fila %d de %d, columna %d de %d"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Řádek %d z(e) %d, sloupec %d z(e) %d"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "תמונה"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Række %d af %d, kolonne %d af %d"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "तस्वीर"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeile %d von %d, Spalte %d von %d"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kép"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Γραμμή %d από %d, Στήλη %d από %d"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gambar"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Row %d of %d, Column %d of %d"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immagine"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Row %d of %d, Column %d of %d"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fila %d de %d, columna %d de %d"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fila %d de %d, columna %d de %d"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imej"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rivi %d/%d, sarake %d/%d"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilde"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligne %d sur %d, colonne %d sur %d"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afbeelding"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligne %d sur %d, colonne %d sur %d"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obraz"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "שורה %d מתוך %d, עמודה %d מתוך %d"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagem"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d की पंक्ति %d, %d का स्तंभ %d"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagine"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redak %d od %d, stupac %d od %d"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изображение"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d/ %d. sor, %d/ %d. oszlop"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baris %d dari %d, Kolom %d dari %d"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รูปภาพ"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Riga %d di %d, Colonna %d di %d"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görsel"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "行 %d/%d、列 %d/%d"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зображення"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "행 %d/%d, 열 %d/%d"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hình ảnh"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baris %d daripada %d, Lajur %d daripada %d"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图片"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rad %d av %d, kolonne %d av %d"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rij %d van %d, kolom %d van %d"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wiersz %d z %d, Kolumna %d z %d"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Linha %d de %d, Coluna %d de %d"
-          }
-        },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Linha %d de %d, Coluna %d de %d"
-          }
-        },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rândul %d din %d, coloana %d din %d"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Строка %d из %d, столбец %d из %d"
-          }
-        },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Riadok %d z %d, stĺpec %d z %d"
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rad %d av %d, kolumn %d av %d"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "แถว %d จาก %d คอลัมน์ %d จาก %d"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Satır %d/%d, Sütun %d/%d"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Рядок %d з %d, стовпець %d з %d"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hàng %d/%d, Cột %d/%d"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第 %d 行(共 %d 行)，第 %d 列(共 %d 列)"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "列 %d/%d，欄 %d/%d"
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖片"
           }
         }
       }
     },
-    "A11Y_OPEN_CITATION": {
-      "comment": "Accessibility action to open a citation link",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "فتح رابط %@"
+    "A11Y_IMAGE_VIEWER_CLOSE" : {
+      "comment" : "Accessibility label for the button that dismisses the fullscreen image viewer",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Obre %@, l'enllaç"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "বন্ধ করুন"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otevřít %@, odkaz"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavřít"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åbn %@, link"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luk"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ öffnen, Link"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schließen"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Άνοιγμα %@, σύνδεση"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Κλείσιμο"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Open %@, link"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open %@, link"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir %@, vínculo"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sulje"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir %@, vínculo"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fermer"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Avaa %@, linkki"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "סגירה"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvrir %@, lien"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बंद करें"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvrir %@, lien"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bezárás"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "פתח את %@, קישור"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutup"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ खोलें, लिंक"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiudi"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otvori %@, veza"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閉じる"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ megnyitása, hivatkozás"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "닫기"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Buka %@, tautan"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutup"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apri collegamento %@"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lukk"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@を開く、リンク"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sluit"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 열기, 링크"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamknij"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Buka pautan %@,"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åpne %@, kobling"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Închide"
           }
         },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ openen, koppeling"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть"
           }
         },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otwórz %@, link"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng"
           }
         },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir %@, link"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ปิด"
           }
         },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir %@, ligação"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kapat"
           }
         },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deschideți %@, link"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрити"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открыть %@, ссылка"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đóng"
           }
         },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otvoriť %@, prepojenie"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
           }
         },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Öppna %@, länk"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เปิดลิงก์ %@,"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ bağlantısını aç"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Відкрити %@, посилання"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mở %@, liên kết"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开 %@，链接"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開啟 %@，連結"
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
           }
         }
       }
     },
-    "A11Y_TASK_LIST_ITEM_CHECKED": {
-      "comment": "Accessibility suffix for a completed task list item",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "محدد"
+    "A11Y_ITEM_POSITION_IN_TABLE" : {
+      "comment" : "a11y understand their position in the table",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الصف %d من %d، العمود %d من %d"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "markiert"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "সারি %d, মোট %d। কলাম %d, মোট %d।"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "checked"
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila %d de %d, columna %d de %d"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "marcado"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Řádek %d z %d, sloupec %d z %d"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "coché"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Række %d af %d, kolonne %d af %d"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チェック済み"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeile %d von %d, Spalte %d von %d"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "선택됨"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σειρά %d από %d, στήλη %d από %d"
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已勾选"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Row %d of %d, Column %d of %d"
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已勾選"
-          }
-        }
-      }
-    },
-    "A11Y_TASK_LIST_ITEM_UNCHECKED": {
-      "comment": "Accessibility suffix for an incomplete task list item",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "غير محدد"
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Row %d of %d, Column %d of %d"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "nicht markiert"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila %d de %d, columna %d de %d"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "unchecked"
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila %d de %d, columna %d de %d"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sin marcar"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rivi %d / %d, sarake %d / %d"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "non coché"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ligne %d sur %d, colonne %d sur %d"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未チェック"
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ligne %d sur %d, colonne %d sur %d"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "선택 안 됨"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שורה %d מתוך %d, עמודה %d מתוך %d"
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未勾选"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पंक्ति %d, कुल %d में से। कॉलम %d, कुल %d में से।"
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未勾選"
-          }
-        }
-      }
-    },
-    "A11Y_TEXT_SELECTION_CLOSE": {
-      "comment": "Accessibility label for the button that dismisses the text selection modal",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Close"
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redak %d od %d, stupac %d od %d"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إغلاق"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sor: %d / %d, oszlop: %d / %d"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tanca"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baris %d dari %d, kolom %d dari %d"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zavřít"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riga %d di %d, colonna %d di %d"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Luk"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行 %d/%d、列 %d/%d"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Schließen"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "행 %d/%d, 열 %d/%d"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Κλείσιμο"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baris %d daripada %d, lajur %d daripada %d"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rad %d av %d, kolonne %d av %d"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cerrar"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rij %d van %d, kolom %d van %d"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cerrar"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiersz %d z %d, kolumna %d z %d"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sulje"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linha %d de %d, coluna %d de %d"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fermer"
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linha %d de %d, Coluna %d de %d"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fermer"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rândul %d din %d, coloana %d din %d"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "סגירה"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Строка %d из %d, столбец %d из %d"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "बंद करें"
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riadok %d z %d, stĺpec %d z %d"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zatvori"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rad %d av %d, kolumn %d av %d"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bezárás"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แถวที่ %d จาก %d คอลัมน์ที่ %d จาก %d"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tutup"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Satır %d / %d, sütun %d / %d"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chiudi"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рядок %d із %d, стовпець %d із %d"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "閉じる"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hàng %d trên %d, cột %d trên %d"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "닫기"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %d 行(共 %d 行)，第 %d 列(共 %d 列)"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tutup"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lukk"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sluiten"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zamknij"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fechar"
-          }
-        },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fechar"
-          }
-        },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Închideți"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Закрыть"
-          }
-        },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zavrieť"
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stäng"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ปิด"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kapat"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Закрити"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đóng"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "關閉"
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列 %d/%d，欄 %d/%d"
           }
         }
       }
     },
-    "CODE_BLOCK_COPIED": {
-      "comment": "Button label shown after a code block has been copied to clipboard",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "اكتمل النسخ"
+    "A11Y_OPEN_CITATION" : {
+      "comment" : "Accessibility action to open a citation link",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح رابط %@"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "S'ha copiat"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ লিঙ্ক খুলুন"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zkopírováno"
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obre %@, l'enllaç"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopieret"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít %@, odkaz"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiert"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åbn %@, link"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Αντιγράφηκε"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ öffnen, Link"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Copied"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Άνοιγμα %@, σύνδεσμος"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copied"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open %@, link"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiado"
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open %@, link"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiado"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir %@, vínculo"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopioitu"
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir %@, vínculo"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copié"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avaa %@, linkki"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copié"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir %@, lien"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "הועתק"
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir %@, lien"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "प्रतिलिपि बनाई गई"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "פתיחת ⁨%@⁩, קישור"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopirano"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ लिंक खोलें"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Másolva"
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvori %@, veza"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disalin"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ megnyitása, hivatkozás"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiato"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buka %@, tautan"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コピー済み"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri %@, link"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "복사됨"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を開く、リンク"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disalin"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 열기, 링크"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiert"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buka %@, pautan"
           }
         },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gekopieerd"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åpne %@, lenke"
           }
         },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skopiowano"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open %@, link"
           }
         },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiado"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwórz %@, łącze"
           }
         },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiado"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir %@, link"
           }
         },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiat"
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir %@, ligação"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скопировано"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deschide %@, link"
           }
         },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skopírované"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть %@, ссылка"
           }
         },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopierad"
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvoriť %@, prepojenie"
           }
         },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "คัดลอกแล้ว"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppna %@, länk"
           }
         },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopyalandı"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดลิงก์ %@"
           }
         },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скопійовано"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bağlantısını aç"
           }
         },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã sao chép"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити %@, посилання"
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已复制"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở liên kết %@"
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已複製"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@，链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟 %@，連結"
           }
         }
       }
     },
-    "CODE_BLOCK_COPY": {
-      "comment": "Button label to copy a code block to clipboard",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "نسخ"
+    "A11Y_TASK_LIST_ITEM_CHECKED" : {
+      "comment" : "Accessibility suffix for a completed task list item",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محدد"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copia"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "চিহ্নিত"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopírovat"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "zaškrtnuto"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiér"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "markeret"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopieren"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "markiert"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Αντιγραφή"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "επιλεγμένο"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Copy"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "checked"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "marcado"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merkitty"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "coché"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopioi"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מסומן"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copier"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "चेक किया हुआ"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copier"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bejelölve"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "העתקה"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dicentang"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "प्रतिलिपि बनाएँ"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "selezionato"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiraj"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チェック済み"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Másolás"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택됨"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Salin"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ditandakan"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copia"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merket"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コピー"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aangevinkt"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "복사"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "zaznaczone"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Salin"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "marcado"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopier"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bifat"
           }
         },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiëren"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "отмечено"
           }
         },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiuj"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "markerad"
           }
         },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกแล้ว"
           }
         },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "işaretli"
           }
         },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiați"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "позначено"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Копировать"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã đánh dấu"
           }
         },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopírovať"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已勾选"
           }
         },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiera"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "คัดลอก"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopyala"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Копіювати"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sao chép"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "複製"
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已勾選"
           }
         }
       }
     },
-    "MARKDOWN_LIST": {
-      "comment": "Description for a list with some items",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "قائمة تتضمن %@ من العناصر"
+    "A11Y_TASK_LIST_ITEM_UNCHECKED" : {
+      "comment" : "Accessibility suffix for an incomplete task list item",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غير محدد"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Llista amb %@ elements"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "চিহ্নিত নয়"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seznam s(e) %@ položkami"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nezaškrtnuto"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liste med %@ elementer"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ikke markeret"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liste mit %@-Elementen"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nicht markiert"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Λίστα με %@ στοιχεία"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "μη επιλεγμένο"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "List with %@ items"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "unchecked"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "List with %@ items"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sin marcar"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista con %@ elementos"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ei merkitty"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista con %@ elementos"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "non coché"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Luettelo, jossa on %@ kohdetta"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא מסומן"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liste avec %@ éléments"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "चेक नहीं किया हुआ"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liste avec %@ éléments"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nincs bejelölve"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "רשימה עם %@ פריטים"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tidak dicentang"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ आइटम्स वाली सूची"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "non selezionato"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Popis s ovoliko stavki: %@"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未チェック"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista %@ elemmel"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 안 됨"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Daftar yang berisi %@ item"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tidak ditandakan"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Elenco con %@ elementi"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ikke merket"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 個のアイテムを含むリスト"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "niet aangevinkt"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@개의 항목이 있는 목록"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "niezaznaczone"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Senarai dengan %@ item"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "desmarcado"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liste med %@ elementer"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nebifat"
           }
         },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lijst met %@ items"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "не отмечено"
           }
         },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista z %@ elementami"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "omarkerad"
           }
         },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista com %@ itens"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่ได้เลือก"
           }
         },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista com %@ itens"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "işaretli değil"
           }
         },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Listă cu %@ elemente"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "не позначено"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Список из %@ элементов"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chưa đánh dấu"
           }
         },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zoznam s %@ položkami"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未勾选"
           }
         },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lista med %@ objekt"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "รายการที่มี %@ รายการ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ öğe içeren liste"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Список із такою кількістю елементів: %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Danh sách có %@ mục"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "包含 %@ 项的列表"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "包含 %@ 個項目的清單"
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未勾選"
           }
         }
       }
     },
-    "SELECT_MORE_TEXT": {
-      "comment": "Edit-menu action and modal title for selecting the full document text",
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Select more text"
+    "A11Y_TEXT_SELECTION_CLOSE" : {
+      "comment" : "Accessibility label for the button that dismisses the text selection modal",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق"
           }
         },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تحديد المزيد من النص"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "বন্ধ করুন"
           }
         },
-        "ca": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selecciona més text"
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tanca"
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vybrat další text"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavřít"
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vælg mere tekst"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luk"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weiteren Text auswählen"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schließen"
           }
         },
-        "el": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Επιλογή περισσότερου κειμένου"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Κλείσιμο"
           }
         },
-        "en-GB": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select more text"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seleccionar más texto"
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
           }
         },
-        "es-MX": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seleccionar más texto"
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar"
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Valitse lisää tekstiä"
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sélectionner plus de texte"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sulje"
           }
         },
-        "fr-CA": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sélectionner plus de texte"
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fermer"
           }
         },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "בחר טקסט נוסף"
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fermer"
           }
         },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "अधिक पाठ का चयन करें"
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "סגירה"
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Odaberi više teksta"
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बंद करें"
           }
         },
-        "hu": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Több szöveg kijelölése"
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatvori"
           }
         },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pilih teks lainnya"
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bezárás"
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seleziona altro testo"
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutup"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "その他のテキストを選択してください"
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiudi"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "더 많은 텍스트 선택"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閉じる"
           }
         },
-        "ms": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pilih lebih banyak teks"
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "닫기"
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg mer tekst"
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutup"
           }
         },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meer tekst selecteren"
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lukk"
           }
         },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zaznacz więcej tekstu"
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sluit"
           }
         },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selecionar mais texto"
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamknij"
           }
         },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selecionar mais texto"
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar"
           }
         },
-        "ro": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selectați mai mult text"
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выделить больше текста"
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Închide"
           }
         },
-        "sk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vybrať viac textu"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть"
           }
         },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Markera mer text"
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavrieť"
           }
         },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เลือกข้อความเพิ่มเติม"
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng"
           }
         },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Daha fazla metin seçin"
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ปิด"
           }
         },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вибрати додатковий текст"
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kapat"
           }
         },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chọn thêm văn bản"
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрити"
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择更多文本"
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đóng"
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選取更多文字"
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
           }
         }
       }
     },
-    "A11Y_IMAGE_VIEWER_CLOSE": {
-      "comment": "Accessibility label for the button that dismisses the fullscreen image viewer",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إغلاق"
+    "CODE_BLOCK_COPIED" : {
+      "comment" : "Button label shown after a code block has been copied to clipboard",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتمل النسخ"
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Schließen"
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "কপি করা হয়েছে"
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close"
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S'ha copiat"
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cerrar"
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkopírováno"
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fermer"
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieret"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "閉じる"
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiert"
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "닫기"
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αντιγράφηκε"
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭"
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied"
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "關閉"
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiado"
+          }
+        },
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiado"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopioitu"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copié"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copié"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הועתק"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कॉपी किया गया"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopirano"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Másolva"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disalin"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사됨"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disalin"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiert"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gekopieerd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skopiowano"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiado"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiado"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировано"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skopírované"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopierat"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คัดลอกแล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopyalandı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопійовано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã sao chép"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已複製"
+          }
+        }
+      }
+    },
+    "CODE_BLOCK_COPY" : {
+      "comment" : "Button label to copy a code block to clipboard",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نسخ"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "কপি করুন"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopírovat"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopier"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieren"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αντιγραφή"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        },
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopioi"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "העתקה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कॉपी करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiraj"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Másolás"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salin"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salin"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopier"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieer"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiuj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiază"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopírovať"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiera"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คัดลอก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopyala"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопіювати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sao chép"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製"
+          }
+        }
+      }
+    },
+    "MARKDOWN_LIST" : {
+      "comment" : "Accessibility label for a list item: 1-based position, total item count, and item text",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قائمة، العنصر %1$lld من %2$lld: ⁨%3$@⁩"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "তালিকা, মোট %2$lldটির মধ্যে %1$lld নম্বর আইটেম: %3$@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llista, element %1$lld de %2$lld: %3$@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seznam, položka %1$lld z %2$lld: %3$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste, emne %1$lld af %2$lld: %3$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste, Eintrag %1$lld von %2$lld: %3$@"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Λίστα, στοιχείο %1$lld από %2$lld: %3$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "List, item %1$lld of %2$lld: %3$@"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "List, item %1$lld of %2$lld: %3$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, elemento %1$lld de %2$lld: %3$@"
+          }
+        },
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, elemento %1$lld de %2$lld: %3$@"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luettelo, kohde %1$lld / %2$lld: %3$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste, élément %1$lld sur %2$lld : %3$@"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste, élément %1$lld sur %2$lld : %3$@"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "רשימה, פריט %1$lld מתוך %2$lld: ⁨%3$@⁩"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सूची, %2$lld में से आइटम %1$lld: %3$@"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Popis, stavka %1$lld od %2$lld: %3$@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, %1$lld. elem, összesen %2$lld: %3$@"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daftar, item ke-%1$lld dari %2$lld: %3$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elenco, elemento %1$lld di %2$lld: %3$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リスト、%2$lld項目中%1$lld番目：%3$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록, 전체 %2$lld개 중 %1$lld번째 항목: %3$@"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senarai, item ke-%1$lld daripada %2$lld: %3$@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste, objekt %1$lld av %2$lld: %3$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lijst, onderdeel %1$lld van %2$lld: %3$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, element %1$lld z %2$lld: %3$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, item %1$lld de %2$lld: %3$@"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, elemento %1$lld de %2$lld: %3$@"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listă, elementul %1$lld din %2$lld: %3$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список, элемент %1$lld из %2$lld: %3$@"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoznam, položka %1$lld z %2$lld: %3$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista, objekt %1$lld av %2$lld: %3$@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รายการ ลำดับที่ %1$lld จาก %2$lld รายการ: %3$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste, %2$lld öğeden %1$lld. öğe: %3$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Список, елемент %1$lld із %2$lld: %3$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danh sách, mục %1$lld trên %2$lld: %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列表，共 %2$lld 项，第 %1$lld 项：%3$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列表，共 %2$lld 項，第 %1$lld 項：%3$@"
+          }
+        }
+      }
+    },
+    "SELECT_MORE_TEXT" : {
+      "comment" : "Edit-menu action and modal title for selecting the full document text",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحديد المزيد من النص"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আরও লেখা বেছে নিন"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecciona més text"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vybrat další text"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg mere tekst"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weiteren Text auswählen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επιλογή περισσότερου κειμένου"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select more text"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select more text"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionar más texto"
+          }
+        },
+        "es-MX" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionar más texto"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valitse lisää tekstiä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionner plus de texte"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionner plus de texte"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בחירת עוד טקסט"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "और टेक्स्ट चुनें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberi više teksta"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "További szöveg kijelölése"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih teks lainnya"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleziona altro testo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "さらにテキストを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 많은 텍스트 선택"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih lebih banyak teks"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marker mer tekst"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecteer meer tekst"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaznacz więcej tekstu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecionar mais texto"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecionar mais texto"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selectează mai mult text"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделить больше текста"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vybrať viac textu"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markera mer text"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกข้อความเพิ่มเติม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daha fazla metin seç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вибрати більше тексту"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn thêm văn bản"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择更多文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取更多文字"
           }
         }
       }
     }
   },
-  "version": "1.1"
+  "version" : "1.1"
 }

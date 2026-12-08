@@ -451,7 +451,7 @@ private struct ToolActivityDetailView: View {
         case .processing:
             return String(localized: "COMMON_PROCESSING", defaultValue: "Processing")
         case .succeeded:
-            return String(localized: "COMMON_ACTION_DONE", defaultValue: "Done")
+            return String(localized: "COMMON_STATUS_SUCCEEDED", defaultValue: "Succeeded")
         case .failed:
             return String(localized: "COMMON_STATUS_FAILED", defaultValue: "Failed")
         case .denied:

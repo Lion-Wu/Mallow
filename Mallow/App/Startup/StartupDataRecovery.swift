@@ -264,7 +264,8 @@ nonisolated enum StartupDataRecovery {
             let selectedSettingsID = entity == "AppSettings" ? identityCounts.keys.min() : nil
             for row in rows {
                 try Task.checkCancellation()
-                let name = ["title", "name", "content"].compactMap { try? row.value($0, as: String.self) }.first
+                let storedName = ["title", "name", "content"].compactMap { try? row.value($0, as: String.self) }.first
+                let name = entity == "ChatSession" ? storedName.map(AppLocalization.chatTitle) : storedName
                 do {
                     guard let id = identity(row), !id.isEmpty, identityCounts[id] == 1 else { throw row.invalid("identity") }
                     guard selectedSettingsID == nil || selectedSettingsID == id else { throw row.invalid("additionalSettings") }
@@ -351,7 +352,7 @@ nonisolated enum StartupDataRecovery {
             let lookup = Dictionary(uniqueKeysWithValues: surviving.map { ($0.id, $0) })
             if !surviving.contains(where: { $0.id == session.activeRootMessageID && $0.parentMessage == nil }) {
                 if session.activeRootMessageID != nil, let row = sessionRows[session.id] {
-                    categories[0].issues.append(DataRecoveryIssue(row: row, entity: "ChatSession", name: session.title, reason: .selection))
+                    categories[0].issues.append(DataRecoveryIssue(row: row, entity: "ChatSession", name: session.displayTitle, reason: .selection))
                     categories[0].hasPartialLoss = true
                 }
                 session.activeRootMessageID = nil

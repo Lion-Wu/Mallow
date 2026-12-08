@@ -294,7 +294,7 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
             title: NSLocalizedString("CHAT_TOO_MANY_IMAGES", value: "Too Many Images", comment: "Title shown when the user imports more images than the current draft can accept"),
             message: String(
                 format: NSLocalizedString(
-                    "CHAT_ADDITIONAL_IMAGE_LIMIT", value: "This message can include %lld additional image attachments. Extra images were ignored.",
+                    "CHAT_ADDITIONAL_IMAGE_LIMIT", value: "Additional images allowed in this message: %lld. Extra images were skipped.",
                     comment: "Shown when imported images exceed the remaining attachment slots in the current draft"
                 ),
                 Int64(remainingSlots)

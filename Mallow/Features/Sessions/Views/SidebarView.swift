@@ -336,7 +336,7 @@ struct SidebarView: View {
 
     private func renameSession(_ session: ChatSession) {
         renamingSession = session
-        newTitle = session.title
+        newTitle = session.displayTitle
     }
 
     private func dismissRenameSheet() {
@@ -469,7 +469,7 @@ struct SidebarView: View {
                     key: .init(title: String(describing: group.id), calendarDay: Calendar.autoupdatingCurrent.startOfDay(for: Date())), content: AnyView(group.section.title.font(.caption).foregroundStyle(.secondary))))
                 for session in group.sessions {
                     rows.append(NativeSidebarRow(id: session.id, selectionID: session.id, isGroup: false,
-                        key: .init(title: session.title, preview: sidebarPreview(for: session), isRenaming: renamingSession?.id == session.id),
+                        key: .init(title: session.displayTitle, preview: sidebarPreview(for: session), isRenaming: renamingSession?.id == session.id),
                         content: AnyView(macSessionRow(session).contextMenu {
                             Button("COMMON_ACTION_RENAME") { renameSession(session) }
                             Button(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), role: .destructive) { requestDelete(for: session) }
@@ -699,7 +699,7 @@ struct SidebarView: View {
     private func macSessionRowContent(_ session: ChatSession) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.title)
+                Text(session.displayTitle)
                     .font(.headline)
                     .lineLimit(1)
                 sidebarPreviewText(for: sidebarPreview(for: session))
@@ -733,7 +733,7 @@ struct SidebarView: View {
     private func iosSessionRow(_ session: ChatSession) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.title)
+                Text(session.displayTitle)
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
                 sidebarPreviewText(for: sidebarPreview(for: session))

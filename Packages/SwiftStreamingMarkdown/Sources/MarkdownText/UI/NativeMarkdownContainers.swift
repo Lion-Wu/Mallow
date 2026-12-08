@@ -72,7 +72,7 @@ final class MarkdownNativeListBlock: MarkdownNativeBlock {
         let font = content.length > 0 ? content.attribute(.font, at: 0, effectiveRange: nil) as? MDFont : nil
         let citation = content.length > 0 ? content.attribute(.attachment, at: 0, effectiveRange: nil) as? InlineCitationAttachment : nil
         row.firstLineHeight = (citation?.font ?? font ?? Typography.base.mdFont).lineHeight
-        var label = markdownListAccessibilityLabel(for: content.string, at: index, length: items.count)
+        var label = String.markdownListItem(content.string, position: index + 1, count: items.count)
         if let checkbox = item.checkbox {
           label += ", " + (checkbox == .checked ? String.taskListItemChecked : String.taskListItemUnchecked)
         }
@@ -106,12 +106,12 @@ final class MarkdownNativeListBlock: MarkdownNativeBlock {
     var y: CGFloat = 0
     for row in rows {
       let markerSize = row.marker.markerSize
-      row.marker.frame = CGRect(x: indent, y: y + max(0, (row.firstLineHeight - markerSize.height) / 2), width: markerSize.width, height: markerSize.height)
-      row.first.frame = CGRect(origin: CGPoint(x: indent + markerSize.width + (ordered ? 11 : 1), y: y), size: row.firstSize)
+      row.marker.frame = CGRect(x: leadingX(inset: indent, width: markerSize.width), y: y + max(0, (row.firstLineHeight - markerSize.height) / 2), width: markerSize.width, height: markerSize.height)
+      row.first.frame = CGRect(origin: CGPoint(x: leadingX(inset: indent + markerSize.width + (ordered ? 11 : 1), width: row.firstSize.width), y: y), size: row.firstSize)
       y += max(row.firstSize.height, markerSize.height)
       if row.hasRemaining {
         y += 8
-        row.remaining.frame = CGRect(origin: CGPoint(x: indent, y: y), size: row.remainingSize)
+        row.remaining.frame = CGRect(origin: CGPoint(x: leadingX(inset: indent, width: row.remainingSize.width), y: y), size: row.remainingSize)
         y += row.remainingSize.height
       }
       y += 8
@@ -246,7 +246,7 @@ final class MarkdownNativeQuoteBlock: MarkdownNativeBlock {
     if nested {
       var y: CGFloat = 4
       for (child, size) in zip(children, sizes) {
-        child.frame = CGRect(origin: CGPoint(x: 11, y: y), size: size)
+        child.frame = CGRect(origin: CGPoint(x: leadingX(inset: 11, width: size.width), y: y), size: size)
         y += size.height + 12
       }
     } else {
@@ -254,15 +254,11 @@ final class MarkdownNativeQuoteBlock: MarkdownNativeBlock {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    let frame = CGRect(x: 0, y: 0, width: 3, height: bounds.height)
+    let frame = CGRect(x: leadingX(inset: 0, width: 3), y: 0, width: 3, height: bounds.height)
     if divider.frame != frame {
       divider.frame = frame
       divider.path = RoundedRectangle(cornerRadius: 8, style: .continuous).path(in: divider.bounds).cgPath
     }
     CATransaction.commit()
   }
-}
-
-private func markdownListAccessibilityLabel(for item: String, at index: Int, length: Int) -> String {
-  "\(String.markdownList(length: String(length))), item \(index + 1): \(item)"
 }

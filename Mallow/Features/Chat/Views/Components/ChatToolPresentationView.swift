@@ -460,7 +460,9 @@ private struct ReminderPresentationRow: View {
                     Spacer(minLength: 0)
 
                     ToolPresentationChip(
-                        text: isCompleted ? String(localized: "COMMON_ACTION_DONE", defaultValue: "Done") : String(localized: "COMMON_ACTION_OPEN", defaultValue: "Open"),
+                        text: isCompleted
+                            ? String(localized: "TOOLS_REMINDER_STATUS_COMPLETED", defaultValue: "Completed")
+                            : String(localized: "TOOLS_REMINDER_STATUS_INCOMPLETE", defaultValue: "Incomplete"),
                         systemImage: isCompleted ? "checkmark" : "circle",
                         tint: isCompleted ? .green : .blue
                     )

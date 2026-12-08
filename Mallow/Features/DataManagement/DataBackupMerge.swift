@@ -176,7 +176,7 @@ nonisolated enum DataBackupMerge {
             if incomingSessions[merged.sessions[index].id] != nil {
                 let value = merged.sessions[index]
                 let kind: DataImportChange.Kind = originalSessions[value.id].map { $0 == value ? .skipped : .updated } ?? .added
-                changes.append(DataImportChange(kind: kind, category: String(localized: "CHAT_LIST_TITLE", defaultValue: "Chats"), name: value.title, sessionID: value.id))
+                changes.append(DataImportChange(kind: kind, category: String(localized: "CHAT_LIST_TITLE", defaultValue: "Chats"), name: value.displayTitle, sessionID: value.id))
             }
         }
         try merged.validateRelationships()

@@ -76,7 +76,7 @@ struct EventKitCalendarTool: CalendarToolServing {
             payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
             return ChatToolExecutionPayload(
                 payload: payload,
-                summary: String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Found %d calendar event(s).", comment: "Tool summary"), 0)
+                summary: String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Calendar events found: %d.", comment: "Tool summary"), 0)
             )
         }
         let predicate = store.predicateForEvents(
@@ -115,7 +115,7 @@ struct EventKitCalendarTool: CalendarToolServing {
         payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
         return ChatToolExecutionPayload(
             payload: payload,
-            summary: String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Found %d calendar event(s).", comment: "Tool summary"), rows.count)
+            summary: String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Calendar events found: %d.", comment: "Tool summary"), rows.count)
         )
         #else
         throw ChatToolError.unsupported(NSLocalizedString("TOOLS_CALENDAR_UNSUPPORTED", value: "Calendar access is not available on this platform.", comment: "Tool-use error"))
@@ -352,7 +352,7 @@ struct EventKitRemindersTool: RemindersToolServing {
             payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
             return ChatToolExecutionPayload(
                 payload: payload,
-                summary: String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Found %d reminder(s).", comment: "Tool summary"), 0)
+                summary: String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Reminders found: %d.", comment: "Tool summary"), 0)
             )
         }
         let predicate = store.predicateForReminders(in: calendars)
@@ -419,7 +419,7 @@ struct EventKitRemindersTool: RemindersToolServing {
         payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
         return ChatToolExecutionPayload(
             payload: payload,
-            summary: String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Found %d reminder(s).", comment: "Tool summary"), rows.count)
+            summary: String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Reminders found: %d.", comment: "Tool summary"), rows.count)
         )
         #else
         throw ChatToolError.unsupported(NSLocalizedString("TOOLS_REMINDERS_UNSUPPORTED", value: "Reminders access is not available on this platform.", comment: "Tool-use error"))

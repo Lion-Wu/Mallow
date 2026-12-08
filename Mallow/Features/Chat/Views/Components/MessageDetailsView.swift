@@ -153,7 +153,7 @@ struct MessageDetailsView: View {
     private var sessionSection: some View {
         sectionBox("CHAT_SESSION", systemImage: "bubble.left.and.bubble.right") {
             detailRow("CHAT_SESSION_ID", fieldKey: "session.id", source: .local) { valueCode(formatUUID(message.session?.id)) }
-            detailRow("CHAT_SESSION_TITLE", fieldKey: "session.title", source: .local) { valueText(message.session?.title) }
+            detailRow("CHAT_SESSION_TITLE", fieldKey: "session.title", source: .local) { valueText(message.session?.displayTitle) }
             detailRow("CHAT_ACTIVE_ROOT_MESSAGE_ID", fieldKey: "session.activeRootMessageID", source: .local) { valueCode(formatUUID(message.session?.activeRootMessageID)) }
         }
     }

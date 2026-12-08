@@ -156,7 +156,7 @@ extension ChatView {
         ChatConversationLayout(
             audioManager: audioManager,
             scrollPosition: $scrollPosition,
-            navigationTitle: viewModel.chatSession.title,
+            navigationTitle: viewModel.chatSession.displayTitle,
             isInitialContentReady: initialRenderCoordinator.isReady,
             isVoiceOverlayPresented: voiceOverlayVM.isPresented,
             shouldDisplayAudioPlayer: shouldDisplayAudioPlayer,

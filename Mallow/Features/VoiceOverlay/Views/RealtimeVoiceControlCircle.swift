@@ -76,7 +76,7 @@ struct RealtimeVoiceControlCircle: View {
         if viewModel.state == .loading {
             return String(localized: "CHAT_GENERATION_IN_PROGRESS", defaultValue: "Wait for the model to finish generating a response.")
         }
-        return String(localized: "VOICE_ACCESSIBILITY_CONTROL_HINT", defaultValue: "Double-tap to control realtime voice. Use the Hold to talk action for push-to-talk.")
+        return String(localized: "VOICE_ACCESSIBILITY_CONTROL_HINT", defaultValue: "Double-tap to control the voice conversation. Use the recording action once to start dictating and again to finish.")
     }
 
     private var currentInteractionDiameter: CGFloat {
@@ -117,7 +117,7 @@ struct RealtimeVoiceControlCircle: View {
         .accessibilityAction {
             triggerTapAction()
         }
-        .accessibilityAction(named: Text("VOICE_ACTION_HOLD_TO_TALK")) {
+        .accessibilityAction(named: Text("VOICE_ACTION_TOGGLE_RECORDING")) {
             viewModel.performHoldToTalkAccessibilityAction()
         }
         .onDisappear {

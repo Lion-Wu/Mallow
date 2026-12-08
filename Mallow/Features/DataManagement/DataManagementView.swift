@@ -436,10 +436,10 @@ struct DataImportPreviewView: View {
             List(affectedSessions, id: \.id) { session in
                 NavigationLink {
                     conversation(session)
-                        .navigationTitle(session.title)
+                        .navigationTitle(session.displayTitle)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(session.title).lineLimit(2)
+                        Text(session.displayTitle).lineLimit(2)
                         Text(String(localized: "DATA_CHANGED_MESSAGES", defaultValue: "Changed Messages") + " · " + (messageChangesBySession[session.id]?.count ?? 0).formatted())
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -499,7 +499,14 @@ struct DataImportPreviewView: View {
                 Section {
                     if original == nil { Text(LocalizedStringResource("CHAT_TITLE_NEW", defaultValue: "New Chat")) }
                     if let original, original.title != session.title {
-                        Text(original.title + " → " + session.title).foregroundStyle(.secondary)
+                        HStack {
+                            Text(verbatim: original.displayTitle)
+                            Image(systemName: "arrow.forward")
+                                .accessibilityHidden(true)
+                            Text(verbatim: session.displayTitle)
+                        }
+                        .foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -509,7 +516,7 @@ struct DataImportPreviewView: View {
                         if let id = change.messageID, let message = messages[id] {
                             NavigationLink {
                                 messageChange(change, message: message)
-                                    .navigationTitle(change.kind == .updated ? LocalizedStringKey("DATA_ACTION_UPDATE_MESSAGE") : LocalizedStringKey("DATA_NEW_MESSAGES"))
+                                    .navigationTitle(change.kind == .updated ? LocalizedStringKey("DATA_ACTION_UPDATE_MESSAGE") : LocalizedStringKey("MESSAGE_DETAILS"))
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     if !message.content.isEmpty {
@@ -521,7 +528,7 @@ struct DataImportPreviewView: View {
                                     }
                                     HStack {
                                         if let createdAt = message.createdAt { Text(createdAt, style: .date) }
-                                        Text(change.kind == .updated ? LocalizedStringKey("DATA_ACTION_UPDATE_MESSAGE") : change.kind == .branch ? LocalizedStringKey("CHAT_BRANCH_NEW") : LocalizedStringKey("DATA_NEW_MESSAGES"))
+                                        Text(change.kind == .updated ? LocalizedStringKey("DATA_ACTION_UPDATE_MESSAGE") : change.kind == .branch ? LocalizedStringKey("CHAT_BRANCH_NEW") : LocalizedStringKey("DATA_IMPORT_ADD_DESCRIPTION"))
                                     }.font(.caption).foregroundStyle(.secondary)
                                 }
                             }

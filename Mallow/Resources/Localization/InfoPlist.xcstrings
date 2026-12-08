@@ -3,9 +3,26 @@
   "strings" : {
     "CFBundleDisplayName" : {
       "comment" : "Bundle display name",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "da" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mallow"
@@ -17,9 +34,15 @@
             "value" : "Mallow"
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Mallow"
           }
         },
@@ -29,7 +52,43 @@
             "value" : "Mallow"
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
         "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mallow"
@@ -42,6 +101,78 @@
           }
         },
         "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mallow"
@@ -63,9 +194,26 @@
     },
     "CFBundleName" : {
       "comment" : "Bundle name",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "da" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mallow"
@@ -77,9 +225,15 @@
             "value" : "Mallow"
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Mallow"
           }
         },
@@ -89,7 +243,43 @@
             "value" : "Mallow"
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
         "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mallow"
@@ -102,6 +292,78 @@
           }
         },
         "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow"
+          }
+        },
+        "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mallow"
@@ -123,132 +385,411 @@
     },
     "NSCalendarsFullAccessUsageDescription" : {
       "comment" : "Privacy - Calendars Full Access Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قراءة أحداث التقويم وإنشاؤها عندما تطلب من المساعد إدارة جدولك."
+            "value" : "يمكن للمساعد قراءة أحداث التقويم أو إنشاؤها أو حذفها بناءً على طلبك."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি বললে সহকারী ক্যালেন্ডারের ইভেন্ট দেখতে, তৈরি করতে বা মুছে ফেলতে পারে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na požádání může asistent číst, vytvářet nebo mazat události v kalendáři."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan læse, oprette eller slette kalenderbegivenheder, når du beder om det."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kalenderereignisse lesen und erstellen, wenn du den Assistenten bittest, deinen Kalender zu verwalten."
+            "value" : "Auf Wunsch kann der Assistent Kalenderereignisse lesen, erstellen oder löschen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όταν το ζητήσετε, ο βοηθός μπορεί να διαβάσει, να δημιουργήσει ή να διαγράψει γεγονότα στο ημερολόγιό σας."
           }
         },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Read and create calendar events when you ask the assistant to work with your schedule."
+            "state" : "translated",
+            "value" : "When you ask, the assistant can read, create, or delete calendar events."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leer y crear eventos del calendario cuando le pidas al asistente que gestione tu agenda."
+            "value" : "Cuando se lo pidas, el asistente podrá consultar, crear o eliminar eventos del calendario."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avustaja voi pyynnöstäsi lukea, luoda tai poistaa kalenteritapahtumia."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire et créer des événements de calendrier lorsque vous demandez à l’assistant de gérer votre emploi du temps."
+            "value" : "À votre demande, l’assistant peut consulter, créer ou supprimer des événements dans votre calendrier."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לפי בקשתך, העוזר יכול לקרוא, ליצור או למחוק אירועים בלוח השנה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके कहने पर सहायक कैलेंडर इवेंट पढ़ सकता है, बना सकता है या मिटा सकता है।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kérésedre az asszisztens elolvashatja, létrehozhatja vagy törölheti a naptáreseményeket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan Anda, asisten dapat membaca, membuat, atau menghapus acara kalender."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su tua richiesta, l’assistente può consultare, creare o eliminare eventi del calendario."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アシスタントに予定の操作を依頼したときに、カレンダーの予定を読み取り、作成するために使用します。"
+            "value" : "依頼に応じて、アシスタントがカレンダーの予定を確認、作成、削除できるようにします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "어시스턴트에게 일정 작업을 요청할 때 캘린더 이벤트를 읽고 생성하는 데 사용합니다."
+            "value" : "요청하면 어시스턴트가 캘린더 일정을 확인하거나 생성 또는 삭제할 수 있습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan anda, pembantu boleh membaca, mencipta atau memadamkan acara kalendar."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan lese, opprette eller slette kalenderhendelser når du ber om det."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als je erom vraagt, kan de assistent agenda-activiteiten bekijken, aanmaken of verwijderen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na Twoją prośbę asystent może odczytywać, tworzyć lub usuwać wydarzenia w kalendarzu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando você pedir, o assistente poderá consultar, criar ou apagar eventos do calendário."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cererea ta, asistentul poate citi, crea sau șterge evenimente din calendar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По вашей просьбе ассистент может просматривать, создавать или удалять события календаря."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan läsa, skapa eller radera kalenderaktiviteter när du ber om det."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อคุณขอ ผู้ช่วยสามารถอ่าน สร้าง หรือลบกิจกรรมในปฏิทินได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstediğinizde asistan takvim etkinliklerini okuyabilir, oluşturabilir veya silebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На ваше прохання асистент може переглядати, створювати або видаляти події календаря."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi bạn yêu cầu, trợ lý có thể xem, tạo hoặc xóa sự kiện trong lịch."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于在你要求助理处理日程时读取和创建日历日程。"
+            "value" : "你可以让助手查看、创建或删除日历中的日程。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用於在你要求助理處理行程時讀取和建立行事曆事件。"
+            "value" : "你可以請助理查看、新增或刪除行事曆中的行程。"
           }
         }
       }
     },
     "NSCalendarsUsageDescription" : {
       "comment" : "Privacy - Calendars Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قراءة أحداث التقويم وإنشاؤها عندما تطلب من المساعد إدارة جدولك."
+            "value" : "يمكن للمساعد قراءة أحداث التقويم أو إنشاؤها أو حذفها بناءً على طلبك."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি বললে সহকারী ক্যালেন্ডারের ইভেন্ট দেখতে, তৈরি করতে বা মুছে ফেলতে পারে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na požádání může asistent číst, vytvářet nebo mazat události v kalendáři."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan læse, oprette eller slette kalenderbegivenheder, når du beder om det."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kalenderereignisse lesen und erstellen, wenn du den Assistenten bittest, deinen Kalender zu verwalten."
+            "value" : "Auf Wunsch kann der Assistent Kalenderereignisse lesen, erstellen oder löschen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όταν το ζητήσετε, ο βοηθός μπορεί να διαβάσει, να δημιουργήσει ή να διαγράψει γεγονότα στο ημερολόγιό σας."
           }
         },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Read and create calendar events when you ask the assistant to work with your schedule."
+            "state" : "translated",
+            "value" : "When you ask, the assistant can read, create, or delete calendar events."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leer y crear eventos del calendario cuando le pidas al asistente que gestione tu agenda."
+            "value" : "Cuando se lo pidas, el asistente podrá consultar, crear o eliminar eventos del calendario."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avustaja voi pyynnöstäsi lukea, luoda tai poistaa kalenteritapahtumia."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire et créer des événements de calendrier lorsque vous demandez à l’assistant de gérer votre emploi du temps."
+            "value" : "À votre demande, l’assistant peut consulter, créer ou supprimer des événements dans votre calendrier."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לפי בקשתך, העוזר יכול לקרוא, ליצור או למחוק אירועים בלוח השנה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके कहने पर सहायक कैलेंडर इवेंट पढ़ सकता है, बना सकता है या मिटा सकता है।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kérésedre az asszisztens elolvashatja, létrehozhatja vagy törölheti a naptáreseményeket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan Anda, asisten dapat membaca, membuat, atau menghapus acara kalender."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su tua richiesta, l’assistente può consultare, creare o eliminare eventi del calendario."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アシスタントに予定の操作を依頼したときに、カレンダーの予定を読み取り、作成するために使用します。"
+            "value" : "依頼に応じて、アシスタントがカレンダーの予定を確認、作成、削除できるようにします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "어시스턴트에게 일정 작업을 요청할 때 캘린더 이벤트를 읽고 생성하는 데 사용합니다."
+            "value" : "요청하면 어시스턴트가 캘린더 일정을 확인하거나 생성 또는 삭제할 수 있습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan anda, pembantu boleh membaca, mencipta atau memadamkan acara kalendar."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan lese, opprette eller slette kalenderhendelser når du ber om det."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als je erom vraagt, kan de assistent agenda-activiteiten bekijken, aanmaken of verwijderen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na Twoją prośbę asystent może odczytywać, tworzyć lub usuwać wydarzenia w kalendarzu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando você pedir, o assistente poderá consultar, criar ou apagar eventos do calendário."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cererea ta, asistentul poate citi, crea sau șterge evenimente din calendar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По вашей просьбе ассистент может просматривать, создавать или удалять события календаря."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan läsa, skapa eller radera kalenderaktiviteter när du ber om det."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อคุณขอ ผู้ช่วยสามารถอ่าน สร้าง หรือลบกิจกรรมในปฏิทินได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstediğinizde asistan takvim etkinliklerini okuyabilir, oluşturabilir veya silebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На ваше прохання асистент може переглядати, створювати або видаляти події календаря."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi bạn yêu cầu, trợ lý có thể xem, tạo hoặc xóa sự kiện trong lịch."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于在你要求助理处理日程时读取和创建日历日程。"
+            "value" : "你可以让助手查看、创建或删除日历中的日程。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用於在你要求助理處理行程時讀取和建立行事曆事件。"
+            "value" : "你可以請助理查看、新增或刪除行事曆中的行程。"
           }
         }
       }
     },
     "NSCameraUsageDescription" : {
       "comment" : "Privacy - Camera Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "التقاط صور وإضافتها إلى رسائل الدردشة."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ছবি তুলে চ্যাটের বার্তায় জুড়ে দেয়।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pořizuje fotky pro připojení ke zprávám v konverzaci."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tager billeder, så de kan føjes til chatbeskeder."
           }
         },
         "de" : {
@@ -257,9 +798,15 @@
             "value" : "Fotos aufnehmen und zu Chatnachrichten hinzufügen."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Τραβά φωτογραφίες για επισύναψη σε μηνύματα συνομιλίας."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Take photos and add them to chat messages."
           }
         },
@@ -269,10 +816,46 @@
             "value" : "Tomar fotos y agregarlas a los mensajes de chat."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottaa kuvia keskusteluviesteihin liittämistä varten."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prendre des photos et les ajouter aux messages de chat."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "צילום תמונות וצירופן להודעות בשיחה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फ़ोटो लेने और उन्हें चैट के संदेशों में अटैच करने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fényképek készítése és csatolása a beszélgetés üzeneteihez."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mengambil foto dan melampirkannya ke pesan obrolan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di scattare foto e allegarle ai messaggi in chat."
           }
         },
         "ja" : {
@@ -285,6 +868,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "사진을 촬영해 채팅 메시지에 추가하는 데 사용합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ambil foto dan lampirkannya pada mesej sembang."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tar bilder slik at de kan legges ved chatmeldinger."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maak foto’s en voeg ze toe aan berichten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Robi zdjęcia, aby dołączać je do wiadomości w rozmowach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite tirar fotos e anexá-las às mensagens da conversa."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face poze și le atașează la mesajele din conversații."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Камера нужна, чтобы делать снимки и прикреплять их к сообщениям."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tar bilder så att de kan bifogas i chattmeddelanden."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ถ่ายรูปและแนบลงในข้อความแชท"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoğraf çekmek ve sohbet mesajlarına eklemek için kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дає змогу робити знімки й додавати їх до повідомлень у розмові."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chụp ảnh và đính kèm vào tin nhắn trò chuyện."
           }
         },
         "zh-Hans" : {
@@ -303,12 +958,29 @@
     },
     "NSLocalNetworkUsageDescription" : {
       "comment" : "Privacy - Local Network Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "الاتصال بخوادم الدردشة والصوت التي تضبطها على شبكتك المحلية لإرسال الرسائل وتوليد الكلام."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "বার্তা পাঠাতে এবং কণ্ঠ তৈরি করতে স্থানীয় নেটওয়ার্কে আপনার সেট করা চ্যাট ও ভয়েস সার্ভারে সংযোগ করে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Připojuje se k textovým a hlasovým serverům nastaveným v místní síti, aby mohl odesílat zprávy a vytvářet řeč."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opretter forbindelse til de tekst- og stemmeservere, du konfigurerer på det lokale netværk, for at sende beskeder og generere tale."
           }
         },
         "de" : {
@@ -317,9 +989,15 @@
             "value" : "Verbindung mit den von dir im lokalen Netzwerk konfigurierten Chat- und Sprachservern herstellen, um Nachrichten zu senden und Sprache zu erzeugen."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδέεται με τους διακομιστές συνομιλίας και φωνής που έχετε διαμορφώσει στο τοπικό σας δίκτυο, ώστε να στέλνει μηνύματα και να συνθέτει ομιλία."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Connect to the chat and voice servers you configure on your local network to send messages and generate speech."
           }
         },
@@ -329,10 +1007,46 @@
             "value" : "Conectarse a los servidores de chat y voz que configures en tu red local para enviar mensajes y generar voz."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yhdistää paikallisverkossa määrittämiisi teksti- ja puhepalvelimiin viestien lähettämistä ja puheen luomista varten."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Se connecter aux serveurs de discussion et de synthèse vocale que vous configurez sur votre réseau local pour envoyer des messages et générer de la parole."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התחברות לשרתי השיחה והקול שהוגדרו ברשת המקומית לצורך שליחת הודעות ויצירת דיבור."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "संदेश भेजने और आवाज़ बनाने के लिए आपके स्थानीय नेटवर्क पर सेट किए गए टेक्स्ट और वॉइस सर्वर से कनेक्ट करने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Csatlakozás a helyi hálózaton beállított szöveg- és hangszerverekhez üzenetküldéshez és beszéd létrehozásához."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terhubung ke server obrolan dan suara yang Anda atur di jaringan lokal untuk mengirim pesan dan menyintesis ucapan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di connettersi ai server di chat e vocali configurati sulla rete locale per inviare messaggi e sintetizzare la voce."
           }
         },
         "ja" : {
@@ -345,6 +1059,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "로컬 네트워크에 설정한 채팅 및 음성 서버에 연결하여 메시지를 보내고 음성을 생성하는 데 사용합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sambung ke pelayan sembang dan suara yang anda konfigurasikan dalam rangkaian setempat untuk menghantar mesej dan menjana pertuturan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kobler til tekst- og taleserverne du konfigurerer i lokalnettet for å sende meldinger og generere tale."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbind met de tekst- en spraakservers die je op je lokale netwerk instelt om berichten te versturen en spraak te genereren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Łączy się z serwerami tekstowymi i głosowymi skonfigurowanymi w sieci lokalnej, aby wysyłać wiadomości i generować mowę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite conectar-se aos servidores de texto e voz que você configurou na rede local para enviar mensagens e sintetizar fala."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se conectează la serverele de conversații și voce configurate de tine în rețeaua locală pentru a trimite mesaje și a genera vorbire."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложение подключается к настроенным вами серверам чатов и озвучивания в локальной сети, чтобы отправлять сообщения и синтезировать речь."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ansluter till de text- och röstservrar som du konfigurerar i ditt lokala nätverk för att skicka meddelanden och skapa tal."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อมต่อเซิร์ฟเวอร์ข้อความและเสียงที่คุณตั้งค่าในเครือข่ายภายในเพื่อส่งข้อความและสังเคราะห์เสียง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesaj göndermek ve konuşma sesi üretmek için yerel ağınızda yapılandırdığınız metin ve ses sunucularına bağlanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підʼєднується до налаштованих вами текстових і голосових серверів у локальній мережі, щоб надсилати повідомлення та синтезувати мовлення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối với các máy chủ trò chuyện và giọng nói bạn thiết lập trong mạng cục bộ để gửi tin nhắn và tổng hợp giọng nói."
           }
         },
         "zh-Hans" : {
@@ -363,12 +1149,29 @@
     },
     "NSLocationUsageDescription" : {
       "comment" : "Privacy - Location Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "قراءة موقعك الحالي عندما تطلب من المساعد استخدام سياق الموقع."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি সহকারীকে আপনার অবস্থান বিবেচনা করতে বললে বর্তমান অবস্থান পড়ে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zjišťuje vaši aktuální polohu, když asistenta požádáte, aby ji zohlednil."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Læser din aktuelle lokalitet, når du beder assistenten om at tage højde for den."
           }
         },
         "de" : {
@@ -377,9 +1180,15 @@
             "value" : "Deinen aktuellen Standort lesen, wenn du den Assistenten bittest, Standortinformationen zu verwenden."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Διαβάζει την τρέχουσα τοποθεσία σας όταν ζητάτε από τον βοηθό να τη λάβει υπόψη."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Read your current location when you ask the assistant to use location context."
           }
         },
@@ -389,10 +1198,46 @@
             "value" : "Leer tu ubicación actual cuando le pidas al asistente que use el contexto de ubicación."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lukee nykyisen sijaintisi, kun pyydät avustajaa ottamaan sen huomioon."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lire votre position actuelle lorsque vous demandez à l’assistant d’utiliser le contexte de localisation."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "קריאת המיקום הנוכחי כשמבקשים מהעוזר להתחשב במיקום."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जब आप सहायक से अपनी लोकेशन का इस्तेमाल करने को कहेंगे, तब मौजूदा लोकेशन जानने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Az aktuális helyzeted lekérése, amikor arra kéred az asszisztenst, hogy vegye figyelembe."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mendapatkan lokasi saat Anda meminta asisten mempertimbangkan lokasi Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di rilevare la tua posizione attuale quando chiedi all’assistente di tenerne conto."
           }
         },
         "ja" : {
@@ -405,6 +1250,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "어시스턴트에게 위치 정보 사용을 요청할 때 현재 위치를 읽는 데 사용합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dapatkan lokasi semasa apabila anda meminta pembantu menggunakan maklumat lokasi sebagai konteks."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter din nåværende posisjon når du ber assistenten om å ta hensyn til den."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow gebruikt je huidige locatie als je de assistent vraagt daar rekening mee te houden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odczytuje Twoje położenie, gdy poprosisz asystenta o uwzględnienie go w odpowiedzi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite obter sua localização atual quando você pedir ao assistente que a considere."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Citește localizarea ta actuală când îi ceri asistentului să o folosească drept context."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложение определяет вашу текущую геопозицию, когда вы просите ассистента её учесть."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hämtar din aktuella plats när du ber assistenten att ta hänsyn till var du är."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อ่านตำแหน่งที่ตั้งปัจจุบันเมื่อคุณขอให้ผู้ช่วยใช้ตำแหน่งที่ตั้งเป็นบริบท"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asistandan konumunuzu dikkate almasını istediğinizde geçerli konumunuzu almak için kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Визначає ваше поточне місцеположення, коли ви просите асистента його врахувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lấy vị trí hiện tại khi bạn yêu cầu trợ lý sử dụng thông tin vị trí làm ngữ cảnh."
           }
         },
         "zh-Hans" : {
@@ -423,12 +1340,29 @@
     },
     "NSLocationWhenInUseUsageDescription" : {
       "comment" : "Privacy - Location When In Use Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "قراءة موقعك الحالي عندما تطلب من المساعد استخدام سياق الموقع."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি সহকারীকে আপনার অবস্থান বিবেচনা করতে বললে বর্তমান অবস্থান পড়ে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zjišťuje vaši aktuální polohu, když asistenta požádáte, aby ji zohlednil."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Læser din aktuelle lokalitet, når du beder assistenten om at tage højde for den."
           }
         },
         "de" : {
@@ -437,9 +1371,15 @@
             "value" : "Deinen aktuellen Standort lesen, wenn du den Assistenten bittest, Standortinformationen zu verwenden."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Διαβάζει την τρέχουσα τοποθεσία σας όταν ζητάτε από τον βοηθό να τη λάβει υπόψη."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Read your current location when you ask the assistant to use location context."
           }
         },
@@ -449,10 +1389,46 @@
             "value" : "Leer tu ubicación actual cuando le pidas al asistente que use el contexto de ubicación."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lukee nykyisen sijaintisi, kun pyydät avustajaa ottamaan sen huomioon."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lire votre position actuelle lorsque vous demandez à l’assistant d’utiliser le contexte de localisation."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "קריאת המיקום הנוכחי כשמבקשים מהעוזר להתחשב במיקום."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जब आप सहायक से अपनी लोकेशन का इस्तेमाल करने को कहेंगे, तब मौजूदा लोकेशन जानने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Az aktuális helyzeted lekérése, amikor arra kéred az asszisztenst, hogy vegye figyelembe."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mendapatkan lokasi saat Anda meminta asisten mempertimbangkan lokasi Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di rilevare la tua posizione attuale quando chiedi all’assistente di tenerne conto."
           }
         },
         "ja" : {
@@ -465,6 +1441,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "어시스턴트에게 위치 정보 사용을 요청할 때 현재 위치를 읽는 데 사용합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dapatkan lokasi semasa apabila anda meminta pembantu menggunakan maklumat lokasi sebagai konteks."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henter din nåværende posisjon når du ber assistenten om å ta hensyn til den."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow gebruikt je huidige locatie als je de assistent vraagt daar rekening mee te houden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odczytuje Twoje położenie, gdy poprosisz asystenta o uwzględnienie go w odpowiedzi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite obter sua localização atual quando você pedir ao assistente que a considere."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Citește localizarea ta actuală când îi ceri asistentului să o folosească drept context."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложение определяет вашу текущую геопозицию, когда вы просите ассистента её учесть."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hämtar din aktuella plats när du ber assistenten att ta hänsyn till var du är."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อ่านตำแหน่งที่ตั้งปัจจุบันเมื่อคุณขอให้ผู้ช่วยใช้ตำแหน่งที่ตั้งเป็นบริบท"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asistandan konumunuzu dikkate almasını istediğinizde geçerli konumunuzu almak için kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Визначає ваше поточне місцеположення, коли ви просите асистента його врахувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lấy vị trí hiện tại khi bạn yêu cầu trợ lý sử dụng thông tin vị trí làm ngữ cảnh."
           }
         },
         "zh-Hans" : {
@@ -483,12 +1531,29 @@
     },
     "NSMicrophoneUsageDescription" : {
       "comment" : "Privacy - Microphone Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "تسجيل صوتك لدعم وضع الصوت."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভয়েস মোডের জন্য আপনার কণ্ঠ রেকর্ড করে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nahrává váš hlas pro hlasový režim."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optager din stemme til brug i stemmetilstand."
           }
         },
         "de" : {
@@ -497,9 +1562,15 @@
             "value" : "Deine Stimme aufnehmen, um den Sprachmodus zu unterstützen."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Καταγράφει τη φωνή σας για τη φωνητική λειτουργία."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Record your voice to support voice mode."
           }
         },
@@ -509,10 +1580,46 @@
             "value" : "Grabar tu voz para admitir el modo de voz."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tallentaa äänesi puhetilaa varten."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enregistrer votre voix afin de prendre en charge le mode vocal."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הקלטת קול לצורך שימוש במצב קולי."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वॉइस मोड में आपकी आवाज़ रिकॉर्ड करने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hangod rögzítése a hangmód használatához."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merekam suara Anda agar mode suara dapat digunakan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di registrare la tua voce per usare la modalità vocale."
           }
         },
         "ja" : {
@@ -525,6 +1632,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "음성 모드를 지원하기 위해 목소리를 녹음합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rakam suara anda bagi menyokong mod suara."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tar opp stemmen din for å bruke talemodus."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow neemt je stem op voor gesprekken in de spraakmodus."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nagrywa Twój głos na potrzeby trybu głosowego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite gravar a sua voz para o funcionamento do modo de voz."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Înregistrează vocea ta pentru modul vocal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Микрофон нужен для записи вашей речи в голосовом режиме."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spelar in din röst för röstläget."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บันทึกเสียงของคุณสำหรับการใช้งานโหมดเสียง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesli modda konuşmanızı kaydetmek için kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записує ваш голос для роботи голосового режиму."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ghi âm giọng nói của bạn để sử dụng chế độ giọng nói."
           }
         },
         "zh-Hans" : {
@@ -543,12 +1722,29 @@
     },
     "NSMotionUsageDescription" : {
       "comment" : "Privacy - Motion Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "قراءة لقطة قصيرة لحركة الجهاز عندما تطلب من المساعد استخدام سياق حركة الجهاز."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি সহকারীকে ডিভাইসের নড়াচড়ার তথ্য বিবেচনা করতে বললে তার একটি ছোট নমুনা পড়ে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čte krátký vzorek pohybu zařízení, když asistenta požádáte, aby zohlednil údaje o pohybu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Læser en kort måling af enhedens bevægelse, når du beder assistenten om at tage højde for bevægelsesdata."
           }
         },
         "de" : {
@@ -557,9 +1753,15 @@
             "value" : "Eine kurze Momentaufnahme der Gerätebewegung lesen, wenn du den Assistenten bittest, Gerätebewegungsdaten zu verwenden."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Διαβάζει ένα σύντομο δείγμα κίνησης της συσκευής όταν ζητάτε από τον βοηθό να λάβει υπόψη αυτά τα δεδομένα."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Read a short motion snapshot when you ask the assistant to use device motion context."
           }
         },
@@ -569,10 +1771,46 @@
             "value" : "Leer una muestra breve del movimiento del dispositivo cuando le pidas al asistente que use ese contexto."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lukee lyhyen näytteen laitteen liikkeestä, kun pyydät avustajaa käyttämään liiketietoja kontekstina."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lire un bref instantané des mouvements de l’appareil lorsque vous demandez à l’assistant d’utiliser ce contexte."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "קריאת דגימה קצרה של תנועת המכשיר כשמבקשים מהעוזר להביא בחשבון את נתוני התנועה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जब आप सहायक से डिवाइस की गतिविधि का संदर्भ इस्तेमाल करने को कहेंगे, तब गतिविधि का एक छोटा सैंपल पढ़ने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rövid minta beolvasása az eszköz mozgásáról, amikor arra kéred az asszisztenst, hogy vegye figyelembe a mozgásadatokat."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Membaca cuplikan singkat gerakan perangkat saat Anda meminta asisten mempertimbangkan data tersebut."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di leggere un breve campione dei dati di movimento del dispositivo quando chiedi all’assistente di tenerne conto."
           }
         },
         "ja" : {
@@ -585,6 +1823,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "어시스턴트에게 기기 동작 정보 사용을 요청할 때 짧은 동작 데이터 스냅샷을 읽는 데 사용합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baca sampel ringkas gerakan peranti apabila anda meminta pembantu menggunakan data gerakan sebagai konteks."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leser en kort måling av enhetens bevegelse når du ber assistenten om å bruke bevegelsesdata som kontekst."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mallow leest kort de bewegingsgegevens van je apparaat uit als je de assistent vraagt daar rekening mee te houden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odczytuje krótką próbkę ruchu urządzenia, gdy poprosisz asystenta o uwzględnienie tych danych."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite ler uma breve amostra do movimento do dispositivo quando você pedir ao assistente que considere esses dados."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Citește o scurtă mostră de date despre mișcarea dispozitivului când îi ceri asistentului să folosească aceste date drept context."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложение считывает короткий фрагмент данных о движении устройства, когда вы просите ассистента их учесть."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läser en kort ögonblicksbild av enhetens rörelse när du ber assistenten att ta hänsyn till rörelsedata."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อ่านตัวอย่างข้อมูลการเคลื่อนไหวช่วงสั้น ๆ เมื่อคุณขอให้ผู้ช่วยใช้การเคลื่อนไหวของอุปกรณ์เป็นบริบท"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asistandan aygıt hareketini dikkate almasını istediğinizde kısa bir hareket örneği okumak için kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зчитує короткий зразок даних про рух пристрою, коли ви просите асистента їх урахувати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đọc một mẫu dữ liệu chuyển động ngắn khi bạn yêu cầu trợ lý sử dụng thông tin chuyển động của thiết bị làm ngữ cảnh."
           }
         },
         "zh-Hans" : {
@@ -603,132 +1913,411 @@
     },
     "NSRemindersFullAccessUsageDescription" : {
       "comment" : "Privacy - Reminders Full Access Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قراءة التذكيرات وإنشاؤها عندما تطلب من المساعد إدارة التذكيرات."
+            "value" : "يمكن للمساعد قراءة التذكيرات أو إنشاؤها أو حذفها بناءً على طلبك."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি বললে সহকারী অনুস্মারক দেখতে, তৈরি করতে বা মুছে ফেলতে পারে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na požádání může asistent číst, vytvářet nebo mazat připomínky."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan læse, oprette eller slette påmindelser, når du beder om det."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erinnerungen lesen und erstellen, wenn du den Assistenten bittest, deine Erinnerungen zu verwalten."
+            "value" : "Auf Wunsch kann der Assistent Erinnerungen lesen, erstellen oder löschen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όταν το ζητήσετε, ο βοηθός μπορεί να διαβάσει, να δημιουργήσει ή να διαγράψει υπομνήσεις."
           }
         },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Read and create reminders when you ask the assistant to work with reminders."
+            "state" : "translated",
+            "value" : "When you ask, the assistant can read, create, or delete reminders."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leer y crear recordatorios cuando le pidas al asistente que gestione tus recordatorios."
+            "value" : "Cuando se lo pidas, el asistente podrá consultar, crear o eliminar recordatorios."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avustaja voi pyynnöstäsi lukea, luoda tai poistaa muistutuksia."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire et créer des rappels lorsque vous demandez à l’assistant de gérer vos rappels."
+            "value" : "À votre demande, l’assistant peut consulter, créer ou supprimer des rappels."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לפי בקשתך, העוזר יכול לקרוא, ליצור או למחוק תזכורות."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके कहने पर सहायक रिमाइंडर पढ़ सकता है, बना सकता है या मिटा सकता है।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kérésedre az asszisztens elolvashatja, létrehozhatja vagy törölheti az emlékeztetőket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan Anda, asisten dapat membaca, membuat, atau menghapus pengingat."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su tua richiesta, l’assistente può consultare, creare o eliminare promemoria."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アシスタントにリマインダーの操作を依頼したときに、リマインダーを読み取り、作成するために使用します。"
+            "value" : "依頼に応じて、アシスタントがリマインダーを確認、作成、削除できるようにします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "어시스턴트에게 미리 알림 작업을 요청할 때 미리 알림을 읽고 생성하는 데 사용합니다."
+            "value" : "요청하면 어시스턴트가 미리 알림을 확인하거나 생성 또는 삭제할 수 있습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan anda, pembantu boleh membaca, mencipta atau memadamkan peringatan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan lese, opprette eller slette påminnelser når du ber om det."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als je erom vraagt, kan de assistent herinneringen bekijken, aanmaken of verwijderen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na Twoją prośbę asystent może odczytywać, tworzyć lub usuwać przypomnienia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando você pedir, o assistente poderá consultar, criar ou apagar lembretes."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cererea ta, asistentul poate citi, crea sau șterge mementouri."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По вашей просьбе ассистент может просматривать, создавать или удалять напоминания."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan läsa, skapa eller radera påminnelser när du ber om det."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อคุณขอ ผู้ช่วยสามารถอ่าน สร้าง หรือลบรายการเตือนความจำได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstediğinizde asistan anımsatıcıları okuyabilir, oluşturabilir veya silebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На ваше прохання асистент може переглядати, створювати або видаляти нагадування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi bạn yêu cầu, trợ lý có thể xem, tạo hoặc xóa lời nhắc."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于在你要求助理处理提醒事项时读取和创建提醒事项。"
+            "value" : "你可以让助手查看、创建或删除提醒事项。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用於在你要求助理處理提醒事項時讀取和建立提醒事項。"
+            "value" : "你可以請助理查看、新增或刪除提醒事項。"
           }
         }
       }
     },
     "NSRemindersUsageDescription" : {
       "comment" : "Privacy - Reminders Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قراءة التذكيرات وإنشاؤها عندما تطلب من المساعد إدارة التذكيرات."
+            "value" : "يمكن للمساعد قراءة التذكيرات أو إنشاؤها أو حذفها بناءً على طلبك."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি বললে সহকারী অনুস্মারক দেখতে, তৈরি করতে বা মুছে ফেলতে পারে।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na požádání může asistent číst, vytvářet nebo mazat připomínky."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan læse, oprette eller slette påmindelser, når du beder om det."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erinnerungen lesen und erstellen, wenn du den Assistenten bittest, deine Erinnerungen zu verwalten."
+            "value" : "Auf Wunsch kann der Assistent Erinnerungen lesen, erstellen oder löschen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όταν το ζητήσετε, ο βοηθός μπορεί να διαβάσει, να δημιουργήσει ή να διαγράψει υπομνήσεις."
           }
         },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "Read and create reminders when you ask the assistant to work with reminders."
+            "state" : "translated",
+            "value" : "When you ask, the assistant can read, create, or delete reminders."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leer y crear recordatorios cuando le pidas al asistente que gestione tus recordatorios."
+            "value" : "Cuando se lo pidas, el asistente podrá consultar, crear o eliminar recordatorios."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avustaja voi pyynnöstäsi lukea, luoda tai poistaa muistutuksia."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire et créer des rappels lorsque vous demandez à l’assistant de gérer vos rappels."
+            "value" : "À votre demande, l’assistant peut consulter, créer ou supprimer des rappels."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לפי בקשתך, העוזר יכול לקרוא, ליצור או למחוק תזכורות."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके कहने पर सहायक रिमाइंडर पढ़ सकता है, बना सकता है या मिटा सकता है।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kérésedre az asszisztens elolvashatja, létrehozhatja vagy törölheti az emlékeztetőket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan Anda, asisten dapat membaca, membuat, atau menghapus pengingat."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su tua richiesta, l’assistente può consultare, creare o eliminare promemoria."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アシスタントにリマインダーの操作を依頼したときに、リマインダーを読み取り、作成するために使用します。"
+            "value" : "依頼に応じて、アシスタントがリマインダーを確認、作成、削除できるようにします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "어시스턴트에게 미리 알림 작업을 요청할 때 미리 알림을 읽고 생성하는 데 사용합니다."
+            "value" : "요청하면 어시스턴트가 미리 알림을 확인하거나 생성 또는 삭제할 수 있습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atas permintaan anda, pembantu boleh membaca, mencipta atau memadamkan peringatan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan lese, opprette eller slette påminnelser når du ber om det."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als je erom vraagt, kan de assistent herinneringen bekijken, aanmaken of verwijderen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na Twoją prośbę asystent może odczytywać, tworzyć lub usuwać przypomnienia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando você pedir, o assistente poderá consultar, criar ou apagar lembretes."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cererea ta, asistentul poate citi, crea sau șterge mementouri."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По вашей просьбе ассистент может просматривать, создавать или удалять напоминания."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistenten kan läsa, skapa eller radera påminnelser när du ber om det."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อคุณขอ ผู้ช่วยสามารถอ่าน สร้าง หรือลบรายการเตือนความจำได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstediğinizde asistan anımsatıcıları okuyabilir, oluşturabilir veya silebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На ваше прохання асистент може переглядати, створювати або видаляти нагадування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi bạn yêu cầu, trợ lý có thể xem, tạo hoặc xóa lời nhắc."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用于在你要求助理处理提醒事项时读取和创建提醒事项。"
+            "value" : "你可以让助手查看、创建或删除提醒事项。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用於在你要求助理處理提醒事項時讀取和建立提醒事項。"
+            "value" : "你可以請助理查看、新增或刪除提醒事項。"
           }
         }
       }
     },
     "NSSpeechRecognitionUsageDescription" : {
       "comment" : "Privacy - Speech Recognition Usage Description",
-      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "تحويل صوتك إلى نص لدعم وضع الصوت."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ভয়েস মোডের জন্য আপনার কথা লেখায় বদলে দেয়।"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Převádí vaši řeč na text pro hlasový režim."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omdanner din tale til tekst til brug i stemmetilstand."
           }
         },
         "de" : {
@@ -737,9 +2326,15 @@
             "value" : "Deine Sprache in Text umwandeln, um den Sprachmodus zu unterstützen."
           }
         },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μετατρέπει την ομιλία σας σε κείμενο για τη φωνητική λειτουργία."
+          }
+        },
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Convert your speech into text to support voice mode."
           }
         },
@@ -749,10 +2344,46 @@
             "value" : "Convertir tu voz en texto para admitir el modo de voz."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muuntaa puheesi tekstiksi puhetilaa varten."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Convertir votre voix en texte afin de prendre en charge le mode vocal."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המרת דיבור לטקסט לצורך שימוש במצב קולי."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वॉइस मोड में आपकी बोली को टेक्स्ट में बदलने के लिए।"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A beszéded szöveggé alakítása a hangmód használatához."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mengubah ucapan Anda menjadi teks dalam mode suara."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente di convertire il parlato in testo nella modalità vocale."
           }
         },
         "ja" : {
@@ -765,6 +2396,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "음성 모드를 지원하기 위해 말한 내용을 텍스트로 변환합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tukarkan pertuturan anda kepada teks bagi menyokong mod suara."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjør om talen din til tekst for å bruke talemodus."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zet je spraak om in tekst voor de spraakmodus."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamienia mowę na tekst na potrzeby trybu głosowego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite converter sua fala em texto no modo de voz."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transformă vorbirea în text pentru modul vocal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Распознавание речи нужно для преобразования вашей речи в текст в голосовом режиме."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omvandlar tal till text för röstläget."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แปลงคำพูดของคุณเป็นข้อความสำหรับการใช้งานโหมดเสียง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesli modda konuşmanızı metne dönüştürmek için kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перетворює ваше мовлення на текст для роботи голосового режиму."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển lời nói thành văn bản để sử dụng chế độ giọng nói."
           }
         },
         "zh-Hans" : {

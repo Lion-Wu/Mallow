@@ -122,12 +122,7 @@ class ParagraphNSView: NSTextView {
 
     let oldLength = textStorage?.length ?? 0
     let layoutContents = markdownTextLayoutContents(newContents)
-    let finalString: NSAttributedString
-    if lineSpacing != nil {
-      finalString = applyLineSpacing(to: layoutContents, lineSpacing: lineSpacing)
-    } else {
-      finalString = layoutContents
-    }
+    let finalString = resolvedParagraphStyles(for: layoutContents, lineSpacing: lineSpacing)
 
     let commonLength = textStorage?.replaceContentsPreservingPrefix(with: finalString) ?? 0
     measuringTextStorage.replaceContentsPreservingPrefix(with: finalString)
@@ -175,15 +170,29 @@ class ParagraphNSView: NSTextView {
     }
   }
 
-  // MARK: - Line Spacing
+  // TextKit 1 can place naturally aligned RTL glyphs at the left edge unless
+  // the paragraph style carries the resolved Unicode base writing direction.
+  private func resolvedParagraphStyles(for contents: NSAttributedString, lineSpacing: CGFloat?) -> NSAttributedString {
+    guard contents.length > 0 else { return contents }
+    var levels = [UInt8](repeating: 0, count: contents.length)
+    var directions = levels
+    CFAttributedStringGetBidiLevelsAndResolvedDirections(contents as CFAttributedString,
+      CFRange(location: 0, length: contents.length), Int8(NSWritingDirection.natural.rawValue), &levels, &directions)
 
-  private func applyLineSpacing(to attributedString: NSAttributedString, lineSpacing: CGFloat?) -> NSMutableAttributedString {
-    let result = NSMutableAttributedString(attributedString: attributedString)
-    if let lineSpacing {
-      let paragraphStyle = NSMutableParagraphStyle()
-      paragraphStyle.lineSpacing = lineSpacing
-      paragraphStyle.alignment = .left
-      result.addAttribute(.paragraphStyle, value: paragraphStyle, range: NSRange(location: 0, length: result.length))
+    let result = NSMutableAttributedString(attributedString: contents)
+    let text = contents.string as NSString
+    var start = 0
+    while start < contents.length {
+      let paragraph = text.paragraphRange(for: NSRange(location: start, length: 0))
+      contents.enumerateAttribute(.paragraphStyle, in: paragraph) { value, range, _ in
+        let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+        if style.baseWritingDirection == .natural {
+          style.baseWritingDirection = directions[start] == 1 ? .rightToLeft : .leftToRight
+        }
+        if let lineSpacing { style.lineSpacing = lineSpacing }
+        result.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+      start = NSMaxRange(paragraph)
     }
     return result
   }

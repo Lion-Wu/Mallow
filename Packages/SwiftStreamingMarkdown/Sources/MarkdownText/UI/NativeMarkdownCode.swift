@@ -138,6 +138,8 @@ func markdownCodeContents(_ content: AttributedString) -> NSMutableAttributedStr
       attributed.addAttribute(.kern, value: spacing, range: range)
     }
     let style = NSMutableParagraphStyle()
+    style.alignment = .left
+    style.baseWritingDirection = .leftToRight
     style.lineSpacing = max(0, (fonts.preferredLineHeight ?? fonts.normal.lineHeight) - fonts.normal.lineHeight)
     attributed.addAttribute(.paragraphStyle, value: style, range: range)
     return attributed

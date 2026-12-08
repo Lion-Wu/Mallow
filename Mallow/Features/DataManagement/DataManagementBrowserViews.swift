@@ -332,7 +332,7 @@ struct DataAttachmentMessageList: View {
             }
         }
         .modifier(DataSelectionControls(isSelecting: $selecting, selection: $selected, ids: Set(messages.map(\.id))) {
-            DataDestructiveButton(LocalizedStringResource("DATA_ACTION_DELETE_SELECTED", defaultValue: "Delete Selected"), progressMessage: model.progressMessage(for: .deleteAttachments)) {
+            DataDestructiveButton(LocalizedStringResource("DATA_ACTION_DELETE_SELECTED_ATTACHMENTS", defaultValue: "Delete Selected Attachments"), progressMessage: model.progressMessage(for: .deleteAttachments)) {
                 guard let revision = model.catalog?.revision else { return }
                 request = DataMaintenanceRequest(mutation: .deleteAllAttachments(selected), revision: revision,
                     title: String(localized: "DATA_ACTION_DELETE_SELECTED_ATTACHMENTS", defaultValue: "Delete Selected Attachments"),
@@ -458,7 +458,7 @@ private struct DataStoredMessageView: View {
         .modifier(DataActionControls(isVisible: details?.attachments.isEmpty == false) {
             if let details, !details.attachments.isEmpty {
                 DataSelectAllButton(ids: Set(details.attachments.map(\.id)), selection: $selected)
-                DataDestructiveButton(LocalizedStringResource("DATA_ACTION_DELETE_SELECTED", defaultValue: "Delete Selected"), progressMessage: model.progressMessage(for: .deleteAttachments)) {
+                DataDestructiveButton(LocalizedStringResource("DATA_ACTION_DELETE_SELECTED_ATTACHMENTS", defaultValue: "Delete Selected Attachments"), progressMessage: model.progressMessage(for: .deleteAttachments)) {
                     guard let revision = model.catalog?.revision else { return }
                     request = DataMaintenanceRequest(mutation: .deleteAttachments(messageID: message.id, attachmentIDs: selected), revision: revision,
                         title: String(localized: "DATA_ACTION_DELETE_SELECTED_ATTACHMENTS", defaultValue: "Delete Selected Attachments"), detail: String(localized: "MESSAGE_DELETE_ATTACHMENTS_DESCRIPTION", defaultValue: "Selected image attachments will be removed from this message."))

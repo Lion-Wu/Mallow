@@ -79,9 +79,9 @@ enum ChatToolFormatting {
         case "all":
             return NSLocalizedString("TOOLS_REMINDERS_ALL", value: "All reminders", comment: "Tool activity summary")
         case "incomplete", nil:
-            return NSLocalizedString("TOOLS_REMINDERS_OPEN", value: "Open reminders", comment: "Tool activity summary")
+            return NSLocalizedString("TOOLS_REMINDERS_INCOMPLETE", value: "Incomplete reminders", comment: "Tool activity summary for a query limited to incomplete reminders.")
         default:
-            return rawStatus ?? NSLocalizedString("TOOLS_REMINDERS_OPEN", value: "Open reminders", comment: "Tool activity summary")
+            return rawStatus ?? NSLocalizedString("TOOLS_REMINDERS_INCOMPLETE", value: "Incomplete reminders", comment: "Tool activity summary for a query limited to incomplete reminders.")
         }
     }
 

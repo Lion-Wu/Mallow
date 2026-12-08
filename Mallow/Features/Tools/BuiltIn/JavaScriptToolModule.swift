@@ -16,7 +16,7 @@ enum JavaScriptToolModule {
                 summary: { arguments in
                     guard let code = ChatToolFormatting.stringValue("code", in: arguments) else { return nil }
                     return String(
-                        format: NSLocalizedString("TOOLS_JAVASCRIPT_CHARACTER_COUNT", value: "JavaScript, %d characters", comment: "Tool activity summary"),
+                        format: NSLocalizedString("TOOLS_JAVASCRIPT_CHARACTER_COUNT", value: "JavaScript · character count: %d", comment: "Tool activity summary"),
                         code.count
                     )
                 },

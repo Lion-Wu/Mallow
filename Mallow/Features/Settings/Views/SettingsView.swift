@@ -524,7 +524,7 @@ struct SettingsView: View {
                 HStack {
                     Label("DATA_MANAGEMENT", systemImage: "externaldrive")
                     Spacer()
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
