@@ -8,22 +8,82 @@
 import Foundation
 
 final class ChatService: NSObject, @unchecked Sendable {
+    struct StreamState {
+        var sawAnyPrimaryAssistantToken = false
+        var streamFinishedEmitted = false
+        var isCancelled = false
+        var isToolContinuationStarting = false
+        var httpStatusCode: Int?
+        var errorResponseData = Data()
+        var successResponseData = Data()
+        var pendingResponseMetadata = ChatResponseMetadata.empty
+        var sseParser = ChatSSEStreamParser()
+        var openAICompatible = OpenAICompatibleStreamEventState()
+        var openAIResponses = OpenAIResponsesStreamItemState()
+        var anthropic = AnthropicStreamEventState()
+        var anthropicAssistantContentAccumulator = AnthropicAssistantContentAccumulator()
+        var lmStudio = LMStudioStreamEventState()
+        var toolCallAccumulator = ChatToolCallAccumulator()
+        var openAIResponsesOutputItems: [[String: Any]] = []
+        var openAIResponsesConversationItems: [JSONValue] = []
+        var openAIChatCompletionsReasoningDetails: [JSONValue] = []
+        var openAIChatCompletionsReasoningText = ""
+        var pendingToolCalls: [ChatToolCallEnvelope] = []
+        var generatingToolActivities: [String: ChatToolActivity] = [:]
+        var promptToolBufferedDeltas: [PromptToolBufferedDelta] = []
+        var promptToolPrimaryText = ""
+        var promptToolStreamDecision = PromptToolStreamDecision.undecided
+        var promptToolPendingThinkClose: String?
+        var promptToolKeepsThinkOpen = false
+        var promptToolPreviewActivityID: String?
+
+        var hasAnyPrimaryAssistantToken: Bool {
+            sawAnyPrimaryAssistantToken || openAICompatible.sawAnyPrimaryAssistantToken || lmStudio.sawAnyPrimaryAssistantToken
+        }
+
+        enum ResetMode {
+            case full
+            case activeRequestRetry
+            case toolContinuation
+        }
+
+        mutating func reset(mode: ResetMode) {
+            let preserveLMStudioThinking = mode == .toolContinuation
+                && lmStudio.newFormatActive && lmStudio.sentThinkOpen && !lmStudio.sentThinkClose
+            let preservedConversationItems = mode == .full ? [] : openAIResponsesConversationItems
+            let preservedGeneratingActivities = mode == .full ? [:] : generatingToolActivities
+            let preservedPromptToolKeepsThinkOpen = mode == .toolContinuation ? promptToolKeepsThinkOpen : false
+            let preservedToolContinuationStarting = mode == .full ? false : isToolContinuationStarting
+            let preservedCancelled = isCancelled
+
+            self = StreamState()
+            isCancelled = preservedCancelled
+            isToolContinuationStarting = preservedToolContinuationStarting
+            if preserveLMStudioThinking {
+                lmStudio.newFormatActive = true
+                lmStudio.sentThinkOpen = true
+            }
+            openAIResponsesConversationItems = preservedConversationItems
+            generatingToolActivities = preservedGeneratingActivities
+            promptToolKeepsThinkOpen = preservedPromptToolKeepsThinkOpen
+        }
+    }
+
     @MainActor private var requestPreparation: Task<Void, Never>?
     @MainActor private var preparationID = UUID()
 
     let connectionReporter: @Sendable (ServerConnectionObservation) -> Void
-    let configurationProvider: ChatServiceConfiguring
-    private let endpointResolver: ChatEndpointResolving
-    private let requestPayloadProjector: ChatRequestPayloadProjecting
-    let requestBodyBuilder: ChatRequestBodyBuilding
-    let requestFactory: ChatStreamingRequestBuilding
-    private let responseTextExtractor: ChatResponseTextExtracting
-    let bufferedResponseParser: ChatBufferedResponseParsing
-    let streamPayloadExtractor: ChatStreamPayloadExtracting
+    let configurationProvider: ChatServiceConfiguration
+    private let endpointResolver: DefaultChatEndpointResolver
+    private let requestPayloadProjector: ChatRequestPayloadProjector
+    let requestBodyBuilder: ChatRequestBodyBuilder
+    let requestFactory: ChatStreamingRequestFactory
+    let bufferedResponseParser: ChatBufferedResponseParser
+    let streamPayloadExtractor: ChatStreamPayloadExtractor
     let openAICompatibleStreamReducer: OpenAICompatibleStreamEventReducer
     let openAIResponsesStreamItemReducer: OpenAIResponsesStreamItemReducer
     let anthropicStreamReducer = AnthropicStreamEventReducer()
-    let lmStudioStreamReducer: LMStudioStreamEventReducer
+    let lmStudioStreamReducer = LMStudioStreamEventReducer()
     let toolExecutor: ChatToolExecuting
     let toolAuthorizationCoordinator = ChatToolAuthorizationCoordinator()
 
@@ -44,76 +104,32 @@ final class ChatService: NSObject, @unchecked Sendable {
     @MainActor var onLongWaitNotice: (@MainActor (ChatStreamLongWaitNotice?) -> Void)?
     @MainActor var onStreamFinished: (@MainActor () -> Void)?
 
-    // Reasoning / body state tracking
-    var sawAnyAssistantToken = false
-    var sawAnyPrimaryAssistantToken = false
-    var lmStudioSawAnyReasoningToken = false
-    var newFormatActive = false
-    var sentThinkOpen = false
-    var sentThinkClose = false
-    var isInsideLegacyThinkTag = false
-    var shouldTrimNextLegacyThinkLeadingNewline = false
-    var legacyThinkTagBuffer = ""
-    var streamFinishedEmitted = false
-    var lastProcessedSSESequenceNumber: Int?
-    var reasoningDeltaItemIDs = Set<String>()
-    var outputTextDeltaItemIDs = Set<String>()
-    var openAIResponsesStreamItemState = OpenAIResponsesStreamItemState()
-
-    var sseParser = ChatSSEStreamParser()
-    let thinkCloseLine = "\n</think>\n"
+    var stream = StreamState()
     let decoder = JSONDecoder()
+    let errorBodyCaptureLimit = 32 * 1024
+    let successBodyCaptureLimit = 2 * 1024 * 1024
 
     // Connection establishment is fatal; long response waits are advisory only.
     var activeLongWaitNotice: ChatStreamLongWaitNotice?
     var waitMonitor: NetworkRequestWaitMonitor?
-
-    // Cancel flag to ignore any residual deltas after stopping.
-    var isCancelled: Bool = false
-
-    // HTTP status/error accumulation for non-2xx responses.
-    var httpStatusCode: Int?
-    let errorBodyCaptureLimit = 32 * 1024
-    var errorResponseData = Data()
-    let successBodyCaptureLimit = 2 * 1024 * 1024
-    var successResponseData = Data()
-    var anthropicStreamState = AnthropicStreamEventState()
-    var anthropicAssistantContentAccumulator = AnthropicAssistantContentAccumulator()
-    var pendingLMStudioStreamErrorMessage: String?
-    var pendingResponseMetadata = ChatResponseMetadata.empty
     var backgroundExecutionCoordinator: ChatServiceBackgroundExecutionCoordinator?
-    var toolCallAccumulator = ChatToolCallAccumulator()
-    var openAIResponsesOutputItems: [[String: Any]] = []
-    var openAIResponsesConversationItems: [JSONValue] = []
-    var openAIChatCompletionsReasoningDetails: [JSONValue] = []
-    var openAIChatCompletionsReasoningText = ""
-    var pendingToolCalls: [ChatToolCallEnvelope] = []
-    var generatingToolActivities: [String: ChatToolActivity] = [:]
     var activeToolLoopContext: ChatToolLoopContext?
     var activeToolExecutionID: UUID?
     var activeToolExecutionTask: Task<Void, Never>?
-    var isToolContinuationStarting = false
     var requestGeneration: UInt64 = 0
     var streamCallbackEpoch: UInt64 = 0
     var streamCallbackAttempt: UInt64 = 0
     var invalidatedStreamCallbackAttempts = Set<UInt64>()
-    var promptToolBufferedDeltas: [PromptToolBufferedDelta] = []
-    var promptToolPrimaryText = ""
-    var promptToolStreamDecision = PromptToolStreamDecision.undecided
-    var promptToolPendingThinkClose: String?
-    var promptToolKeepsThinkOpen = false
-    var promptToolPreviewActivityID: String?
 
     init(
-        configurationProvider: ChatServiceConfiguring,
-        endpointResolver: ChatEndpointResolving = DefaultChatEndpointResolver(),
-        requestPayloadProjector: ChatRequestPayloadProjecting = ChatRequestPayloadProjector(),
-        requestBodyBuilder: ChatRequestBodyBuilding = ChatRequestBodyBuilder(),
-        requestFactory: ChatStreamingRequestBuilding = ChatStreamingRequestFactory(),
-        responseMetadataExtractor: ChatResponseMetadataExtracting = ChatResponseMetadataExtractor(),
-        responseTextExtractor: ChatResponseTextExtracting = ChatResponseTextExtractor(),
-        bufferedResponseParser: ChatBufferedResponseParsing? = nil,
-        streamPayloadExtractor: ChatStreamPayloadExtracting? = nil,
+        configurationProvider: ChatServiceConfiguration,
+        endpointResolver: DefaultChatEndpointResolver = DefaultChatEndpointResolver(),
+        requestPayloadProjector: ChatRequestPayloadProjector = ChatRequestPayloadProjector(),
+        requestBodyBuilder: ChatRequestBodyBuilder = ChatRequestBodyBuilder(),
+        requestFactory: ChatStreamingRequestFactory = ChatStreamingRequestFactory(),
+        responseTextExtractor: ChatResponseTextExtractor = ChatResponseTextExtractor(),
+        bufferedResponseParser: ChatBufferedResponseParser? = nil,
+        streamPayloadExtractor: ChatStreamPayloadExtractor? = nil,
         toolExecutor: ChatToolExecuting = ChatToolExecutor(),
         connectionReporter: @escaping @Sendable (ServerConnectionObservation) -> Void = { _ in }
     ) {
@@ -123,24 +139,17 @@ final class ChatService: NSObject, @unchecked Sendable {
         self.requestPayloadProjector = requestPayloadProjector
         self.requestBodyBuilder = requestBodyBuilder
         self.requestFactory = requestFactory
-        self.responseTextExtractor = responseTextExtractor
-        self.bufferedResponseParser = bufferedResponseParser ?? ChatBufferedResponseParser(
-            metadataExtractor: responseMetadataExtractor,
-            textExtractor: responseTextExtractor
-        )
+        self.bufferedResponseParser = bufferedResponseParser ?? ChatBufferedResponseParser(textExtractor: responseTextExtractor)
         let resolvedStreamPayloadExtractor = streamPayloadExtractor ?? ChatStreamPayloadExtractor(textExtractor: responseTextExtractor)
         self.streamPayloadExtractor = resolvedStreamPayloadExtractor
         self.openAICompatibleStreamReducer = OpenAICompatibleStreamEventReducer(
-            metadataExtractor: responseMetadataExtractor,
             textExtractor: responseTextExtractor,
             payloadExtractor: resolvedStreamPayloadExtractor
         )
         self.openAIResponsesStreamItemReducer = OpenAIResponsesStreamItemReducer(
-            metadataExtractor: responseMetadataExtractor,
             textExtractor: responseTextExtractor,
             payloadExtractor: resolvedStreamPayloadExtractor
         )
-        self.lmStudioStreamReducer = LMStudioStreamEventReducer(metadataExtractor: responseMetadataExtractor)
         self.toolExecutor = toolExecutor
         self.stateQueue = DispatchQueue(label: "Mallow.ChatService.state", qos: .userInitiated)
         let queue = OperationQueue()
@@ -231,34 +240,23 @@ final class ChatService: NSObject, @unchecked Sendable {
                 createdAt: message.createdAt
             )
         }
-        let configuration = ChatServiceConfiguration(
-            apiBaseURL: configurationProvider.apiBaseURL,
-            modelIdentifier: configurationProvider.modelIdentifier,
-            apiKey: configurationProvider.apiKey,
-            providerHint: configurationProvider.providerHint,
-            requestStyleHint: configurationProvider.requestStyleHint,
-            thinkingCapability: configurationProvider.thinkingCapability,
-            thinkingOption: configurationProvider.thinkingOption,
-            apiAdvancedSettings: configurationProvider.apiAdvancedSettings,
-            toolUseSettings: configurationProvider.toolUseSettings)
+        let configuration = configurationProvider
         requestPreparation?.cancel()
         let id = UUID()
         preparationID = id
         let generation = stateQueue.sync {
-            self.activeStreamRequest?.task.cancel()
-            self.activeStreamRequest = nil
-            self.cancelActiveToolExecution()
-            self.stopWatchdog()
-            self.isCancelled = true
-            self.advanceRequestGeneration()
+            self.teardownActiveStream(clearToolLoopContext: false, cancelAuthorizations: false, endBackgroundExecution: false)
+            self.stream.isCancelled = true
             self.beginNewStreamCallbackEpoch()
             return self.requestGeneration
         }
         let worker = Task.detached(priority: .userInitiated) { [self] in
-            try await prepareRequest(sourceMessages: sourceMessages, lastMessageIndex: lastMessageIndex,
+            try await prepareRequest(
+                sourceMessages: sourceMessages, lastMessageIndex: lastMessageIndex,
                 continuesAssistantMessage: continuesAssistantMessage, configuration: configuration,
                 developerPrompt: developerPrompt, includeImagesInUserContent: includeImagesInUserContent,
-                endpoint: endpoint)
+                endpoint: endpoint
+            )
         }
         requestPreparation = Task { [weak self] in
             do {
@@ -272,20 +270,18 @@ final class ChatService: NSObject, @unchecked Sendable {
                 self.onResponseMetadata?(ChatResponseMetadata(
                     continuationSeed: prepared.continuationSeed,
                     requestUsedPreviousResponseID: prepared.previousResponseID != nil,
-                    requestPreviousResponseID: prepared.previousResponseID))
+                    requestPreviousResponseID: prepared.previousResponseID
+                ))
                 self.stateQueue.async { [weak self] in
                     guard let self, self.requestGeneration == generation else { return }
-                    self.activeStreamRequest?.task.cancel()
-                    self.activeStreamRequest = nil
-                    self.cancelActiveToolExecution()
-                    self.stopWatchdog()
-                    self.resetStreamState()
-                    self.openAIResponsesConversationItems = prepared.continuationItems
+                    self.teardownActiveStream(advanceGeneration: false, clearToolLoopContext: false, cancelAuthorizations: false, endBackgroundExecution: false)
+                    self.resetStreamState(mode: .full)
+                    self.stream.openAIResponsesConversationItems = prepared.continuationItems
                     self.advanceRequestGeneration()
                     var activeContext = prepared.toolContext
                     activeContext.requestGeneration = self.requestGeneration
                     self.activeToolLoopContext = activeContext
-                    self.isCancelled = false
+                    self.stream.isCancelled = false
                     self.startStreaming(endpoint: endpoint, requestBodyData: prepared.body, toolRegistry: prepared.toolContext.toolRegistry)
                 }
             } catch is CancellationError {
@@ -394,9 +390,11 @@ final class ChatService: NSObject, @unchecked Sendable {
             )
         }
         try Task.checkCancellation()
-        return PreparedImageRequest(body: requestBodyData, toolContext: toolContext,
+        return PreparedImageRequest(
+            body: requestBodyData, toolContext: toolContext,
             continuationItems: continuationItems, continuationSeed: continuationSeed,
-            previousResponseID: previousResponseID)
+            previousResponseID: previousResponseID
+        )
     }
 
     static func previousResponseID(
@@ -406,21 +404,15 @@ final class ChatService: NSObject, @unchecked Sendable {
         useProviderContinuationIDs: Bool = true,
         now: Date = Date()
     ) -> String? {
-        guard useProviderContinuationIDs else {
-            return nil
-        }
-        guard ChatRequestBodyProviderEncoder.supportsPreviousResponseContinuation(endpoint) else {
-            return nil
-        }
-
-        guard let latestUserIndex = sourceMessages.indices.last,
+        guard useProviderContinuationIDs,
+              ChatRequestBodyProviderEncoder.supportsPreviousResponseContinuation(endpoint),
+              let latestUserIndex = sourceMessages.indices.last,
               sourceMessages[latestUserIndex].isUser,
               latestUserIndex > sourceMessages.startIndex else {
             return nil
         }
 
-        let previousIndex = sourceMessages.index(before: latestUserIndex)
-        let previousMessage = sourceMessages[previousIndex]
+        let previousMessage = sourceMessages[sourceMessages.index(before: latestUserIndex)]
         let currentRequestFingerprint = currentRequestFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines)
         let previousFingerprint = previousMessage.requestContextFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !previousMessage.isUser,
@@ -440,6 +432,7 @@ final class ChatService: NSObject, @unchecked Sendable {
     }
 
     static let previousResponseIDMaxAge: TimeInterval = 30 * 24 * 60 * 60
+
     func projectedRequestPayload(
         sourceMessages: [ChatRequestSourceMessage],
         developerPrompt: String?,
@@ -461,25 +454,15 @@ final class ChatService: NSObject, @unchecked Sendable {
         requestPreparation = nil
         preparationID = UUID()
         let metadata = stateQueue.sync {
-            if var round = self.pendingResponseMetadata.generationRound, round.endedAt == nil {
-                round.endedAt = Date()
-                round.outcome = "stopped"
-                self.pendingResponseMetadata.generationRound = round
-            }
-            let metadata = self.pendingResponseMetadata
-            self.isCancelled = true
-            self.advanceRequestGeneration()
-            self.activeStreamRequest?.task.cancel()
-            self.activeStreamRequest = nil
-            self.stopWatchdog()
-            Task { await self.toolAuthorizationCoordinator.cancelAll() }
-            self.resetStreamState()
-            self.activeToolLoopContext = nil
+            self.markGenerationRoundEnded(outcome: "stopped")
+            let metadata = self.stream.pendingResponseMetadata
+            self.stream.isCancelled = true
+            self.teardownActiveStream()
+            self.resetStreamState(mode: .full)
             return metadata
         }
         onResponseMetadata?(metadata)
     }
-
 }
 
 struct PromptToolBufferedDelta: Equatable {

@@ -65,19 +65,54 @@ enum ChatAlert: Identifiable {
     }
 }
 
-struct ChatViewPlatformTitleModifier: ViewModifier {
-    let title: String
+extension String {
+    var nilIfBlank: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func adaptiveDetailPopoverOrSheet<Item: Identifiable, DetailContent: View>(
+        item: Binding<Item?>,
+        @ViewBuilder content: @escaping (Item) -> DetailContent
+    ) -> some View {
+        #if os(macOS)
+        popover(item: item, content: content)
+        #else
+        sheet(item: item) { value in
+            content(value)
+                .adaptiveDetailSheetStyle()
+        }
+        #endif
+    }
 
     @ViewBuilder
-    func body(content: Content) -> some View {
+    func adaptiveDetailPopoverOrSheet<DetailContent: View>(
+        isPresented: Binding<Bool>,
+        arrowEdge: Edge = .top,
+        @ViewBuilder content: @escaping () -> DetailContent
+    ) -> some View {
         #if os(macOS)
-        content.navigationTitle(title)
-        #elseif os(iOS) || os(tvOS)
-        content
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+        popover(isPresented: isPresented, arrowEdge: arrowEdge, content: content)
         #else
-        content
+        sheet(isPresented: isPresented) {
+            content()
+                .adaptiveDetailSheetStyle()
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func adaptiveDetailSheetStyle() -> some View {
+        #if os(iOS)
+        presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        #elseif os(visionOS)
+        presentationDragIndicator(.visible)
+        #else
+        self
         #endif
     }
 }

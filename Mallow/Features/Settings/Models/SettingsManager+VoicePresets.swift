@@ -10,9 +10,8 @@ import Foundation
 extension SettingsManager {
     func createPreset(name: String = String(localized: "PRESET_TITLE_NEW", defaultValue: "New Preset")) -> VoicePreset? {
         guard let context else { return nil }
-        let preset = SettingsPresetMutationController.createVoicePreset(
-            name: name,
-            promptLang: SettingsDefaults.promptLang,
+        let preset = SettingsPresetStore.insert(
+            VoicePreset(name: name, promptLang: SettingsDefaults.promptLang),
             context: context,
             save: saveContext(label:)
         )
@@ -22,11 +21,12 @@ extension SettingsManager {
 
     func deletePreset(_ id: UUID) {
         guard let context else { return }
-        if SettingsPresetMutationController.deleteVoicePreset(
+        if SettingsPresetStore.delete(
             id: id,
-            presets: presets,
+            from: presets,
             selectedID: &selectedPresetID,
             appSettings: entity,
+            selectionKeyPath: \.selectedPresetID,
             context: context,
             save: saveContext(label:)
         ) {
@@ -44,7 +44,7 @@ extension SettingsManager {
         sovitsWeightsPath: String? = nil
     ) {
         guard context != nil else { return }
-        if SettingsPresetMutationController.updateVoicePreset(
+        if VoicePresetStore.update(
             id: id,
             name: name,
             refAudioPath: refAudioPath,
@@ -52,7 +52,7 @@ extension SettingsManager {
             promptLang: promptLang,
             gptWeightsPath: gptWeightsPath,
             sovitsWeightsPath: sovitsWeightsPath,
-            presets: presets,
+            in: presets,
             save: saveContext(label:)
         ) {
             presets = presets.sorted { $0.updatedAt > $1.updatedAt }
@@ -61,10 +61,11 @@ extension SettingsManager {
 
     func selectPreset(_ id: UUID?, apply: Bool = true) {
         guard context != nil, let e = entity else { return }
-        guard SettingsPresetMutationController.selectVoicePreset(
+        guard SettingsPresetStore.select(
             id: id,
             selectedID: &selectedPresetID,
             appSettings: e,
+            selectionKeyPath: \.selectedPresetID,
             save: saveContext(label:)
         ) else {
             return

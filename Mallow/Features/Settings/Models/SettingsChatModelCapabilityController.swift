@@ -7,153 +7,160 @@
 
 import Foundation
 
-struct SettingsChatModelCapabilityContext {
-    let chatSettings: ChatSettings
-    let chatServerPresets: [ChatServerPreset]
-    let selectedChatServerPresetID: UUID?
-}
-
 @MainActor
-final class SettingsChatModelCapabilityController {
-    private let getStore: () -> ChatModelCapabilityStore
-    private let setStore: (ChatModelCapabilityStore) -> Void
-    private let context: () -> SettingsChatModelCapabilityContext
-    private let savePreferences: () -> Void
+struct SettingsChatModelCapabilityController {
+    unowned let manager: SettingsManager
 
-    init(
-        getStore: @escaping () -> ChatModelCapabilityStore,
-        setStore: @escaping (ChatModelCapabilityStore) -> Void,
-        context: @escaping () -> SettingsChatModelCapabilityContext,
-        savePreferences: @escaping () -> Void
-    ) {
-        self.getStore = getStore
-        self.setStore = setStore
-        self.context = context
-        self.savePreferences = savePreferences
-    }
+    private var apiURL: String { manager.chatSettings.apiURL }
+    private var currentRequestStyle: ChatRequestStyle? { resolvedRequestStyle(for: apiURL) }
 
     func updateImageInputSupport(_ supportByModel: [String: Bool], for apiBaseURL: String) {
-        updateStore {
-            $0.updateImageInputSupport(supportByModel, for: apiBaseURL)
-        }
+        manager.chatModelCapabilityStore.updateImageInputSupport(supportByModel, for: apiBaseURL)
     }
 
     func updateThinkingCapabilities(
         _ capabilitiesByModel: [String: ModelThinkingCapability],
         for apiBaseURL: String
     ) {
-        updateStore {
-            $0.updateThinkingCapabilities(capabilitiesByModel, for: apiBaseURL)
-        }
-    }
-
-    func noteDetectedProvider(_ provider: ChatProvider, for apiBaseURL: String) {
-        updateStore {
-            $0.noteDetectedProvider(provider, for: apiBaseURL)
-        }
-    }
-
-    func noteDetectedRequestStyle(_ style: ChatRequestStyle, for apiBaseURL: String) {
-        updateStore {
-            $0.noteDetectedRequestStyle(style, for: apiBaseURL)
-        }
+        manager.chatModelCapabilityStore.updateThinkingCapabilities(capabilitiesByModel, for: apiBaseURL)
     }
 
     func noteDetectedEndpoint(_ endpoint: ChatAPIEndpointCandidate, for apiBaseURL: String) {
-        updateStore {
-            $0.noteDetectedEndpoint(endpoint, for: apiBaseURL)
-        }
-        savePreferences()
+        manager.chatModelCapabilityStore.noteDetectedProvider(
+            endpoint.provider == .unknown ? .openAI : endpoint.provider,
+            for: apiBaseURL
+        )
+        manager.chatModelCapabilityStore.noteDetectedRequestStyle(endpoint.style, for: apiBaseURL)
+        manager.saveChatModelPreferences()
     }
 
     func detectedProvider(for apiBaseURL: String) -> ChatProvider? {
-        facade.detectedProvider(for: apiBaseURL)
+        manager.chatModelCapabilityStore.detectedProvider(for: apiBaseURL)
     }
 
     func detectedRequestStyle(for apiBaseURL: String) -> ChatRequestStyle? {
-        facade.detectedRequestStyle(for: apiBaseURL)
-    }
-
-    func chatAPIFormatPreference(for presetID: UUID?) -> ChatAPIFormatPreference {
-        facade.chatAPIFormatPreference(for: presetID)
+        manager.chatModelCapabilityStore.detectedRequestStyle(for: apiBaseURL)
     }
 
     func selectedChatAPIFormatPreference() -> ChatAPIFormatPreference {
-        facade.selectedChatAPIFormatPreference()
-    }
-
-    func resolvedProvider(for apiBaseURL: String) -> ChatProvider? {
-        facade.resolvedProvider(for: apiBaseURL)
-    }
-
-    func resolvedRequestStyle(for apiBaseURL: String) -> ChatRequestStyle? {
-        facade.resolvedRequestStyle(for: apiBaseURL)
-    }
-
-    func imageInputManualOverride(for modelIdentifier: String) -> Bool? {
-        facade.imageInputManualOverride(for: modelIdentifier)
-    }
-
-    func setImageInputManualOverride(_ enabled: Bool?, for modelIdentifier: String) {
-        updateStore {
-            $0.setImageInputManualOverride(enabled, for: modelIdentifier)
-        }
-        savePreferences()
-    }
-
-    func isImageInputSupportUnknown(for modelIdentifier: String) -> Bool {
-        facade.isImageInputSupportUnknown(for: modelIdentifier)
-    }
-
-    func supportsImageInput(for modelIdentifier: String) -> Bool {
-        facade.supportsImageInput(for: modelIdentifier)
-    }
-
-    func thinkingCapability(for modelIdentifier: String) -> ModelThinkingCapability? {
-        facade.thinkingCapability(for: modelIdentifier)
-    }
-
-    func isThinkingCapabilityUnknown(for modelIdentifier: String) -> Bool {
-        facade.isThinkingCapabilityUnknown(for: modelIdentifier)
-    }
-
-    func availableManualThinkingOptions(for modelIdentifier: String) -> [ModelThinkingOption] {
-        facade.availableManualThinkingOptions(for: modelIdentifier)
-    }
-
-    func manualThinkingOptions(for modelIdentifier: String) -> [ModelThinkingOption] {
-        facade.manualThinkingOptions(for: modelIdentifier)
-    }
-
-    func setManualThinkingOptions(_ options: [ModelThinkingOption], for modelIdentifier: String) {
-        updateStore { $0.setManualThinkingOptions(options, for: modelIdentifier) }
-        savePreferences()
-    }
-
-    func selectedThinkingOption(for modelIdentifier: String? = nil) -> ModelThinkingOption? {
-        facade.selectedThinkingOption(for: modelIdentifier)
-    }
-
-    func setSelectedThinkingOption(_ option: ModelThinkingOption?, for modelIdentifier: String? = nil) {
-        var nextFacade = facade
-        guard nextFacade.setSelectedThinkingOption(option, for: modelIdentifier) else { return }
-        setStore(nextFacade.store)
-        savePreferences()
-    }
-
-    private var facade: ChatModelCapabilityFacade {
-        let snapshot = context()
-        return ChatModelCapabilityFacade(
-            store: getStore(),
-            chatSettings: snapshot.chatSettings,
-            chatServerPresets: snapshot.chatServerPresets,
-            selectedChatServerPresetID: snapshot.selectedChatServerPresetID
+        ChatServerPresetStore.apiFormatPreference(
+            for: manager.selectedChatServerPresetID,
+            in: manager.chatServerPresets
         )
     }
 
-    private func updateStore(_ mutate: (inout ChatModelCapabilityFacade) -> Void) {
-        var nextFacade = facade
-        mutate(&nextFacade)
-        setStore(nextFacade.store)
+    func resolvedProvider(for apiBaseURL: String) -> ChatProvider? {
+        manualChatAPIFormatPreference(for: apiBaseURL)?.providerHint
+            ?? detectedProvider(for: apiBaseURL)
+    }
+
+    func resolvedRequestStyle(for apiBaseURL: String) -> ChatRequestStyle? {
+        manualChatAPIFormatPreference(for: apiBaseURL)?.requestStyleHint
+            ?? detectedRequestStyle(for: apiBaseURL)
+    }
+
+    func imageInputManualOverride(for modelIdentifier: String) -> Bool? {
+        manager.chatModelCapabilityStore.imageInputManualOverride(
+            for: modelIdentifier,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle
+        )
+    }
+
+    func setImageInputManualOverride(_ enabled: Bool?, for modelIdentifier: String) {
+        manager.chatModelCapabilityStore.setImageInputManualOverride(
+            enabled,
+            for: modelIdentifier,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle
+        )
+        manager.saveChatModelPreferences()
+    }
+
+    func isImageInputSupportUnknown(for modelIdentifier: String) -> Bool {
+        manager.chatModelCapabilityStore.isImageInputSupportUnknown(for: modelIdentifier, apiBaseURL: apiURL)
+    }
+
+    func supportsImageInput(for modelIdentifier: String) -> Bool {
+        manager.chatModelCapabilityStore.supportsImageInput(
+            for: modelIdentifier,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle
+        )
+    }
+
+    func thinkingCapability(for modelIdentifier: String) -> ModelThinkingCapability? {
+        let trimmed = modelIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return manager.chatModelCapabilityStore.thinkingCapability(
+            for: trimmed,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle
+        )
+    }
+
+    func isThinkingCapabilityUnknown(for modelIdentifier: String) -> Bool {
+        manager.chatModelCapabilityStore.reportedThinkingCapability(for: modelIdentifier, apiBaseURL: apiURL)?.hasKnownOptions != true
+    }
+
+    func availableManualThinkingOptions(for modelIdentifier: String) -> [ModelThinkingOption] {
+        guard currentRequestStyle != nil, isThinkingCapabilityUnknown(for: modelIdentifier) else { return [] }
+        let reported = manager.chatModelCapabilityStore.reportedThinkingCapability(for: modelIdentifier, apiBaseURL: apiURL)
+        return ChatModelCapabilityStore.manualThinkingOptions.filter {
+            reported?.allowsDisabling != false || !$0.isDisabled
+        }
+    }
+
+    func manualThinkingOptions(for modelIdentifier: String) -> [ModelThinkingOption] {
+        let options = manager.chatModelCapabilityStore.manualThinkingOptions(
+            for: modelIdentifier,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle
+        ) ?? []
+        let available = availableManualThinkingOptions(for: modelIdentifier)
+        return options.filter { available.contains($0) }
+    }
+
+    func setManualThinkingOptions(_ options: [ModelThinkingOption], for modelIdentifier: String) {
+        manager.chatModelCapabilityStore.setManualThinkingOptions(
+            options,
+            for: modelIdentifier,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle
+        )
+        manager.saveChatModelPreferences()
+    }
+
+    func selectedThinkingOption(for modelIdentifier: String? = nil) -> ModelThinkingOption? {
+        let model = (modelIdentifier ?? manager.chatSettings.selectedModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty, let capability = thinkingCapability(for: model) else { return nil }
+        return manager.chatModelCapabilityStore.selectedThinkingOption(
+            for: model,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle,
+            capability: capability
+        )
+    }
+
+    func setSelectedThinkingOption(_ option: ModelThinkingOption?, for modelIdentifier: String? = nil) {
+        let model = (modelIdentifier ?? manager.chatSettings.selectedModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty, let capability = thinkingCapability(for: model) else { return }
+        manager.chatModelCapabilityStore.setSelectedThinkingOption(
+            option,
+            for: model,
+            apiBaseURL: apiURL,
+            requestStyle: currentRequestStyle,
+            capability: capability
+        )
+        manager.saveChatModelPreferences()
+    }
+
+    private func manualChatAPIFormatPreference(for apiBaseURL: String) -> ChatAPIFormatPreference? {
+        guard let preset = manager.selectedChatServerPreset else { return nil }
+        let selectedBase = ChatAPIEndpointResolver.normalizedAPIBaseKey(preset.apiURL)
+        let requestedBase = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL)
+        guard selectedBase != nil, selectedBase == requestedBase else { return nil }
+        let preference = selectedChatAPIFormatPreference()
+        return preference == .automatic ? nil : preference
     }
 }

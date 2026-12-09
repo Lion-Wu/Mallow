@@ -280,45 +280,4 @@ final class SpeechInputManager: NSObject, ObservableObject {
     #endif
 }
 
-#else
-
-import Foundation
-import Combine
-
-@MainActor
-final class SpeechInputManager: ObservableObject {
-    static let shared = SpeechInputManager()
-
-    enum DictationLanguage: String, CaseIterable, Identifiable {
-        case english = "en-US"
-        case simplifiedChinese = "zh-CN"
-        case traditionalChinese = "zh-TW"
-        case japanese = "ja-JP"
-
-        var id: String { rawValue }
-        var defaultDisplayName: String { "Unavailable" }
-        var locale: Locale { Locale(identifier: rawValue) }
-    }
-
-    @Published private(set) var isRecording: Bool = false
-    @Published var lastError: String? = NSLocalizedString("VOICE_INPUT_UNSUPPORTED", value: "Speech input is not supported on this platform.", comment: "Shown when speech input is unavailable")
-    let inputMotionAudioSource = VoiceMicrophoneAudioSource()
-    @Published var currentLanguage: DictationLanguage = .english
-    @Published private(set) var isHoldToSpeakActive: Bool = false
-    @Published private(set) var isRequestingPermissions: Bool = false
-
-    func startRecording(language: DictationLanguage? = nil,
-                        onPartial: @escaping @MainActor (String) -> Void,
-                        onFinal:   @escaping @MainActor (String) -> Void,
-                        onSpeechActivityStarted: @escaping @MainActor () -> Void = {}) async {
-        lastError = NSLocalizedString("VOICE_INPUT_UNSUPPORTED", value: "Speech input is not supported on this platform.", comment: "Shown when speech input is unavailable")
-    }
-
-    func setHoldToSpeakActive(_ active: Bool) {
-        isHoldToSpeakActive = active
-    }
-
-    nonisolated func stopRecording(finalize: Bool = true) {}
-}
-
 #endif

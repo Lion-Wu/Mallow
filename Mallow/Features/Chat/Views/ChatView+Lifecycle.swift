@@ -93,4 +93,42 @@ extension ChatView {
         guard textHapticsEnabled else { return }
         AppHaptics.trigger(event)
     }
+
+    func handleMessageContentUpdate(_ update: ChatViewModel.MessageContentUpdate) {
+        visibleMessageController.applyContentFingerprintUpdate(
+            messageID: update.messageID,
+            fingerprint: update.fingerprint
+        )
+        guard textHapticsEnabled, expectAssistantResponseHaptics, !didTriggerResponseStartHaptic else { return }
+        if let message = viewModel.chatSession.messages.first(where: { $0.id == update.messageID }),
+           !message.isUser {
+            didTriggerResponseStartHaptic = true
+            triggerTextHaptic(.selection)
+        }
+    }
+
+    func handleLoadingChange(_ oldValue: Bool, _ newValue: Bool) {
+        guard oldValue, !newValue, expectAssistantResponseHaptics else { return }
+        defer { resetResponseHaptics() }
+        guard textHapticsEnabled else { return }
+
+        let finishReason = viewModel
+            .orderedMessagesCached()
+            .last(where: { !$0.isUser })?
+            .finishReason
+
+        switch finishReason {
+        case "completed":
+            triggerTextHaptic(didTriggerResponseStartHaptic ? .successStrong : .success)
+        case "error":
+            triggerTextHaptic(.error)
+        default:
+            break
+        }
+    }
+
+    func resetResponseHaptics() {
+        expectAssistantResponseHaptics = false
+        didTriggerResponseStartHaptic = false
+    }
 }

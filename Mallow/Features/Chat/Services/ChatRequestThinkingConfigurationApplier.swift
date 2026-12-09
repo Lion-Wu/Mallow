@@ -10,97 +10,50 @@ import Foundation
 struct ChatRequestThinkingConfigurationApplier: Sendable {
     func apply(
         to requestBody: inout [String: Any],
-        model: String,
         endpoint: ChatAPIEndpointCandidate,
         settings: APIAdvancedSettings,
         thinkingCapability: ModelThinkingCapability?,
         thinkingOption: ModelThinkingOption?
     ) {
         if endpoint.style == .anthropicMessages {
-            applyAnthropic(to: &requestBody, settings: settings, capability: thinkingCapability,
-                           option: thinkingOption)
+            applyAnthropic(to: &requestBody, settings: settings, capability: thinkingCapability, option: thinkingOption)
             return
         }
         guard let option = thinkingOption, option != .serverDefault else { return }
-        if let capability = thinkingCapability,
-           !capability.isConfigurable {
+        if let capability = thinkingCapability, !capability.isConfigurable {
             return
         }
-        let requestParameter = thinkingCapability?.requestParameter
 
         switch endpoint.style {
         case .lmStudioRESTV1:
-            requestBody["reasoning"] = lmStudioReasoningValue(for: option)
-
-        case .anthropicMessages:
-            break
+            requestBody["reasoning"] = option == .none ? "off" : option.rawValue
 
         case .openAIResponses:
-            requestBody["reasoning"] = [
-                "effort": openAIReasoningEffort(for: option, capability: thinkingCapability)
-            ]
+            requestBody["reasoning"] = ["effort": openAIReasoningEffort(for: option)]
 
         case .openAIChatCompletions:
-            if let requestParameter {
+            if let requestParameter = thinkingCapability?.requestParameter {
                 switch requestParameter {
                 case .reasoningEffort:
-                    requestBody["reasoning_effort"] = reasoningEffortValue(
-                        for: option,
-                        endpoint: endpoint,
-                        capability: thinkingCapability
-                    )
+                    requestBody["reasoning_effort"] = openAIReasoningEffort(for: option)
                 case .reasoning:
-                    requestBody["reasoning"] = [
-                        "effort": reasoningEffortValue(
-                            for: option,
-                            endpoint: endpoint,
-                            capability: thinkingCapability
-                        )
-                    ]
+                    requestBody["reasoning"] = ["effort": openAIReasoningEffort(for: option)]
                 case .thinking:
                     requestBody["thinking"] = ["type": option.isDisabled ? "disabled" : "enabled"]
                 }
                 return
             }
-
-            switch endpoint.provider {
-            case .openAI, .lmStudio, .unknown:
-                requestBody["reasoning_effort"] = openAIReasoningEffort(
-                    for: option,
-                    capability: thinkingCapability
-                )
-            case .anthropic:
-                break
+            if endpoint.provider != .anthropic {
+                requestBody["reasoning_effort"] = openAIReasoningEffort(for: option)
             }
+
+        case .anthropicMessages:
+            break
         }
     }
 
-    private func reasoningEffortValue(
-        for option: ModelThinkingOption,
-        endpoint: ChatAPIEndpointCandidate,
-        capability: ModelThinkingCapability?
-    ) -> String {
-        switch endpoint.provider {
-        case .openAI, .lmStudio, .unknown, .anthropic:
-            return openAIReasoningEffort(for: option, capability: capability)
-        }
-    }
-
-    private func lmStudioReasoningValue(for option: ModelThinkingOption) -> String {
-        if option == .none {
-            return "off"
-        }
-        return option.rawValue
-    }
-
-    private func openAIReasoningEffort(
-        for option: ModelThinkingOption,
-        capability: ModelThinkingCapability?
-    ) -> String {
-        if option == .off {
-            return "none"
-        }
-        return option.rawValue
+    private func openAIReasoningEffort(for option: ModelThinkingOption) -> String {
+        option == .off ? "none" : option.rawValue
     }
 
     private func applyAnthropic(

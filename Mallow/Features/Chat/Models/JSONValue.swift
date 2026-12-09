@@ -47,6 +47,35 @@ enum JSONValue: Codable, Equatable, Sendable {
 }
 
 extension JSONValue {
+    func flattenedText(preferredKeys: [String] = ["text", "content"]) -> String {
+        switch self {
+        case let .string(text):
+            return text
+        case let .number(value):
+            if value.isFinite,
+               value.rounded(.towardZero) == value,
+               value >= Double(Int.min),
+               value < Double(Int.max) {
+                return String(Int(value))
+            }
+            return String(value)
+        case let .object(object):
+            for key in preferredKeys {
+                if let candidate = object[key] {
+                    let flattened = candidate.flattenedText(preferredKeys: preferredKeys)
+                    if !flattened.isEmpty {
+                        return flattened
+                    }
+                }
+            }
+            return object.keys.sorted().compactMap { object[$0]?.flattenedText(preferredKeys: preferredKeys) }.joined()
+        case let .array(values):
+            return values.map { $0.flattenedText(preferredKeys: preferredKeys) }.joined()
+        case .bool, .null:
+            return ""
+        }
+    }
+
     var prettyPrintedJSONString: String {
         guard let data = try? JSONEncoder().encode(self),
               let object = try? JSONSerialization.jsonObject(with: data),

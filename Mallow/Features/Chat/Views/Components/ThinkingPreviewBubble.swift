@@ -91,17 +91,18 @@ struct ThinkingPreviewBubble: View {
             contentPadding: EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
         )
         .contentShape(Rectangle())
-        .thinkDetailPresentation(
-            isPresented: $isShowingFullText,
-            think: think,
-            title: statusText,
-            iconName: statusIconName,
-            iconColor: statusColor,
-            toolActivityPlacements: toolActivityPlacements,
-            maxBubbleWidth: maxBubbleWidth,
-            developerModeEnabled: developerModeEnabled,
-            onAuthorizeTool: onAuthorizeTool
-        )
+        .adaptiveDetailPopoverOrSheet(isPresented: $isShowingFullText, arrowEdge: .top) {
+            ThinkingDetailView(
+                title: statusText,
+                iconName: statusIconName,
+                iconColor: statusColor,
+                text: think,
+                toolActivityPlacements: toolActivityPlacements,
+                maxBubbleWidth: maxBubbleWidth,
+                developerModeEnabled: developerModeEnabled,
+                onAuthorizeTool: onAuthorizeTool
+            )
+        }
         .animation(
             ChatScrollContentMotion.animation,
             value: shouldShowTextPreview
@@ -266,81 +267,5 @@ private struct ThinkingDetailView: View {
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 680, maxWidth: 760, minHeight: 360, idealHeight: 620)
         #endif
-    }
-}
-
-private struct ThinkDetailPresentationModifier: ViewModifier {
-    @Binding var isPresented: Bool
-    let think: String
-    let title: LocalizedStringResource
-    let iconName: String
-    let iconColor: Color
-    let toolActivityPlacements: [ChatToolActivityPlacement]
-    let maxBubbleWidth: CGFloat?
-    var developerModeEnabled = false
-    var onAuthorizeTool: ((String, Bool) -> Void)? = nil
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.popover(isPresented: $isPresented, arrowEdge: .top) {
-            ThinkingDetailView(
-                title: title,
-                iconName: iconName,
-                iconColor: iconColor,
-                text: think,
-                toolActivityPlacements: toolActivityPlacements,
-                maxBubbleWidth: maxBubbleWidth,
-                developerModeEnabled: developerModeEnabled,
-                onAuthorizeTool: onAuthorizeTool
-            )
-        }
-        #else
-        content.sheet(isPresented: $isPresented) {
-            ThinkingDetailView(
-                title: title,
-                iconName: iconName,
-                iconColor: iconColor,
-                text: think,
-                toolActivityPlacements: toolActivityPlacements,
-                maxBubbleWidth: maxBubbleWidth,
-                developerModeEnabled: developerModeEnabled,
-                onAuthorizeTool: onAuthorizeTool
-            )
-            #if os(iOS)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            #elseif os(visionOS)
-                .presentationDragIndicator(.visible)
-            #endif
-        }
-        #endif
-    }
-}
-
-private extension View {
-    func thinkDetailPresentation(
-        isPresented: Binding<Bool>,
-        think: String,
-        title: LocalizedStringResource,
-        iconName: String,
-        iconColor: Color,
-        toolActivityPlacements: [ChatToolActivityPlacement],
-        maxBubbleWidth: CGFloat?,
-        developerModeEnabled: Bool = false,
-        onAuthorizeTool: ((String, Bool) -> Void)? = nil
-    ) -> some View {
-        modifier(
-            ThinkDetailPresentationModifier(
-                isPresented: isPresented,
-                think: think,
-                title: title,
-                iconName: iconName,
-                iconColor: iconColor,
-                toolActivityPlacements: toolActivityPlacements,
-                maxBubbleWidth: maxBubbleWidth,
-                developerModeEnabled: developerModeEnabled,
-                onAuthorizeTool: onAuthorizeTool
-            )
-        )
     }
 }

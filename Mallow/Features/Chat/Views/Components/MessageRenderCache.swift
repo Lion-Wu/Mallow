@@ -21,10 +21,6 @@ final class MessageRenderCache: @unchecked Sendable {
 
     private init() {}
 
-    func thinkParts(for messageID: UUID, content: String) -> ThinkParts {
-        thinkParts(for: messageID, content: content, fingerprint: ContentFingerprint.make(content))
-    }
-
     func thinkParts(for messageID: UUID, content: String, fingerprint: ContentFingerprint) -> ThinkParts {
         let fp = fingerprint
 

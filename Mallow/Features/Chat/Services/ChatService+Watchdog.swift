@@ -14,7 +14,7 @@ extension ChatService {
         let monitor = NetworkRequestWaitMonitor(
             queue: stateQueue,
             onConnectionTimeout: { [weak self] in
-                guard let self, !self.isCancelled,
+                guard let self, !self.stream.isCancelled,
                       self.activeStreamRequest?.task === requestTask else { return }
                 self.connectionReporter(ServerConnectionObservation(
                     baseURL: self.configurationProvider.apiBaseURL, errorCode: .timedOut
@@ -24,7 +24,7 @@ extension ChatService {
                 )))
             },
             onLongWait: { [weak self] hasResponseProgress in
-                guard let self, !self.isCancelled,
+                guard let self, !self.stream.isCancelled,
                       self.activeStreamRequest?.task === requestTask else { return }
                 self.updateLongWaitNotice(hasResponseProgress ? .awaitingNextToken : .awaitingFirstToken)
             }
@@ -38,14 +38,6 @@ extension ChatService {
         waitMonitor = nil
     }
 
-    func beginBackgroundExecutionForCurrentRequest() {
-        backgroundExecutionCoordinator?.begin()
-    }
-
-    func endBackgroundExecutionForCurrentRequest() {
-        backgroundExecutionCoordinator?.end()
-    }
-
     @MainActor
     func handleBackgroundExecutionInterruption(_ message: String) {
         stateQueue.sync { [self] in
@@ -56,25 +48,16 @@ extension ChatService {
 
     func cancelCurrentStreamForBackgroundInterruption() -> Bool {
         guard activeStreamRequest != nil || activeToolLoopContext != nil else { return false }
-        isCancelled = true
+        stream.isCancelled = true
         beginNewStreamCallbackEpoch()
         finishGenerationRound(outcome: "error")
-        activeStreamRequest?.task.cancel()
-        activeStreamRequest = nil
-        cancelActiveToolExecution()
-        stopWatchdog()
-        activeToolLoopContext = nil
-        Task { await toolAuthorizationCoordinator.cancelAll() }
+        teardownActiveStream(advanceGeneration: false, endBackgroundExecution: false)
         return true
-    }
-
-    func markConnectionEstablishedIfNeeded() {
-        waitMonitor?.markConnectionEstablished()
     }
 
     func updateLongWaitNotice(_ notice: ChatStreamLongWaitNotice?) {
         guard activeLongWaitNotice != notice else { return }
         activeLongWaitNotice = notice
-        deliverLongWaitNotice(notice)
+        deliverOnMainIfValid { $0.onLongWaitNotice?(notice) }
     }
 }

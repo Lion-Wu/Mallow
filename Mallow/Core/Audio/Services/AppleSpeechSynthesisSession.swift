@@ -185,46 +185,40 @@ final class AppleSpeechSynthesisSession: NSObject, AVSpeechSynthesizerDelegate, 
     }
 
     private func finishFromAudioFile() {
-        lock.lock()
-        guard !isCompleted else {
-            lock.unlock()
-            return
+        var hasFrames = false
+        complete(prepare: { hasFrames = self.wroteAudioFrames }) {
+            guard hasFrames else { return .failure(.emptyAudio) }
+            do {
+                let data = try Data(contentsOf: temporaryURL)
+                return data.isEmpty ? .failure(.emptyAudio) : .success(data)
+            } catch {
+                return .failure(.audioFileFailure)
+            }
         }
-        guard wroteAudioFrames else {
-            lock.unlock()
-            finish(with: .failure(.emptyAudio))
-            return
-        }
-
-        isCompleted = true
-        audioFile = nil
-        synthesizer = nil
-        lock.unlock()
-
-        let result: Result<Data, AppleSpeechSynthesisError>
-        do {
-            let data = try Data(contentsOf: temporaryURL)
-            result = data.isEmpty ? .failure(.emptyAudio) : .success(data)
-        } catch {
-            result = .failure(.audioFileFailure)
-        }
-        removeTemporaryFile()
-        deliver(result)
     }
 
     private func finish(with result: Result<Data, AppleSpeechSynthesisError>) {
+        complete { result }
+    }
+
+    private func complete(
+        prepare: () -> Void = {},
+        producing result: () -> Result<Data, AppleSpeechSynthesisError>
+    ) {
         lock.lock()
         guard !isCompleted else {
             lock.unlock()
             return
         }
+        prepare()
         isCompleted = true
         audioFile = nil
         synthesizer = nil
         lock.unlock()
 
+        let outcome = result()
         removeTemporaryFile()
-        deliver(result)
+        deliver(outcome)
     }
 
     private func deliver(_ result: Result<Data, AppleSpeechSynthesisError>) {

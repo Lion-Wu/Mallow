@@ -13,37 +13,37 @@ enum TTSFailureDisposition: Equatable {
     case fatal
 }
 
+struct TTSRequestIssue: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case longWait
+        case failed
+    }
+
+    let kind: Kind
+    let requestContext: TTSRequestContext
+    let message: String
+
+    var segmentIndex: Int {
+        requestContext.index
+    }
+}
+
 @MainActor
 extension GlobalAudioManager {
     func handleTTSFailure(
         _ disposition: TTSFailureDisposition,
-        segmentText: String,
-        index: Int,
-        generationID: UUID,
-        advanceSequenceOnSuccess: Bool,
+        context: TTSRequestContext,
         lastErrorMessage: String
     ) {
         if disposition != .fatal,
-           scheduleTTSAutoRetry(
-                segmentText: segmentText,
-                index: index,
-                generationID: generationID,
-                advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                lastErrorMessage: lastErrorMessage
-           ) {
+           scheduleTTSAutoRetry(context: context, lastErrorMessage: lastErrorMessage) {
             return
         }
 
-        clearTTSAutoRetry(for: index)
-        let requestContext = TTSRequestContext(
-            segmentText: segmentText,
-            index: index,
-            generationID: generationID,
-            advanceSequenceOnSuccess: advanceSequenceOnSuccess
-        )
+        clearTTSAutoRetry(for: context.index)
         ttsRequestIssue = TTSRequestIssue(
             kind: .failed,
-            requestContext: requestContext,
+            requestContext: context,
             message: lastErrorMessage
         )
         _ = parkPlaybackAtTerminalTTSFailureIfNeeded()
@@ -52,24 +52,19 @@ extension GlobalAudioManager {
 
     @discardableResult
     private func scheduleTTSAutoRetry(
-        segmentText: String,
-        index: Int,
-        generationID: UUID,
-        advanceSequenceOnSuccess: Bool,
+        context: TTSRequestContext,
         lastErrorMessage: String
     ) -> Bool {
-        let retryCount = ttsRetryState.nextAttempt(for: index)
+        let index = context.index
+        let retryCount = (ttsRetryCounts[index] ?? 0) + 1
         guard ttsRetryPolicy.shouldContinue(afterAttempt: retryCount) else {
             return false
         }
 
-        applyTTSAutoRetryPublishedState(
-            ttsRetryState.markScheduled(
-                index: index,
-                attempt: retryCount,
-                lastErrorMessage: lastErrorMessage
-            )
-        )
+        ttsRetryCounts[index] = max(0, retryCount)
+        ttsRetryingIndexes.insert(index)
+        let trimmedError = lastErrorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        syncTTSRetryProgress(lastErrorMessage: trimmedError.isEmpty ? retryLastError : trimmedError)
 
         let delay = ttsRetryPolicy.delay(forRetryCount: retryCount)
 
@@ -78,17 +73,16 @@ extension GlobalAudioManager {
             await NetworkRetry.sleep(seconds: delay)
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
-                guard let self else { return }
-                guard self.currentGenerationID == generationID else { return }
+                guard let self, self.currentGenerationID == context.generationID else { return }
                 if index < self.audioChunks.count, self.audioChunks[index] != nil {
                     self.clearTTSAutoRetry(for: index)
                     return
                 }
                 self.ttsRetryTasks[index] = nil
                 self.sendTTSRequest(
-                    for: segmentText,
+                    for: context.segmentText,
                     index: index,
-                    advanceSequenceOnSuccess: advanceSequenceOnSuccess,
+                    advanceSequenceOnSuccess: context.advanceSequenceOnSuccess,
                     prioritizeIfDeferred: true
                 )
             }
@@ -144,13 +138,25 @@ extension GlobalAudioManager {
     }
 
     func cancelScheduledTTSAutoRetry(for index: Int) {
-        if let task = ttsRetryTasks.removeValue(forKey: index) {
-            task.cancel()
-        }
+        ttsRetryTasks.removeValue(forKey: index)?.cancel()
     }
 
     func clearTTSAutoRetry(for index: Int) {
         cancelScheduledTTSAutoRetry(for: index)
-        applyTTSAutoRetryPublishedState(ttsRetryState.clear(index: index))
+        ttsRetryCounts.removeValue(forKey: index)
+        ttsRetryingIndexes.remove(index)
+        syncTTSRetryProgress(lastErrorMessage: ttsRetryingIndexes.isEmpty ? nil : retryLastError)
+    }
+
+    func resetTTSAutoRetryState() {
+        ttsRetryCounts.removeAll()
+        ttsRetryingIndexes.removeAll()
+        syncTTSRetryProgress(lastErrorMessage: nil)
+    }
+
+    private func syncTTSRetryProgress(lastErrorMessage: String?) {
+        isRetrying = !ttsRetryingIndexes.isEmpty
+        retryAttempt = ttsRetryingIndexes.compactMap { ttsRetryCounts[$0] }.max() ?? 0
+        retryLastError = lastErrorMessage
     }
 }

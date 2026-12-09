@@ -7,13 +7,7 @@
 
 import Foundation
 
-struct AnthropicStreamEventState: Equatable {
-    var thinkingActive = false
-    var sentThinkOpen = false
-    var sentThinkClose = false
-}
-
-enum AnthropicStreamAction: Equatable {
+enum ChatProviderStreamAction: Equatable {
     case delta(String, marksPrimaryOutput: Bool)
     case metadata(ChatResponseMetadata)
     case finish
@@ -21,10 +15,39 @@ enum AnthropicStreamAction: Equatable {
     case retryableFailure(String, statusCode: Int)
 }
 
-struct AnthropicStreamEventReducer {
-    private let thinkOpenLine = "<think>\n"
-    private let thinkCloseLine = "\n</think>\n"
+typealias AnthropicStreamAction = ChatProviderStreamAction
+typealias LMStudioStreamAction = ChatProviderStreamAction
 
+enum ChatThinkFence {
+    static let openLine = "<think>\n"
+    static let closeLine = "\n</think>\n"
+
+    static func openIfNeeded(sentOpen: inout Bool, actions: inout [ChatProviderStreamAction]) {
+        guard !sentOpen else { return }
+        actions.append(.delta(openLine, marksPrimaryOutput: false))
+        sentOpen = true
+    }
+
+    static func closeIfNeeded(
+        isActive: Bool,
+        sentOpen: Bool,
+        sentClose: inout Bool,
+        actions: inout [ChatProviderStreamAction]
+    ) -> Bool {
+        guard isActive, sentOpen, !sentClose else { return false }
+        actions.append(.delta(closeLine, marksPrimaryOutput: false))
+        sentClose = true
+        return true
+    }
+}
+
+struct AnthropicStreamEventState: Equatable {
+    var thinkingActive = false
+    var sentThinkOpen = false
+    var sentThinkClose = false
+}
+
+struct AnthropicStreamEventReducer {
     func reduce(
         _ event: AnthropicStreamEvent,
         state: inout AnthropicStreamEventState
@@ -79,12 +102,6 @@ struct AnthropicStreamEventReducer {
            !responseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             metadata.providerResponseID = responseID
         }
-        let usage = event.usage ?? event.message?.usage
-        if let usage {
-            metadata.outputTokenCount = usage.output_tokens
-            metadata.reasoningOutputTokenCount = usage.output_tokens_details?.thinking_tokens
-                ?? usage.output_tokens_details?.reasoning_tokens
-        }
         if let stopReason = event.delta?.stop_reason ?? event.message?.stop_reason,
            !stopReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             metadata.finishReason = stopReason
@@ -99,7 +116,7 @@ struct AnthropicStreamEventReducer {
     ) {
         let blockType = (event.content_block?.type ?? "").lowercased()
         if blockType.contains("thinking") {
-            openThinkingIfNeeded(state: &state, actions: &actions)
+            ChatThinkFence.openIfNeeded(sentOpen: &state.sentThinkOpen, actions: &actions)
             state.thinkingActive = true
             if let thinking = event.content_block?.thinking, !thinking.isEmpty {
                 actions.append(.delta(thinking, marksPrimaryOutput: false))
@@ -119,7 +136,7 @@ struct AnthropicStreamEventReducer {
     ) {
         let deltaType = (event.delta?.type ?? "").lowercased()
         if deltaType.contains("thinking") {
-            openThinkingIfNeeded(state: &state, actions: &actions)
+            ChatThinkFence.openIfNeeded(sentOpen: &state.sentThinkOpen, actions: &actions)
             state.thinkingActive = true
             let thinking = event.delta?.thinking ?? event.delta?.text ?? ""
             if !thinking.isEmpty {
@@ -133,22 +150,17 @@ struct AnthropicStreamEventReducer {
         }
     }
 
-    private func openThinkingIfNeeded(
-        state: inout AnthropicStreamEventState,
-        actions: inout [AnthropicStreamAction]
-    ) {
-        guard !state.sentThinkOpen else { return }
-        actions.append(.delta(thinkOpenLine, marksPrimaryOutput: false))
-        state.sentThinkOpen = true
-    }
-
     private func closeThinkingIfNeeded(
         state: inout AnthropicStreamEventState,
         actions: inout [AnthropicStreamAction]
     ) {
-        guard state.thinkingActive, state.sentThinkOpen, !state.sentThinkClose else { return }
-        actions.append(.delta(thinkCloseLine, marksPrimaryOutput: false))
-        state.sentThinkClose = true
-        state.thinkingActive = false
+        if ChatThinkFence.closeIfNeeded(
+            isActive: state.thinkingActive,
+            sentOpen: state.sentThinkOpen,
+            sentClose: &state.sentThinkClose,
+            actions: &actions
+        ) {
+            state.thinkingActive = false
+        }
     }
 }

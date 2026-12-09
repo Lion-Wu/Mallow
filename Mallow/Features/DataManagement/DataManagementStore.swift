@@ -5,7 +5,7 @@ import SwiftData
 
 nonisolated struct DataRecoveryIssue: Identifiable, Sendable {
     enum Reason: String, Sendable {
-        case ownership, parent, identity, content, additionalSettings, database, selection
+        case ownership, parent, identity, content, additionalSettings, selection
         var title: String {
             switch self {
             case .ownership: String(localized: "DATA_CHAT_OWNERSHIP_MISSING", defaultValue: "Message Has No Associated Chat")
@@ -13,7 +13,6 @@ nonisolated struct DataRecoveryIssue: Identifiable, Sendable {
             case .identity: String(localized: "DATA_IDENTITY_INVALID", defaultValue: "Missing or Duplicate Identity")
             case .content: String(localized: "DATA_UNREADABLE_FIELDS", defaultValue: "Unreadable Fields")
             case .additionalSettings: String(localized: "DATA_ADDITIONAL_SETTINGS_RECORD", defaultValue: "Additional Settings Record")
-            case .database: String(localized: "DATA_DATABASE_STRUCTURE", defaultValue: "Database Structure")
             case .selection: String(localized: "CHAT_INVALID_BRANCH_SELECTION", defaultValue: "Invalid Branch Selection")
             }
         }
@@ -52,7 +51,6 @@ nonisolated struct DataRecoveryIssue: Identifiable, Sendable {
         case .identity: String(localized: "DATA_RECORD_IDENTITY_UNSAFE", defaultValue: "This record has a missing or duplicate identifier and cannot be safely selected for deletion.")
         case .additionalSettings: String(localized: "DATA_DUPLICATE_GLOBAL_SETTINGS", defaultValue: "More than one global settings record exists.")
         case .selection: String(localized: "CHAT_BRANCH_MISSING", defaultValue: "The selected branch no longer exists in this chat.")
-        case .database: String(localized: "DATA_DATABASE_CHECK_ERROR", defaultValue: "The database structure check reported an error.")
         }
     }
 
@@ -179,7 +177,7 @@ nonisolated enum DataManagementStore {
         }
         let total = try reader.payloadSizeExpression(entity: "ChatMessage")
         var messages: [DataStorageMessage] = []
-        try reader.query("SELECT *,\(total) AS BYTES,COALESCE(length(ZIMAGEATTACHMENTREFERENCESDATA),0) AS IMAGES FROM ZCHATMESSAGE") { row in
+        try reader.query("SELECT *,\(total) AS BYTES FROM ZCHATMESSAGE") { row in
             let message = try StartupDataRecovery.recoverMessage(row, storeURL: url)
             let imageBytes = message.imageAttachments.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
             messages.append(DataStorageMessage(id: message.id, sessionID: try row.optionalInteger("ZSESSION").flatMap { sessions[$0]?.0 },
@@ -269,49 +267,38 @@ nonisolated enum DataManagementMutation: Sendable {
 
     /// The caller owns the live context and commits all changes in one save.
     func apply(in context: ModelContext, storeURL: URL) throws {
-        if case .deleteIssues(let issues) = self {
-            try DataManagementStore.deleteIssues(issues, at: storeURL, context: context)
-            return
-        }
-        if case .deletePreference(let item) = self {
-            try deletePreference(item, in: context)
-            return
-        }
-        if case .deleteModelData(let preferences) = self {
-            for item in preferences { try deletePreference(item, in: context) }
-            return
-        }
-        let messages = try context.fetch(FetchDescriptor<ChatMessage>())
-        let sessions = try context.fetch(FetchDescriptor<ChatSession>())
-        func message(_ id: UUID) throws -> ChatMessage {
+        func message(_ id: UUID, in messages: [ChatMessage]) throws -> ChatMessage {
             let found = messages.filter { $0.id == id }
             guard found.count == 1 else { throw DataBackupError.dataChanged }
             return found[0]
         }
         switch self {
+        case .deleteIssues(let issues):
+            try DataManagementStore.deleteIssues(issues, at: storeURL, context: context)
+        case .deletePreference(let item):
+            try deletePreference(item, in: context)
+        case .deleteModelData(let preferences):
+            for item in preferences { try deletePreference(item, in: context) }
         case .deleteChats(let ids):
+            let sessions = try context.fetch(FetchDescriptor<ChatSession>())
             let selected = sessions.filter { ids.contains($0.id) }
             guard selected.count == ids.count else { throw DataBackupError.dataChanged }
             for session in selected { context.delete(session) }
         case .deleteAllAttachments(let ids):
-            for id in ids { try message(id).imageAttachments = [] }
+            let messages = try context.fetch(FetchDescriptor<ChatMessage>())
+            for id in ids { try message(id, in: messages).imageAttachments = [] }
         case .deleteAttachments(let id, let ids):
-            let model = try message(id)
+            let messages = try context.fetch(FetchDescriptor<ChatMessage>())
+            let model = try message(id, in: messages)
             let attachments = model.imageAttachments
             guard Set(attachments.map(\.id)).isSuperset(of: ids) else { throw DataBackupError.dataChanged }
-            let remaining = attachments.filter { !ids.contains($0.id) }
-            model.imageAttachments = remaining
-        case .deletePreference, .deleteModelData:
-            // Model data mutations are handled before loading chats.
-            break
-        case .deleteIssues:
-            // Handled before materializing records that may contain invalid fields.
-            break
+            model.imageAttachments = attachments.filter { !ids.contains($0.id) }
         case .recoverUnowned(let ids):
+            let messages = try context.fetch(FetchDescriptor<ChatMessage>())
             let children = Dictionary(grouping: messages.filter { $0.parentMessage != nil }, by: { $0.parentMessage!.id })
             var recovered = Set<UUID>()
             for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) where !recovered.contains(id) {
-                var root = try message(id)
+                var root = try message(id, in: messages)
                 var ancestors = Set<UUID>()
                 while true {
                     guard root.session == nil, ancestors.insert(root.id).inserted else { throw DataBackupError.invalidRelationships }
@@ -336,7 +323,6 @@ nonisolated enum DataManagementMutation: Sendable {
                 session.activeRootMessageID = root.id
                 recovered.formUnion(visited)
             }
-
         }
     }
 
@@ -350,20 +336,15 @@ nonisolated enum DataManagementMutation: Sendable {
         let found = try context.fetch(FetchDescriptor<AppSettings>()).filter { $0.id == item.settingsID }
         guard found.count == 1 else { throw DataBackupError.dataChanged }
         let model = found[0]
-        let raw: String? = switch item.kind {
-        case .thinkingOptions: model.modelThinkingOptionsJSON
-        case .thinking: model.modelThinkingPreferencesJSON
-        case .images: model.modelImageInputOverrideJSON
-        case .endpoint: model.detectedAPIFormatsJSON
+        let keyPath: ReferenceWritableKeyPath<AppSettings, String?> = switch item.kind {
+        case .thinkingOptions: \.modelThinkingOptionsJSON
+        case .thinking: \.modelThinkingPreferencesJSON
+        case .images: \.modelImageInputOverrideJSON
+        case .endpoint: \.detectedAPIFormatsJSON
         }
-        guard var values = try JSONSerialization.jsonObject(with: Data((raw ?? "{}").utf8)) as? [String: Any], values.removeValue(forKey: item.key) != nil else { throw DataBackupError.dataChanged }
-        let updated = String(decoding: try JSONSerialization.data(withJSONObject: values, options: .sortedKeys), as: UTF8.self)
-        switch item.kind {
-        case .thinkingOptions: model.modelThinkingOptionsJSON = updated
-        case .thinking: model.modelThinkingPreferencesJSON = updated
-        case .images: model.modelImageInputOverrideJSON = updated
-        case .endpoint: model.detectedAPIFormatsJSON = updated
-        }
+        guard var values = try JSONSerialization.jsonObject(with: Data((model[keyPath: keyPath] ?? "{}").utf8)) as? [String: Any],
+              values.removeValue(forKey: item.key) != nil else { throw DataBackupError.dataChanged }
+        model[keyPath: keyPath] = String(decoding: try JSONSerialization.data(withJSONObject: values, options: .sortedKeys), as: UTF8.self)
     }
 }
 
@@ -396,8 +377,8 @@ extension DataManagementStore {
         try reader.query("SELECT * FROM ZCHATMESSAGE WHERE hex(ZID)='\(hex)'") { row in
             let content = try StartupDataRecovery.recoverMessage(row, storeURL: url).content
             let raw: Data? = row.recover("imageAttachmentReferencesData", defaultValue: Optional<Data>.none)
-            let readable = try row.readableItems(raw, of: ChatImageAttachment.self, field: "imageAttachmentReferencesData")
-            result = DataMessageDetails(snapshot: snapshot, content: content, attachments: try readable.map { try JSONDecoder().decode([ChatImageAttachment].self, from: $0).map { $0.resolved(at: url) } } ?? [],
+            let attachments = try decodeResolvedAttachments(from: raw, row: row, storeURL: url)
+            result = DataMessageDetails(snapshot: snapshot, content: content, attachments: attachments,
                 attachmentIssue: row.fieldProblems["imageAttachmentReferencesData"])
         }
         guard let result else { throw DataBackupError.dataChanged }
@@ -479,10 +460,7 @@ extension DataManagementStore {
             for message in remaining {
                 if let child = message.activeChildMessageID, messageIDs.contains(child) { message.activeChildMessageID = nil }
             }
-            let latest = remaining.sorted(by: ChatMessageBranchResolver.stableMessageOrder).last
-            session.lastMessageID = latest?.id
-            session.lastMessageAt = latest?.createdAt
-            session.sidebarPreviewText = ChatSession.sidebarPreviewText(for: latest)
+            session.rebuildSidebarSummary(from: remaining)
         }
     }
 }
@@ -575,8 +553,7 @@ extension DataManagementStore {
             try Task.checkCancellation()
             let id: UUID = try row.value("id")
             let data: Data = try row.value("imageAttachmentReferencesData")
-            let readable = try row.readableItems(data, of: ChatImageAttachment.self, field: "imageAttachmentReferencesData")
-            let attachments = try readable.map { try JSONDecoder().decode([ChatImageAttachment].self, from: $0).map { $0.resolved(at: url) } } ?? []
+            let attachments = try decodeResolvedAttachments(from: data, row: row, storeURL: url)
             result[id] = try attachments.map { attachment in
                 try Task.checkCancellation()
                 let data: Data
@@ -587,16 +564,31 @@ extension DataManagementStore {
                           [NSFileReadNoSuchFileError, NSFileNoSuchFileError, NSFileReadCorruptFileError].contains(failure.code) else { throw error }
                     return DataAttachmentThumbnail(id: attachment.id, image: nil)
                 }
-                let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
-                let image = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 160
-                ] as CFDictionary) }
-                return DataAttachmentThumbnail(id: attachment.id, image: image)
+                return DataAttachmentThumbnail(id: attachment.id, image: thumbnailImage(from: data, maxPixelSize: 160, cacheImmediately: true))
             }
         }
         return result
+    }
+
+    static func thumbnailImage(from data: Data, maxPixelSize: Int, cacheImmediately: Bool = false) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        var options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        if cacheImmediately {
+            options[kCGImageSourceShouldCacheImmediately] = true
+        }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private static func decodeResolvedAttachments(from data: Data?, row: RecoveryRow, storeURL: URL) throws -> [ChatImageAttachment] {
+        guard let readable = try row.readableItems(data, of: ChatImageAttachment.self, field: "imageAttachmentReferencesData") else {
+            return []
+        }
+        return try JSONDecoder().decode([ChatImageAttachment].self, from: readable).map { $0.resolved(at: storeURL) }
     }
 }

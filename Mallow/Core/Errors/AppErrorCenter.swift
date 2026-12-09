@@ -20,81 +20,14 @@ struct AppErrorNotice: Identifiable, Equatable {
         case dataSaving
     }
 
-    enum Severity {
-        case banner
-        case critical
-    }
-
     let id: UUID
     let title: String
     let message: String
     let category: Category
-    let timestamp: Date
-    let severity: Severity
-
 }
 
 @MainActor
-protocol AppNoticePublishing: AnyObject {
-    var notices: [AppErrorNotice] { get }
-
-    func publish(
-        title: String,
-        message: String,
-        category: AppErrorNotice.Category,
-        severity: AppErrorNotice.Severity,
-        autoDismiss: TimeInterval
-    )
-
-    func publishCritical(title: String, message: String, category: AppErrorNotice.Category)
-    func clear(category: AppErrorNotice.Category?)
-    func isDismissed(for category: AppErrorNotice.Category) -> Bool
-}
-
-extension AppNoticePublishing {
-    func publish(
-        title: String,
-        message: String,
-        category: AppErrorNotice.Category,
-        autoDismiss: TimeInterval
-    ) {
-        publish(
-            title: title,
-            message: message,
-            category: category,
-            severity: .banner,
-            autoDismiss: autoDismiss
-        )
-    }
-}
-
-@MainActor
-final class NoopAppNoticePublisher: AppNoticePublishing {
-    static let shared = NoopAppNoticePublisher()
-
-    var notices: [AppErrorNotice] { [] }
-
-    private init() {}
-
-    func publish(
-        title: String,
-        message: String,
-        category: AppErrorNotice.Category,
-        severity: AppErrorNotice.Severity,
-        autoDismiss: TimeInterval
-    ) {}
-
-    func publishCritical(title: String, message: String, category: AppErrorNotice.Category) {}
-
-    func clear(category: AppErrorNotice.Category?) {}
-
-    func isDismissed(for category: AppErrorNotice.Category) -> Bool {
-        false
-    }
-}
-
-@MainActor
-final class AppErrorCenter: ObservableObject, AppNoticePublishing {
+final class AppErrorCenter: ObservableObject {
     static let shared = AppErrorCenter()
 
     @Published private(set) var notices: [AppErrorNotice] = []
@@ -109,7 +42,6 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
     func publish(title: String,
                  message: String,
                  category: AppErrorNotice.Category,
-                 severity: AppErrorNotice.Severity = .banner,
                  autoDismiss: TimeInterval = 8) {
         guard !dismissedCategories.contains(category) else { return }
         let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -122,8 +54,7 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
         if let idx = notices.firstIndex(where: { $0.category == category }) {
             let existing = notices[idx]
             if existing.title == resolvedTitle,
-               existing.message == trimmedMessage,
-               existing.severity == severity {
+               existing.message == trimmedMessage {
                 scheduleAutoDismiss(for: existing.id, after: autoDismiss)
                 return
             }
@@ -131,9 +62,7 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
                 id: existing.id,
                 title: resolvedTitle,
                 message: trimmedMessage,
-                category: category,
-                timestamp: Date(),
-                severity: severity
+                category: category
             )
             notices[idx] = notice
         } else {
@@ -141,9 +70,7 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
                 id: UUID(),
                 title: resolvedTitle,
                 message: trimmedMessage,
-                category: category,
-                timestamp: Date(),
-                severity: severity
+                category: category
             )
             notices.insert(notice, at: 0)
             pruneIfNeeded()
@@ -166,9 +93,7 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
             if !removedIDs.isEmpty {
                 notices.removeAll { $0.category == category }
             }
-            if dismissedCategories.contains(category) {
-                dismissedCategories.remove(category)
-            }
+            dismissedCategories.remove(category)
         } else {
             removedIDs = notices.map(\.id)
             if !notices.isEmpty { notices.removeAll() }
@@ -181,13 +106,13 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
     }
 
     private func scheduleAutoDismiss(for id: UUID, after interval: TimeInterval) {
-        guard interval > 0 else { return }
         dismissTasks[id]?.cancel()
+        dismissTasks[id] = nil
+        guard interval > 0 else { return }
         dismissTasks[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(interval))
-            await MainActor.run {
-                self?.dismiss(byID: id)
-            }
+            guard !Task.isCancelled else { return }
+            self?.dismiss(byID: id)
         }
     }
 
@@ -231,6 +156,6 @@ final class AppErrorCenter: ObservableObject, AppNoticePublishing {
     }
 
     func publishCritical(title: String, message: String, category: AppErrorNotice.Category) {
-        publish(title: title, message: message, category: category, severity: .critical, autoDismiss: 0)
+        publish(title: title, message: message, category: category, autoDismiss: 0)
     }
 }

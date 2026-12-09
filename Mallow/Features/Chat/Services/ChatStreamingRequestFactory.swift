@@ -7,15 +7,7 @@
 
 import Foundation
 
-protocol ChatStreamingRequestBuilding: Sendable {
-    func makeStreamingRequest(
-        endpoint: ChatAPIEndpointCandidate,
-        requestBodyData: Data,
-        apiKey: String
-    ) -> URLRequest
-}
-
-struct ChatStreamingRequestFactory: ChatStreamingRequestBuilding, Sendable {
+struct ChatStreamingRequestFactory: Sendable {
     func makeStreamingRequest(
         endpoint: ChatAPIEndpointCandidate,
         requestBodyData: Data,

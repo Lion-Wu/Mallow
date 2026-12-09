@@ -30,17 +30,13 @@ extension ChatViewModel: RealtimeMallowSession {
         contentFingerprint: ContentFingerprint? = nil
     ) -> RealtimeVoiceAssistantSnapshot? {
         let messages = orderedMessagesCached()
-        guard let message = messages.last, !message.isUser else {
-            return nil
-        }
-        if let messageID, message.id != messageID {
-            return nil
-        }
+        guard let message = messages.last, !message.isUser else { return nil }
+        if let messageID, message.id != messageID { return nil }
         let placements = realtimeVoiceToolActivityPlacements(for: message)
         return RealtimeVoiceAssistantSnapshot(
             messageID: message.id,
             contentFingerprint: contentFingerprint ?? ContentFingerprint.make(message.renderFingerprintSource),
-            toolActivities: realtimeVoiceToolActivities(for: message, placements: placements),
+            toolActivities: placements.map(\.activity),
             toolActivityPlacements: placements,
             isStreaming: isLoading && message.isActive
         )
@@ -112,39 +108,8 @@ extension ChatViewModel: RealtimeMallowSession {
     private func realtimeVoiceToolActivityPlacements(for message: ChatMessage) -> [ChatToolActivityPlacement] {
         var merged = message.toolActivityPlacements
         for placement in messageToolActivityPlacements[message.id] ?? [] {
-            if let index = merged.firstIndex(where: { $0.id == placement.id }) {
-                merged[index] = placement
-            } else {
-                merged.append(placement)
-            }
+            merged.upsert(placement)
         }
         return merged
-    }
-
-    private func realtimeVoiceToolActivities(
-        for message: ChatMessage,
-        placements: [ChatToolActivityPlacement]
-    ) -> [ChatToolActivity] {
-        var activities = message.toolActivityPlacements.map(\.activity)
-        for activity in messageToolActivities[message.id] ?? [] {
-            if let index = activities.firstIndex(where: { $0.id == activity.id }) {
-                activities[index] = activity
-            } else {
-                activities.append(activity)
-            }
-        }
-
-        var placementOrder: [String: Int] = [:]
-        for (index, placement) in placements.enumerated() where placementOrder[placement.id] == nil {
-            placementOrder[placement.id] = index
-        }
-        return activities.sorted {
-            let lhs = placementOrder[$0.id] ?? Int.max
-            let rhs = placementOrder[$1.id] ?? Int.max
-            if lhs == rhs {
-                return $0.id < $1.id
-            }
-            return lhs < rhs
-        }
     }
 }

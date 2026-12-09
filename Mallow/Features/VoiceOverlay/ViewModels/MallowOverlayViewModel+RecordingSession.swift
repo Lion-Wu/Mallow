@@ -77,20 +77,17 @@ extension MallowOverlayViewModel {
         _ = await audioManager.deactivateSystemPlaybackSession().value
         guard !Task.isCancelled, isPresented, autoResumeEnabled,
               !currentVoiceWorkSnapshot().blocksListeningStart else { return }
-        resetVisionCaptureSpeechActivity()
+        hasDetectedSpeechForCurrentVisionCapture = false
         await speechInputManager.startRecording(
             language: selectedLanguage,
             onPartial: { [weak self] text in
-                guard let self else { return }
-                self.handleRecognizedPartial(text)
+                self?.handleRecognizedPartial(text)
             },
             onFinal: { [weak self] text in
-                guard let self else { return }
-                self.handleRecognizedFinal(text)
+                self?.handleRecognizedFinal(text)
             },
             onSpeechActivityStarted: { [weak self] in
-                guard let self else { return }
-                self.markVisionCaptureSpeechDetected()
+                self?.hasDetectedSpeechForCurrentVisionCapture = true
             }
         )
         guard !Task.isCancelled, isPresented else { return }
@@ -102,13 +99,13 @@ extension MallowOverlayViewModel {
     func handleRecognizedPartial(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        markVisionCaptureSpeechDetected()
+        hasDetectedSpeechForCurrentVisionCapture = true
     }
 
     func handleRecognizedFinal(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        markVisionCaptureSpeechDetected()
+        hasDetectedSpeechForCurrentVisionCapture = true
 
         if isSendSuppressed {
             // User is holding the long press, so suppress automatic sending.
@@ -137,11 +134,7 @@ extension MallowOverlayViewModel {
         guard !trimmed.isEmpty else { return }
         let visionAttachments = selectedVisionAttachmentsForCurrentUtterance()
         resetVisionCaptureSamples()
-        showErrorBanner = false
-        errorMessage = nil
-        textServiceStatus = nil
-        voiceServiceStatus = nil
-        realtimeAssistantSnapshot = nil
+        clearTransientPresentationState()
         state = .loading
         startLoadingWatchdog()
         onRecognizedFinal?(trimmed, visionAttachments)
@@ -150,17 +143,6 @@ extension MallowOverlayViewModel {
     func cleanupRecordingOnly() {
         speechInputManager.setHoldToSpeakActive(false)
         speechInputManager.stopRecording(finalize: false)
-    }
-
-    func cleanupSession() {
-        onRecognizedFinal = nil
-        cancelStartTasks()
-        stopLoadingWatchdog()
-        cancelConnectivityTask()
-        dismissVisionCapture()
-        realtimeAssistantSnapshot = nil
-        cleanupRecordingOnly()
-        sessionCancellables.removeAll()
     }
 
     func cancelStartTasks() {
@@ -194,30 +176,13 @@ extension MallowOverlayViewModel {
     }
 
     func handleLoadingWatchdogTimeout() {
-        activeChatSession?.cancelRealtimeVoiceRequest()
-        closeAudioIfVoiceWorkIsActive()
         handleError(NSLocalizedString("NETWORK_TIMEOUT", value: "Connection timed out", comment: "Shown when voice mode stalls without progress"))
     }
 
-    func interruptActiveWorkOnDismiss() {
-        activeChatSession?.cancelRealtimeVoiceRequest()
-        stopLoadingWatchdog()
-        closeAudioIfVoiceWorkIsActive()
-    }
-
     func interruptActiveWorkAndRestartListening() {
-        activeChatSession?.cancelRealtimeVoiceRequest()
         autoResumeEnabled = true
-        cancelStartTasks()
-        stopLoadingWatchdog()
-        cancelConnectivityTask()
-        isSendSuppressed = false
-        showErrorBanner = false
-        errorMessage = nil
+        cancelActiveTasksAndWork()
         realtimeAssistantSnapshot = nil
-
-        closeAudioIfVoiceWorkIsActive()
-
         state = .listening
         restartListening()
     }
@@ -231,7 +196,6 @@ extension MallowOverlayViewModel {
             state = .listening
         } else {
             updateVisionCaptureRecordingState(isRecording: false)
-            resetVisionCaptureSpeechActivity()
             resumeListeningIfIdle()
         }
     }

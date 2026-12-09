@@ -9,79 +9,70 @@ import Foundation
 
 @MainActor
 final class ChatRequestActivityController {
-    struct PublishedState: Equatable {
-        var isLoading: Bool
-        var isPriming: Bool
-    }
+    var onPublishedStateChange: ((_ isLoading: Bool, _ isPriming: Bool) -> Void)?
 
-    var onPublishedStateChange: ((PublishedState) -> Void)?
+    private(set) var isLoading = false
+    private(set) var isPriming = false
+    private(set) var sending = false
+    var currentAssistantMessageID: UUID?
+    var interruptedAssistantMessageID: UUID?
+    var pendingAssistantParentMessageID: UUID?
 
-    private var state: ChatRequestActivityState
-
-    init(state: ChatRequestActivityState = ChatRequestActivityState()) {
-        self.state = state
-    }
-
-    var sending: Bool { state.sending }
-    var hasActiveTextRequest: Bool { state.hasActiveTextRequest }
-    var currentAssistantMessageID: UUID? {
-        get { state.currentAssistantMessageID }
-        set { state.currentAssistantMessageID = newValue }
-    }
-    var interruptedAssistantMessageID: UUID? {
-        get { state.interruptedAssistantMessageID }
-        set { state.interruptedAssistantMessageID = newValue }
-    }
-    var pendingAssistantParentMessageID: UUID? {
-        get { state.pendingAssistantParentMessageID }
-        set { state.pendingAssistantParentMessageID = newValue }
-    }
-
-    var publishedState: PublishedState {
-        PublishedState(
-            isLoading: state.isLoading,
-            isPriming: state.isPriming
-        )
+    var hasActiveTextRequest: Bool {
+        sending || isLoading || isPriming
     }
 
     func publishCurrentState() {
-        onPublishedStateChange?(publishedState)
+        onPublishedStateChange?(isLoading, isPriming)
     }
 
     func markActive(pendingParentMessageID: UUID?) {
         updatePublishedState {
-            $0.markActive(pendingParentMessageID: pendingParentMessageID)
+            isPriming = true
+            isLoading = true
+            sending = true
+            currentAssistantMessageID = nil
+            interruptedAssistantMessageID = nil
+            pendingAssistantParentMessageID = pendingParentMessageID
         }
     }
 
     func markInactive() {
         updatePublishedState {
-            $0.markInactive()
+            isPriming = false
+            isLoading = false
+            sending = false
         }
     }
 
     func clearAssistantTracking() {
-        state.clearAssistantTracking()
+        currentAssistantMessageID = nil
+        interruptedAssistantMessageID = nil
+        pendingAssistantParentMessageID = nil
     }
 
     func keepActiveForRetry() {
         updatePublishedState {
-            $0.keepActiveForRetry()
+            isLoading = true
+            sending = true
+            if currentAssistantMessageID == nil {
+                isPriming = true
+            }
         }
     }
 
     func markAssistantDeltaStarted() {
         updatePublishedState {
-            $0.markAssistantDeltaStarted()
+            isPriming = false
+            isLoading = true
         }
     }
 
-    private func updatePublishedState(_ mutate: (inout ChatRequestActivityState) -> Void) {
-        let before = publishedState
-        mutate(&state)
-        let after = publishedState
-        if after != before {
-            onPublishedStateChange?(after)
+    private func updatePublishedState(_ mutate: () -> Void) {
+        let before = (isLoading, isPriming)
+        mutate()
+        if (isLoading, isPriming) != before {
+            onPublishedStateChange?(isLoading, isPriming)
         }
     }
 }

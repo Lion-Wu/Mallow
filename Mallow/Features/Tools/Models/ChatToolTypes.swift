@@ -39,7 +39,6 @@ struct ChatToolDefinition: Equatable, Sendable {
     var name: String { id.rawValue }
     let operationKind: ChatToolOperationKind
     let requiresHighRiskAutoExecution: Bool
-    var requiresConfirmation: Bool = false
     var generalRuleRequirements: Set<ChatToolGeneralRule> = []
     let description: String
     let parametersSchema: JSONValue
@@ -47,25 +46,10 @@ struct ChatToolDefinition: Equatable, Sendable {
 
 struct ChatToolCallEnvelope: Equatable, Sendable {
     let callID: String
-    let itemID: String?
+    var itemID: String? = nil
     let name: String
     let argumentsJSON: String
     let provider: ChatProvider?
-
-    init(
-        callID: String,
-        itemID: String? = nil,
-        name: String,
-        argumentsJSON: String,
-        provider: ChatProvider?
-    ) {
-        self.callID = callID
-        self.itemID = itemID
-        self.name = name
-        self.argumentsJSON = argumentsJSON
-        self.provider = provider
-    }
-
 }
 
 enum ChatToolResultStatus: String, Codable, Sendable {
@@ -82,23 +66,7 @@ struct ChatToolResultEnvelope: Equatable, Sendable {
     let status: ChatToolResultStatus
     let payload: [String: JSONValue]
     let summary: String
-    var presentation: ChatToolPresentation?
-
-    init(
-        callID: String,
-        name: String,
-        status: ChatToolResultStatus,
-        payload: [String: JSONValue],
-        summary: String,
-        presentation: ChatToolPresentation? = nil
-    ) {
-        self.callID = callID
-        self.name = name
-        self.status = status
-        self.payload = payload
-        self.summary = summary
-        self.presentation = presentation
-    }
+    var presentation: ChatToolPresentation? = nil
 
     var outputJSONString: String {
         let object: [String: JSONValue] = [
@@ -109,7 +77,6 @@ struct ChatToolResultEnvelope: Equatable, Sendable {
         ]
         return JSONValue.object(object).compactJSONString
     }
-
 }
 
 enum ChatToolActivityPhase: String, Codable, Sendable {
@@ -140,33 +107,11 @@ struct ChatToolActivity: Identifiable, Codable, Equatable, Sendable {
     let toolName: String
     var title: String
     var phase: ChatToolActivityPhase
-    var summary: String?
-    var authorizationRequest: ChatToolAuthorizationRequest?
-    var presentation: ChatToolPresentation?
-    var modelRequestPayload: [String: JSONValue]?
-    var resultPayload: [String: JSONValue]?
-
-    init(
-        id: String,
-        toolName: String,
-        title: String,
-        phase: ChatToolActivityPhase,
-        summary: String? = nil,
-        authorizationRequest: ChatToolAuthorizationRequest? = nil,
-        presentation: ChatToolPresentation? = nil,
-        modelRequestPayload: [String: JSONValue]? = nil,
-        resultPayload: [String: JSONValue]? = nil
-    ) {
-        self.id = id
-        self.toolName = toolName
-        self.title = title
-        self.phase = phase
-        self.summary = summary
-        self.authorizationRequest = authorizationRequest
-        self.presentation = presentation
-        self.modelRequestPayload = modelRequestPayload
-        self.resultPayload = resultPayload
-    }
+    var summary: String? = nil
+    var authorizationRequest: ChatToolAuthorizationRequest? = nil
+    var presentation: ChatToolPresentation? = nil
+    var modelRequestPayload: [String: JSONValue]? = nil
+    var resultPayload: [String: JSONValue]? = nil
 }
 
 struct ChatToolAuthorizationRequest: Identifiable, Codable, Equatable, Sendable {

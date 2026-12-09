@@ -8,50 +8,34 @@
 import Foundation
 
 struct SettingsModelCatalogState {
-    static let empty = SettingsModelCatalogState(
-        availableModels: [],
-        isLoadingModels: false,
-        isRetryingModels: false,
-        modelRetryAttempt: 0,
-        lastFetchedModelMetadata: []
-    )
+    static let empty = SettingsModelCatalogState()
 
-    var availableModels: [String]
-    var isLoadingModels: Bool
-    var isRetryingModels: Bool
-    var modelRetryAttempt: Int
-    var modelRetryLastError: String?
-    var chatServerErrorMessage: String?
-    var lastFetchedModelMetadata: [ModelInfo]
-    var lastModelFetchEndpoint: ChatAPIEndpointCandidate?
+    var availableModels: [String] = []
+    var isLoadingModels = false
+    var isRetryingModels = false
+    var modelRetryAttempt = 0
+    var modelRetryLastError: String? = nil
+    var chatServerErrorMessage: String? = nil
+    var lastFetchedModelMetadata: [ModelInfo] = []
+    var lastModelFetchEndpoint: ChatAPIEndpointCandidate? = nil
 
     static func loading(from current: SettingsModelCatalogState) -> SettingsModelCatalogState {
-        SettingsModelCatalogState(
-            availableModels: current.availableModels,
-            isLoadingModels: true,
-            isRetryingModels: false,
-            modelRetryAttempt: 0,
-            modelRetryLastError: nil,
-            chatServerErrorMessage: nil,
-            lastFetchedModelMetadata: current.lastFetchedModelMetadata,
-            lastModelFetchEndpoint: current.lastModelFetchEndpoint
-        )
+        var next = current
+        next.clearRetry()
+        next.isLoadingModels = true
+        next.chatServerErrorMessage = nil
+        return next
     }
 
     static func validationFailure(
         from current: SettingsModelCatalogState,
         message: String
     ) -> SettingsModelCatalogState {
-        SettingsModelCatalogState(
-            availableModels: current.availableModels,
-            isLoadingModels: false,
-            isRetryingModels: false,
-            modelRetryAttempt: 0,
-            modelRetryLastError: nil,
-            chatServerErrorMessage: message,
-            lastFetchedModelMetadata: current.lastFetchedModelMetadata,
-            lastModelFetchEndpoint: current.lastModelFetchEndpoint
-        )
+        var next = current
+        next.clearRetry()
+        next.isLoadingModels = false
+        next.chatServerErrorMessage = message
+        return next
     }
 
     static func retrying(
@@ -60,45 +44,33 @@ struct SettingsModelCatalogState {
         nextAttempt: Int,
         error: Error
     ) -> SettingsModelCatalogState {
-        SettingsModelCatalogState(
-            availableModels: current.availableModels,
-            isLoadingModels: current.isLoadingModels,
-            isRetryingModels: true,
-            modelRetryAttempt: max(1, nextAttempt - 1),
-            modelRetryLastError: "\(candidate.provider.displayName): \(error.localizedDescription)",
-            chatServerErrorMessage: current.chatServerErrorMessage,
-            lastFetchedModelMetadata: current.lastFetchedModelMetadata,
-            lastModelFetchEndpoint: current.lastModelFetchEndpoint
-        )
+        var next = current
+        next.isRetryingModels = true
+        next.modelRetryAttempt = max(1, nextAttempt - 1)
+        next.modelRetryLastError = "\(candidate.provider.displayName): \(error.localizedDescription)"
+        return next
     }
 
     static func detected(
         from current: SettingsModelCatalogState,
         result: ModelCatalogFetchResult
     ) -> SettingsModelCatalogState {
-        let emptyModelsMessage: String?
-        if result.models.isEmpty {
-            emptyModelsMessage = String(
+        var next = current
+        next.clearRetry()
+        next.isLoadingModels = false
+        next.availableModels = result.modelIDs
+        next.lastFetchedModelMetadata = result.models
+        next.lastModelFetchEndpoint = result.endpoint
+        next.chatServerErrorMessage = result.models.isEmpty
+            ? String(
                 format: NSLocalizedString(
                     "MODEL_LIST_EMPTY_RESPONSE", value: "No models returned from %@",
                     comment: "Shown when a provider endpoint responds successfully but with an empty models list"
                 ),
                 result.endpoint.provider.displayName
             )
-        } else {
-            emptyModelsMessage = nil
-        }
-
-        return SettingsModelCatalogState(
-            availableModels: result.modelIDs,
-            isLoadingModels: false,
-            isRetryingModels: false,
-            modelRetryAttempt: 0,
-            modelRetryLastError: nil,
-            chatServerErrorMessage: emptyModelsMessage,
-            lastFetchedModelMetadata: result.models,
-            lastModelFetchEndpoint: result.endpoint
-        )
+            : nil
+        return next
     }
 
     static func failure(
@@ -121,17 +93,13 @@ struct SettingsModelCatalogState {
                 underlyingError.localizedDescription
             )
         }
+        return validationFailure(from: current, message: message)
+    }
 
-        return SettingsModelCatalogState(
-            availableModels: current.availableModels,
-            isLoadingModels: false,
-            isRetryingModels: false,
-            modelRetryAttempt: 0,
-            modelRetryLastError: nil,
-            chatServerErrorMessage: message,
-            lastFetchedModelMetadata: current.lastFetchedModelMetadata,
-            lastModelFetchEndpoint: current.lastModelFetchEndpoint
-        )
+    private mutating func clearRetry() {
+        isRetryingModels = false
+        modelRetryAttempt = 0
+        modelRetryLastError = nil
     }
 }
 
@@ -140,21 +108,14 @@ struct SettingsModelCatalogRequest {
     var apiKey: String
     var formatPreference: ChatAPIFormatPreference
     var detectedProvider: ChatProvider?
-    var selectedModel: String
     var detectedStyle: ChatRequestStyle? = nil
-}
-
-struct SettingsModelCatalogDetection {
-    var apiURL: String
-    var result: ModelCatalogFetchResult
-    var nextSelectedModel: String?
 }
 
 @MainActor
 final class SettingsModelCatalogController {
     var connectionReporter: @MainActor (ServerConnectionObservation) -> Void = { _ in }
     private let modelCatalogFetchCoordinator: ModelCatalogFetchCoordinator
-    private let noticePublisher: any AppNoticePublishing
+    private let noticePublisher: AppErrorCenter?
     private var activeRequestID = UUID()
     private(set) var requestedCatalog: ChatModelCatalogReadiness?
     private var task: Task<Void, Never>?
@@ -162,7 +123,7 @@ final class SettingsModelCatalogController {
 
     init(
         modelCatalogFetchCoordinator: ModelCatalogFetchCoordinator = ModelCatalogFetchCoordinator(),
-        noticePublisher: any AppNoticePublishing = NoopAppNoticePublisher.shared
+        noticePublisher: AppErrorCenter? = nil
     ) {
         self.modelCatalogFetchCoordinator = modelCatalogFetchCoordinator
         self.noticePublisher = noticePublisher
@@ -175,14 +136,14 @@ final class SettingsModelCatalogController {
         modelWaitNoticeTask?.cancel()
         modelWaitNoticeTask = nil
         requestedCatalog = nil
-        noticePublisher.clear(category: .modelCatalog)
+        noticePublisher?.clear(category: .modelCatalog)
     }
 
     func fetch(
         request: SettingsModelCatalogRequest,
         currentState: SettingsModelCatalogState,
         applyState: @escaping @MainActor (SettingsModelCatalogState) -> Void,
-        applyDetection: @escaping @MainActor (SettingsModelCatalogDetection) -> Void
+        applyDetection: @escaping @MainActor (ModelCatalogFetchResult) -> Void
     ) {
         requestedCatalog = ChatModelCatalogReadiness(
             apiURL: request.apiURL,
@@ -194,7 +155,7 @@ final class SettingsModelCatalogController {
         activeRequestID = requestID
         task?.cancel()
         modelWaitNoticeTask?.cancel()
-        noticePublisher.clear(category: .modelCatalog)
+        noticePublisher?.clear(category: .modelCatalog)
         modelWaitNoticeTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .seconds(NetworkRequestTimeouts.connection))
@@ -202,7 +163,7 @@ final class SettingsModelCatalogController {
                 return
             }
             guard !Task.isCancelled, let self, self.activeRequestID == requestID else { return }
-            self.noticePublisher.publishCritical(
+            self.noticePublisher?.publishCritical(
                 title: NSLocalizedString("CHAT_SEND_UNAVAILABLE", value: "Unable to Send Messages", comment: "Model catalog unavailable notice title"),
                 message: NSLocalizedString(
                     "MODEL_LIST_NOT_LOADED", value: "Models have not been loaded. You cannot send messages until models are available. Check the server connection and refresh the model list in Settings.",
@@ -280,18 +241,11 @@ final class SettingsModelCatalogController {
 
                 guard activeRequestID == requestID else { return }
                 applyState(SettingsModelCatalogState.detected(from: loadingState, result: result))
-                applyDetection(SettingsModelCatalogDetection(
-                    apiURL: apiURL,
-                    result: result,
-                    nextSelectedModel: Self.nextSelectedModel(
-                        currentSelectedModel: request.selectedModel,
-                        availableModels: result.modelIDs
-                    )
-                ))
+                applyDetection(result)
                 if !result.modelIDs.isEmpty {
                     modelWaitNoticeTask?.cancel()
                     modelWaitNoticeTask = nil
-                    noticePublisher.clear(category: .modelCatalog)
+                    noticePublisher?.clear(category: .modelCatalog)
                 }
             } catch {
                 guard activeRequestID == requestID else { return }
@@ -302,16 +256,5 @@ final class SettingsModelCatalogController {
 
     deinit {
         modelWaitNoticeTask?.cancel()
-    }
-
-    private static func nextSelectedModel(
-        currentSelectedModel: String,
-        availableModels: [String]
-    ) -> String? {
-        if !availableModels.contains(currentSelectedModel),
-           let firstModel = availableModels.first {
-            return firstModel
-        }
-        return nil
     }
 }

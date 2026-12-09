@@ -97,4 +97,34 @@ struct ImageAttachmentDropDelegate: DropDelegate {
         .joined(separator: "||")
     }
 }
+
+struct ChatImageDropOverlay: View {
+    let isPresented: Bool
+
+    var body: some View {
+        if isPresented {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(ChatTheme.accent.opacity(0.08))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .stroke(ChatTheme.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                }
+                .padding(12)
+                .overlay {
+                    Label("CHAT_DROP_IMAGES_HINT", systemImage: "photo.badge.plus")
+                        .font(.headline)
+                        .foregroundStyle(ChatTheme.accent)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .appChromedContainer(
+                            cornerRadius: 999,
+                            tint: ChatTheme.accent.opacity(0.12),
+                            shadowOpacity: 0.28
+                        )
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
+    }
+}
 #endif

@@ -54,11 +54,11 @@ struct ChatConversationLayout<MessageList: View, HydrationMask: View>: View {
                         .allowsHitTesting(false)
                 }
             }
-            .modifier(ChatViewPlatformTitleModifier(title: navigationTitle))
+            .chatNavigationTitle(navigationTitle)
         } else {
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(ChatViewPlatformTitleModifier(title: navigationTitle))
+                .chatNavigationTitle(navigationTitle)
         }
     }
 
@@ -166,12 +166,6 @@ struct ChatViewChromeModifier<Composer: View, ScrollButton: View>: ViewModifier 
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomChrome
             }
-            .onPreferenceChange(FloatingNoticeStackHeightKey.self) { newHeight in
-                let cleaned = max(0, newHeight)
-                if abs(cleaned - noticeStackHeight) > 0.5 {
-                    noticeStackHeight = cleaned
-                }
-            }
     }
 
     private var bottomChrome: some View {
@@ -251,204 +245,34 @@ struct ChatViewChromeModifier<Composer: View, ScrollButton: View>: ViewModifier 
                 edgePadding: 0
             )
             .frame(maxWidth: .infinity)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: FloatingNoticeStackHeightKey.self,
-                        value: proxy.size.height
-                    )
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                let cleaned = max(0, newHeight)
+                if abs(cleaned - noticeStackHeight) > 0.5 {
+                    noticeStackHeight = cleaned
                 }
-            )
+            }
             .transition(floatingControlTransition)
             .zIndex(0)
         } else {
             Color.clear
                 .frame(width: 0, height: 0)
-                .preference(key: FloatingNoticeStackHeightKey.self, value: 0)
+                .onAppear { noticeStackHeight = 0 }
         }
     }
 }
 
-struct ChatViewLifecycleModifier: ViewModifier {
-    let onAppear: () -> Void
-    let onDisappear: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear(perform: onAppear)
-            .onDisappear(perform: onDisappear)
-    }
-
-}
-
-struct ChatViewObservationModifier: ViewModifier {
-    @ObservedObject var viewModel: ChatViewModel
-
-    @Binding var branchRenderEpoch: Int
-    @Binding var textFieldHeight: CGFloat
-    @Binding var inputOverflow: Bool
-    @Binding var expectAssistantResponseHaptics: Bool
-    @Binding var didTriggerResponseStartHaptic: Bool
-
-    let textHapticsEnabled: Bool
-    let searchNavigationTarget: ChatSearchNavigationTarget?
-    let visibleMessageCount: Int
-    let isInitialContentReady: Bool
-    let triggerTextHaptic: (AppHapticEvent) -> Void
-    let onMessageContentUpdate: (ChatViewModel.MessageContentUpdate) -> Void
-    let onVisibleMessagesNeedRefresh: () -> Void
-    let onSessionTransition: () -> Void
-    let onBranchTransition: () -> Void
-    let onSearchNavigationTargetChange: (ChatSearchNavigationTarget?) -> Void
-    let onVisibleMessageCountChange: () -> Void
-    let onInitialContentReady: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onReceive(viewModel.messageContentDidChange, perform: handleMessageContentUpdate)
-            .onReceive(viewModel.messageStructureDidChange) {
-                onVisibleMessagesNeedRefresh()
-            }
-            .onReceive(viewModel.branchDidChange) {
-                branchRenderEpoch &+= 1
-                onBranchTransition()
-            }
-            .onChange(of: viewModel.isLoading, initial: false, handleLoadingChange)
-            .onChange(of: viewModel.chatSession.id) { _, _ in
-                MessageRenderCache.shared.clear()
-                resetResponseHaptics()
-                textFieldHeight = InputMetrics.defaultHeight
-                inputOverflow = false
-                onSessionTransition()
-            }
-            .onChange(of: viewModel.chatSession.messages.count) { _, _ in
-                onVisibleMessagesNeedRefresh()
-            }
-            .onChange(of: viewModel.editingBaseMessageID) { _, _ in
-                onVisibleMessagesNeedRefresh()
-            }
-            .onChange(of: searchNavigationTarget) { _, newTarget in
-                onSearchNavigationTargetChange(newTarget)
-            }
-            .onChange(of: visibleMessageCount) { _, _ in
-                onVisibleMessageCountChange()
-            }
-            .onChange(of: isInitialContentReady) { _, isReady in
-                if isReady {
-                    onInitialContentReady()
-                }
-            }
-    }
-
-    private func handleMessageContentUpdate(_ update: ChatViewModel.MessageContentUpdate) {
-        onMessageContentUpdate(update)
-        guard textHapticsEnabled else { return }
-        guard expectAssistantResponseHaptics, !didTriggerResponseStartHaptic else { return }
-        if let message = viewModel.chatSession.messages.first(where: { $0.id == update.messageID }),
-           !message.isUser {
-            didTriggerResponseStartHaptic = true
-            triggerTextHaptic(.selection)
-        }
-    }
-
-    private func handleLoadingChange(_ oldValue: Bool, _ newValue: Bool) {
-        guard oldValue, !newValue else { return }
-        guard expectAssistantResponseHaptics else { return }
-        guard textHapticsEnabled else {
-            resetResponseHaptics()
-            return
-        }
-
-        defer {
-            resetResponseHaptics()
-        }
-
-        let finishReason = viewModel
-            .orderedMessagesCached()
-            .last(where: { !$0.isUser })?
-            .finishReason
-
-        switch finishReason {
-        case "completed":
-            triggerTextHaptic(didTriggerResponseStartHaptic ? .successStrong : .success)
-        case "error":
-            triggerTextHaptic(.error)
-        default:
-            break
-        }
-    }
-
-    private func resetResponseHaptics() {
-        expectAssistantResponseHaptics = false
-        didTriggerResponseStartHaptic = false
+private extension View {
+    @ViewBuilder
+    func chatNavigationTitle(_ title: String) -> some View {
+        #if os(macOS)
+        navigationTitle(title)
+        #elseif os(iOS) || os(tvOS)
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
     }
 }
-
-#if os(iOS) || os(macOS) || os(visionOS)
-struct ChatImageDropModifier: ViewModifier {
-    @ObservedObject var imageImportDriver: ChatImageAttachmentImportDriver
-
-    let supportsImageInput: Bool
-    let viewModel: ChatViewModel
-    let errorCenter: AppErrorCenter
-    let focusInput: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .contentShape(Rectangle())
-            .overlay {
-                ChatImageDropOverlay(isPresented: imageImportDriver.isDropTargeted && supportsImageInput)
-            }
-            .onDrop(
-                of: imageImportDriver.acceptedDropTypeIdentifiers,
-                delegate: ImageAttachmentDropDelegate(
-                    isEnabled: supportsImageInput,
-                    isTargeted: $imageImportDriver.isDropTargeted,
-                    suppressionState: $imageImportDriver.dropSuppressionState,
-                    acceptedTypeIdentifiers: imageImportDriver.acceptedDropTypeIdentifiers,
-                    filterProviders: { $0.filter(ChatImageAttachmentImporter.itemProviderMayContainImage) },
-                    importProviders: importProviders
-                )
-            )
-    }
-
-    private func importProviders(_ providers: [NSItemProvider]) {
-        imageImportDriver.importDroppedImageProviders(
-            providers,
-            viewModel: viewModel,
-            errorCenter: errorCenter,
-            focusInput: focusInput
-        )
-    }
-}
-
-struct ChatImageDropOverlay: View {
-    let isPresented: Bool
-
-    var body: some View {
-        if isPresented {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(ChatTheme.accent.opacity(0.08))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .stroke(ChatTheme.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                }
-                .padding(12)
-                .overlay {
-                    Label("CHAT_DROP_IMAGES_HINT", systemImage: "photo.badge.plus")
-                        .font(.headline)
-                        .foregroundStyle(ChatTheme.accent)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .appChromedContainer(
-                            cornerRadius: 999,
-                            tint: ChatTheme.accent.opacity(0.12),
-                            shadowOpacity: 0.28
-                        )
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity)
-        }
-    }
-}
-#endif

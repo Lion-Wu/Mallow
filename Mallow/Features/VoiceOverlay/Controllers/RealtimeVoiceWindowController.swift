@@ -36,20 +36,14 @@ final class RealtimeVoiceWindowController: NSObject, NSWindowDelegate {
     }
 
     @MainActor deinit {
-        if let observer = mainWindowObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        if let observer = mainWindowExitFullScreenObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        Self.removeObserver(&mainWindowObserver)
+        Self.removeObserver(&mainWindowExitFullScreenObserver)
     }
 
     func registerMainWindow(_ window: NSWindow?) {
         guard let window else { return }
         mainWindow = window
-        if let observer = mainWindowObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        Self.removeObserver(&mainWindowObserver)
         mainWindowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeMainNotification,
             object: window,
@@ -60,6 +54,12 @@ final class RealtimeVoiceWindowController: NSObject, NSWindowDelegate {
                 self.hideMainWindowSafely()
             }
         }
+    }
+
+    private static func removeObserver(_ observer: inout NSObjectProtocol?) {
+        guard let existing = observer else { return }
+        NotificationCenter.default.removeObserver(existing)
+        observer = nil
     }
 
     private func bindPresentationChanges() {
@@ -130,30 +130,21 @@ final class RealtimeVoiceWindowController: NSObject, NSWindowDelegate {
         mainWindow = window
 
         if window.styleMask.contains(.fullScreen) {
-            if !shouldRestoreMainWindowFullScreen {
-                shouldRestoreMainWindowFullScreen = true
-            }
+            shouldRestoreMainWindowFullScreen = true
             pendingOverlayPresentation = true
             guard !isWaitingForMainWindowExitFullScreen else { return }
             isWaitingForMainWindowExitFullScreen = true
-            if let observer = mainWindowExitFullScreenObserver {
-                NotificationCenter.default.removeObserver(observer)
-            }
+            Self.removeObserver(&mainWindowExitFullScreenObserver)
             mainWindowExitFullScreenObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didExitFullScreenNotification,
                 object: window,
                 queue: .main
-            ) { _ in
-                Task {
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        self.isWaitingForMainWindowExitFullScreen = false
-                        if let observer = self.mainWindowExitFullScreenObserver {
-                            NotificationCenter.default.removeObserver(observer)
-                            self.mainWindowExitFullScreenObserver = nil
-                        }
-                        self.handleMainWindowExitedFullScreen()
-                    }
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isWaitingForMainWindowExitFullScreen = false
+                    Self.removeObserver(&self.mainWindowExitFullScreenObserver)
+                    self.handleMainWindowExitedFullScreen()
                 }
             }
             // Exit full screen before hiding to avoid leaving an empty Space.
@@ -187,15 +178,10 @@ final class RealtimeVoiceWindowController: NSObject, NSWindowDelegate {
         if let window = mainWindow {
             return window
         }
-        if let window = NSApp.mainWindow, !isOverlayWindow(window) {
+        if let window = NSApp.mainWindow, window !== overlayWindow {
             return window
         }
-        return NSApp.windows.first(where: { $0.isVisible && !isOverlayWindow($0) })
-    }
-
-    private func isOverlayWindow(_ window: NSWindow) -> Bool {
-        guard let overlayWindow else { return false }
-        return window === overlayWindow
+        return NSApp.windows.first { $0.isVisible && $0 !== overlayWindow }
     }
 
     private func restoreMainWindowIfNeeded() {

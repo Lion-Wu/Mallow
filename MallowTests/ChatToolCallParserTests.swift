@@ -250,15 +250,15 @@ final class ChatToolCallParserTests: XCTestCase {
 
         service.handleLMStudioStreamEvent(try decodedLMStudioEvent(#"{"type":"message.delta","content":"<|channel|>commentary to=tool_use <|constrain|>json<|message|>{\"name\":\"device_get_context\",\"arguments\":{}}"}"#))
 
-        XCTAssertEqual(service.promptToolStreamDecision, .toolCall)
-        XCTAssertFalse(service.promptToolPrimaryText.isEmpty)
+        XCTAssertEqual(service.stream.promptToolStreamDecision, .toolCall)
+        XCTAssertFalse(service.stream.promptToolPrimaryText.isEmpty)
 
         service.handleLMStudioStreamEvent(try decodedLMStudioEvent(#"{"type":"chat.end","result":{"response_id":"resp_lmstudio_1"}}"#))
 
         await fulfillment(of: [activityExpectation, finishedExpectation], timeout: 1.0)
-        XCTAssertTrue(service.promptToolPrimaryText.isEmpty)
-        XCTAssertEqual(service.pendingToolCalls.first?.name, ChatToolID.deviceContext.rawValue)
-        XCTAssertEqual(service.pendingToolCalls.first?.callID, previewActivityID)
+        XCTAssertTrue(service.stream.promptToolPrimaryText.isEmpty)
+        XCTAssertEqual(service.stream.pendingToolCalls.first?.name, ChatToolID.deviceContext.rawValue)
+        XCTAssertEqual(service.stream.pendingToolCalls.first?.callID, previewActivityID)
     }
 
     func testResponsesFollowUpPayloadPreservesOutputItemsAndFunctionCallIdentity() throws {

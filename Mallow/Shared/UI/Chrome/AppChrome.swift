@@ -8,22 +8,11 @@
 import SwiftUI
 
 enum AppChromeMetrics {
+    static let floatingGap: CGFloat = 10
     #if os(iOS) || os(tvOS)
-    static let floatingGap: CGFloat = 10
-    static let floatingGlassGroupingSpacing: CGFloat = 24
-    static let floatingComposerCornerRadius: CGFloat = 32
-    static let composerControlButtonSize: CGFloat = 28
-    static let floatingScrollButtonSize: CGFloat = 32
     static let floatingCloseButtonSize: CGFloat = 40
-    static let composerAttachmentTapSize: CGFloat = 40
     #else
-    static let floatingGap: CGFloat = 10
-    static let floatingGlassGroupingSpacing: CGFloat = 18
-    static let floatingComposerCornerRadius: CGFloat = 30
-    static let composerControlButtonSize: CGFloat = 26
-    static let floatingScrollButtonSize: CGFloat = 36
     static let floatingCloseButtonSize: CGFloat = 36
-    static let composerAttachmentTapSize: CGFloat = 38
     #endif
 }
 
@@ -83,28 +72,14 @@ private struct AppGlassBackground: ViewModifier {
             shape.stroke(ChatTheme.chromeBorder.opacity(interactive ? 0.8 : 1), lineWidth: 1)
         )
         .shadow(color: ChatTheme.bubbleShadow.opacity(shadowOpacity), radius: 12, x: 0, y: 6)
-#elseif os(iOS) || os(tvOS) || os(macOS)
+#else
         if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
-            if let tint {
-                if interactive {
-                    content
-                        .glassEffect(.regular.tint(tint).interactive(), in: .rect(cornerRadius: cornerRadius))
-                } else {
-                    content
-                        .glassEffect(.regular.tint(tint), in: .rect(cornerRadius: cornerRadius))
-                }
-            } else if interactive {
-                content
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
-            } else {
-                content
-                    .glassEffect(in: .rect(cornerRadius: cornerRadius))
-            }
+            let base: Glass = tint.map { .regular.tint($0) } ?? .regular
+            content
+                .glassEffect(interactive ? base.interactive() : base, in: .rect(cornerRadius: cornerRadius))
         } else {
             fallback(content: content)
         }
-#else
-        fallback(content: content)
 #endif
     }
 
@@ -142,7 +117,7 @@ private struct AppGlassButtonStyleModifier: ViewModifier {
             .overlay(
                 shape.stroke(ChatTheme.chromeBorder.opacity(prominent ? 0.72 : 0.5), lineWidth: 1)
             )
-#elseif os(iOS) || os(tvOS) || os(macOS)
+#else
         if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
             if prominent {
                 content.buttonStyle(.glassProminent)
@@ -154,19 +129,7 @@ private struct AppGlassButtonStyleModifier: ViewModifier {
         } else {
             content
         }
-#else
-        content
 #endif
-    }
-}
-
-private struct SectionLabelStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
-            .tracking(0.6)
     }
 }
 
@@ -187,10 +150,6 @@ extension View {
         )
     }
 
-    func appSectionLabelStyle() -> some View {
-        modifier(SectionLabelStyle())
-    }
-
     func appGlassButtonStyle(prominent: Bool = false) -> some View {
         modifier(AppGlassButtonStyleModifier(prominent: prominent))
     }
@@ -201,7 +160,8 @@ extension View {
         AppBackgroundView()
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: "Section")
-                .appSectionLabelStyle()
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
 
             Text(verbatim: "This is a preview of shared app chrome styles.")
                 .font(.body)

@@ -14,19 +14,6 @@ import CryptoKit
 import SwiftUI
 import SwiftData
 
-@MainActor
-private final class SettingsHapticFeedbackPolicy: HapticFeedbackPolicy {
-    private let settingsManager: SettingsManager
-
-    init(settingsManager: SettingsManager) {
-        self.settingsManager = settingsManager
-    }
-
-    var isHapticFeedbackEnabled: Bool {
-        settingsManager.hapticFeedbackEnabled
-    }
-}
-
 /// Central place to build and share app-scoped dependencies.
 @MainActor
 final class AppEnvironment: ObservableObject {
@@ -42,16 +29,13 @@ final class AppEnvironment: ObservableObject {
 #endif
 
     private let chatRuntimeCoordinator: AppChatRuntimeCoordinator
-    private let realtimeVoiceLockCoordinator: AppRealtimeVoiceLockCoordinator
     private let keepAwakeCoordinator: AppKeepAwakeCoordinator
     private var boundModelContainer: ModelContainer?
     private var settingsModelContext: ModelContext?
     private var sessionsModelContext: ModelContext?
     private var didStart = false
     private var connectionMonitoringActive: Bool?
-#if os(macOS)
-    private var applicationActivitySubscriptions: Set<AnyCancellable> = []
-#endif
+    private var subscriptions: Set<AnyCancellable> = []
 
     init(
         audioManager: GlobalAudioManager? = nil,
@@ -87,9 +71,9 @@ final class AppEnvironment: ObservableObject {
                 )
             })
         )
-        AppHaptics.configure(
-            feedbackPolicy: SettingsHapticFeedbackPolicy(settingsManager: self.settingsManager)
-        )
+        AppHaptics.configure { [settingsManager = self.settingsManager] in
+            settingsManager.hapticFeedbackEnabled
+        }
         self.voiceOverlayViewModel = MallowOverlayViewModel(
             speechInputManager: self.speechInputManager,
             audioManager: self.audioManager,
@@ -101,11 +85,6 @@ final class AppEnvironment: ObservableObject {
             settingsManager: self.settingsManager,
             chatSessionsViewModel: self.chatSessionsViewModel,
             reachabilityMonitor: self.reachabilityMonitor
-        )
-        self.realtimeVoiceLockCoordinator = AppRealtimeVoiceLockCoordinator(
-            voiceOverlayViewModel: self.voiceOverlayViewModel,
-            audioManager: self.audioManager,
-            chatSessionsViewModel: self.chatSessionsViewModel
         )
         self.keepAwakeCoordinator = AppKeepAwakeCoordinator(
             chatSessionsViewModel: self.chatSessionsViewModel,
@@ -125,7 +104,7 @@ final class AppEnvironment: ObservableObject {
         .sink { [weak self] active in
             self?.updateConnectionMonitoring(isActive: active)
         }
-        .store(in: &applicationActivitySubscriptions)
+        .store(in: &subscriptions)
 #endif
         self.settingsManager.modelCatalogController.connectionReporter = { [reachabilityMonitor = self.reachabilityMonitor] observation in
             reachabilityMonitor.record(observation, for: .chat)
@@ -138,8 +117,15 @@ final class AppEnvironment: ObservableObject {
                 reachabilityMonitor.record(observation, for: .tts)
             }
         }
-        realtimeVoiceLockCoordinator.start()
-        keepAwakeCoordinator.start()
+        self.voiceOverlayViewModel.$isPresented
+            .combineLatest(self.audioManager.$isRealtimeMode)
+            .map { $0 || $1 }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] active in
+                self?.chatSessionsViewModel.updateRealtimeVoiceLock(active)
+            }
+            .store(in: &subscriptions)
     }
 
     /// Binds the only persistent container before the data-backed UI is published.
@@ -288,8 +274,7 @@ final class AppEnvironment: ObservableObject {
         let storeURL = StartupPersistentStore.defaultURL
         let context: ModelContext
         switch mutation {
-        case .deletePreference: context = settingsContext
-        case .deleteModelData: context = settingsContext
+        case .deletePreference, .deleteModelData: context = settingsContext
         default: context = sessionsContext
         }
         let autosaveEnabled = context.autosaveEnabled
@@ -318,21 +303,21 @@ final class AppEnvironment: ObservableObject {
             }
             settingsModelContext = updatedSettingsContext
         }
+        let modifiesChatRecords: Bool
         switch mutation {
-        case .deletePreference:
-            // Preference-only writes do not modify chat records.
-            break
-        case .deleteModelData:
-            break
+        case .deletePreference, .deleteModelData:
+            modifiesChatRecords = false
         default:
+            modifiesChatRecords = true
+        }
+        if modifiesChatRecords {
             guard chatSessionsViewModel.didApplyDataManagementChanges(deletedIDs: mutation.deletedChatIDs) else {
                 throw DataBackupError.integrityCheckFailed
             }
         }
         chatSessionsViewModel.refreshChatConfigurationIfNeeded()
-        switch mutation {
-        case .deletePreference, .deleteModelData: break
-        default: try ChatImageStore.removeUnreferencedFiles(at: StartupPersistentStore.defaultURL)
+        if modifiesChatRecords {
+            try ChatImageStore.removeUnreferencedFiles(at: StartupPersistentStore.defaultURL)
         }
     }
 
@@ -383,4 +368,12 @@ final class AppEnvironment: ObservableObject {
         chatSessionsViewModel.setImmediatePersistenceEnabled(shouldForceImmediateSaves)
     }
 
+}
+
+@MainActor
+extension GlobalAudioManager {
+    static let shared = GlobalAudioManager(
+        ttsSettingsSnapshotProvider: { SettingsManager.shared.ttsSettingsSnapshot },
+        noticePublisher: AppErrorCenter.shared
+    )
 }

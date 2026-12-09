@@ -7,21 +7,10 @@
 
 import Foundation
 
-protocol ChatStreamPayloadExtracting {
-    func sseSequenceNumber(from dictionary: [String: Any]) -> Int?
-    func sseItemID(from dictionary: [String: Any]) -> String?
-    func sseItemType(from dictionary: [String: Any]) -> String?
-    func ssePartType(from dictionary: [String: Any]) -> String?
-    func openAICompatibleStreamDeltaText(from dictionary: [String: Any]) -> String?
-    func openAICompatibleStreamErrorMessage(from dictionary: [String: Any]) -> String?
-    func sseStreamErrorMessage(from dictionary: [String: Any]) -> String?
-    func sseStreamErrorMessage(from rawBodyData: Data) -> String?
-}
+struct ChatStreamPayloadExtractor: Sendable {
+    private let textExtractor: ChatResponseTextExtractor
 
-struct ChatStreamPayloadExtractor: ChatStreamPayloadExtracting {
-    private let textExtractor: ChatResponseTextExtracting
-
-    init(textExtractor: ChatResponseTextExtracting = ChatResponseTextExtractor()) {
+    init(textExtractor: ChatResponseTextExtractor = ChatResponseTextExtractor()) {
         self.textExtractor = textExtractor
     }
 
@@ -39,38 +28,16 @@ struct ChatStreamPayloadExtractor: ChatStreamPayloadExtracting {
     }
 
     func sseItemID(from dictionary: [String: Any]) -> String? {
-        if let itemID = dictionary["item_id"] as? String {
-            let trimmed = itemID.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return trimmed
-            }
-        }
-        if let item = dictionary["item"] as? [String: Any],
-           let itemID = item["id"] as? String {
-            let trimmed = itemID.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return trimmed
-            }
-        }
-        return nil
+        nonEmptyTrimmed(dictionary["item_id"] as? String)
+            ?? nonEmptyTrimmed((dictionary["item"] as? [String: Any])?["id"] as? String)
     }
 
     func sseItemType(from dictionary: [String: Any]) -> String? {
-        guard let item = dictionary["item"] as? [String: Any],
-              let type = item["type"] as? String else {
-            return nil
-        }
-        let normalized = type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized.isEmpty ? nil : normalized
+        normalizedType((dictionary["item"] as? [String: Any])?["type"] as? String)
     }
 
     func ssePartType(from dictionary: [String: Any]) -> String? {
-        guard let part = dictionary["part"] as? [String: Any],
-              let type = part["type"] as? String else {
-            return nil
-        }
-        let normalized = type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized.isEmpty ? nil : normalized
+        normalizedType((dictionary["part"] as? [String: Any])?["type"] as? String)
     }
 
     func openAICompatibleStreamDeltaText(from dictionary: [String: Any]) -> String? {
@@ -83,12 +50,10 @@ struct ChatStreamPayloadExtractor: ChatStreamPayloadExtracting {
         let itemCandidate: [String: Any]? = {
             guard let item = dictionary["item"] as? [String: Any] else { return nil }
             let itemType = ((item["type"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if itemType == "reasoning" || itemType.contains("tool") {
-                return nil
-            }
-            return item
+            return (itemType == "reasoning" || itemType.contains("tool")) ? nil : item
         }()
 
+        let part = dictionary["part"] as? [String: Any]
         let directCandidates: [Any?] = [
             dictionary["delta"],
             dictionary["text"],
@@ -97,8 +62,8 @@ struct ChatStreamPayloadExtractor: ChatStreamPayloadExtracting {
             itemCandidate?["text"],
             itemCandidate?["output_text"],
             itemCandidate?["content"],
-            (dictionary["part"] as? [String: Any])?["text"],
-            (dictionary["part"] as? [String: Any])?["content"]
+            part?["text"],
+            part?["content"]
         ]
         for candidate in directCandidates {
             if let text = extract(candidate) {
@@ -108,28 +73,22 @@ struct ChatStreamPayloadExtractor: ChatStreamPayloadExtracting {
 
         if let choices = dictionary["choices"] as? [[String: Any]] {
             for choice in choices {
-                if let delta = choice["delta"] as? [String: Any],
-                   let text = extract(delta["content"]) {
-                    return text
-                }
-                if let message = choice["message"] as? [String: Any],
-                   let text = extract(message["content"]) {
-                    return text
-                }
-                if let text = extract(choice["text"]) {
-                    return text
-                }
-                if let text = extract(choice["content"]) {
-                    return text
+                let candidates: [Any?] = [
+                    (choice["delta"] as? [String: Any])?["content"],
+                    (choice["message"] as? [String: Any])?["content"],
+                    choice["text"],
+                    choice["content"]
+                ]
+                for candidate in candidates {
+                    if let text = extract(candidate) {
+                        return text
+                    }
                 }
             }
         }
 
         if let response = dictionary["response"] as? [String: Any] {
-            if let text = extract(response["output_text"]) {
-                return text
-            }
-            if let text = extract(response["text"]) {
+            if let text = extract(response["output_text"]) ?? extract(response["text"]) {
                 return text
             }
             if let output = response["output"] as? [[String: Any]],
@@ -141,72 +100,51 @@ struct ChatStreamPayloadExtractor: ChatStreamPayloadExtracting {
     }
 
     func openAICompatibleStreamErrorMessage(from dictionary: [String: Any]) -> String? {
-        if let error = dictionary["error"] as? [String: Any],
-           let message = error["message"] as? String {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        if let response = dictionary["response"] as? [String: Any],
-           let error = response["error"] as? [String: Any],
-           let message = error["message"] as? String {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        if let message = dictionary["message"] as? String {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        return nil
+        nestedErrorMessage(from: dictionary) ?? nonEmptyTrimmed(dictionary["message"] as? String)
     }
 
     func sseStreamErrorMessage(from dictionary: [String: Any]) -> String? {
-        if let errorObject = dictionary["error"] as? [String: Any],
-           let message = errorObject["message"] as? String {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
+        if let message = nestedErrorMessage(from: dictionary) {
+            return message
         }
-
-        if let response = dictionary["response"] as? [String: Any],
-           let errorObject = response["error"] as? [String: Any],
-           let message = errorObject["message"] as? String {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
-        }
-
         if let type = dictionary["type"] as? String,
-           type.lowercased().contains("error"),
-           let message = dictionary["message"] as? String {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
+           type.lowercased().contains("error") {
+            return nonEmptyTrimmed(dictionary["message"] as? String)
         }
-
         return nil
     }
 
     func sseStreamErrorMessage(from rawBodyData: Data) -> String? {
-        guard !rawBodyData.isEmpty,
-              let rawBody = String(data: rawBodyData, encoding: .utf8),
-              !rawBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
-        }
-
-        let lines = rawBody.split(whereSeparator: \.isNewline)
-        for rawLine in lines {
-            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard line.hasPrefix("data:") else { continue }
-            let payload = String(line.dropFirst("data:".count)).trimmingCharacters(in: .whitespaces)
-            guard !payload.isEmpty, payload != "[DONE]",
-                  let payloadData = payload.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: payloadData, options: []),
-                  let dictionary = object as? [String: Any] else {
+        guard !rawBodyData.isEmpty else { return nil }
+        var parser = ChatSSEStreamParser(maxBufferedBytes: max(rawBodyData.count + 1, 512 * 1024))
+        var input = rawBodyData
+        if input.last != 0x0A { input.append(0x0A) }
+        guard case let .frames(frames) = parser.append(input) else { return nil }
+        for frame in frames {
+            guard !frame.isDone,
+                  let payloadData = frame.jsonData,
+                  let dictionary = (try? JSONSerialization.jsonObject(with: payloadData, options: [])) as? [String: Any],
+                  let message = sseStreamErrorMessage(from: dictionary) else {
                 continue
             }
-            if let message = sseStreamErrorMessage(from: dictionary) {
-                return message
-            }
+            return message
         }
-
         return nil
+    }
+
+    private func nestedErrorMessage(from dictionary: [String: Any]) -> String? {
+        let errorObject = (dictionary["error"] as? [String: Any])
+            ?? ((dictionary["response"] as? [String: Any])?["error"] as? [String: Any])
+        return nonEmptyTrimmed(errorObject?["message"] as? String)
+    }
+
+    private func nonEmptyTrimmed(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    private func normalizedType(_ value: String?) -> String? {
+        nonEmptyTrimmed(value)?.lowercased()
     }
 }
 
@@ -261,12 +199,7 @@ enum ChatStreamErrorRetryClassifier {
             return normalized.isEmpty ? nil : normalized
         })
 
-        if !types.isDisjoint(with: [
-            "rate_limit_exceeded",
-            "rate_limit",
-            "rate_limit_error",
-            "too_many_requests"
-        ]) {
+        if !types.isDisjoint(with: ["rate_limit_exceeded", "rate_limit", "rate_limit_error", "too_many_requests"]) {
             return 429
         }
         if types.contains("overloaded_error") {
@@ -275,14 +208,7 @@ enum ChatStreamErrorRetryClassifier {
         if !types.isDisjoint(with: ["server", "server_error", "api_error", "internal_error"]) {
             return 500
         }
-        if !types.isDisjoint(with: [
-            "timeout",
-            "request_timeout",
-            "provider_overloaded",
-            "provider_unavailable",
-            "overloaded",
-            "service_unavailable"
-        ]) {
+        if !types.isDisjoint(with: ["timeout", "request_timeout", "provider_overloaded", "provider_unavailable", "overloaded", "service_unavailable"]) {
             return 503
         }
         return nil

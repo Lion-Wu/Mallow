@@ -34,6 +34,7 @@ final class StartupDataCoordinator: ObservableObject {
     @Published private(set) var importCleanupError: String?
     private var recoveryTask: Task<Void, Never>?
     var isRecoveryActive: Bool { isScanningRecovery || recoveryPlan != nil }
+    private var isBusy: Bool { isResettingStore || isRecoveryActive || isExporting }
     private var activeOperationID = UUID()
     private let containerFactory: ContainerFactory
     private let prepareContainer: ContainerPreparer
@@ -42,17 +43,10 @@ final class StartupDataCoordinator: ObservableObject {
     var onWillResetPersistentStore: (() -> Void)?
     var onWillClearAllAppData: (() -> Void)?
 
-    init(prepareContainer: @escaping ContainerPreparer = { _ in }) {
-        self.containerFactory = Self.makeContainer
-        self.prepareContainer = prepareContainer
-        ownershipDirectory = StartupPersistentStore.defaultURL.deletingLastPathComponent()
-        beginPersistentContainerLoad()
-    }
-
     init(
-        containerFactory: @escaping ContainerFactory,
-        ownershipDirectory: URL? = nil,
-        prepareContainer: @escaping ContainerPreparer = { _ in }
+        prepareContainer: @escaping ContainerPreparer = { _ in },
+        containerFactory: @escaping ContainerFactory = { try StartupDataCoordinator.makeContainer() },
+        ownershipDirectory: URL? = StartupPersistentStore.defaultURL.deletingLastPathComponent()
     ) {
         self.containerFactory = containerFactory
         self.prepareContainer = prepareContainer
@@ -61,14 +55,13 @@ final class StartupDataCoordinator: ObservableObject {
     }
 
     func reportPersistentStoreReadFailure(_ error: Error) {
-        guard ownershipDirectory == nil || storeOwnership != nil else { return }
-        guard !isResettingStore, !isRecoveryActive, !isExporting else { return }
+        guard ownershipDirectory == nil || storeOwnership != nil, !isBusy else { return }
         activeOperationID = UUID()
         launchState = .failed(Self.formatErrorMessage(error))
     }
 
     func resetDataAndRetry() {
-        guard !isResettingStore, !isRecoveryActive, !isExporting else { return }
+        guard !isBusy else { return }
         let container: ModelContainer?
         switch launchState {
         case .ready(let current): container = current
@@ -104,15 +97,15 @@ final class StartupDataCoordinator: ObservableObject {
         }
     }
 
-    func exportData() async throws -> RawDataExport {
-        guard case .failed = launchState, !AppDataReset.isPending, !isResettingStore, !isRecoveryActive, !isExporting else {
+    func exportData() async throws -> DataPreparedExport {
+        guard case .failed = launchState, !AppDataReset.isPending, !isBusy else {
             throw CocoaError(.userCancelled)
         }
         onWillResetPersistentStore?()
         isExporting = true
         do {
             return try await Task.detached(priority: .userInitiated) {
-                try RawDataExport.applicationSnapshot()
+                try DataPreparedExport(archive: RawDataExport.applicationSnapshot(), source: .backup)
             }.value
         } catch {
             isExporting = false
@@ -120,8 +113,7 @@ final class StartupDataCoordinator: ObservableObject {
         }
     }
 
-    func finishExport(_ archive: RawDataExport?) {
-        archive?.discardInBackground()
+    func finishExport() {
         isExporting = false
     }
 
@@ -139,8 +131,7 @@ final class StartupDataCoordinator: ObservableObject {
     }
 
     func scanForRecoverableData() {
-        guard !isResettingStore, !isRecoveryActive, !isExporting else { return }
-        guard case .failed = launchState, !AppDataReset.isPending else { return }
+        guard !isBusy, case .failed = launchState, !AppDataReset.isPending else { return }
         onWillResetPersistentStore?()
         recoveryError = nil
         importCleanupError = nil
@@ -195,8 +186,7 @@ final class StartupDataCoordinator: ObservableObject {
     }
 
     func installImportedStore(_ plan: DataRecoveryPlan, credentials: [DataBackupCredential], validateSource: () throws -> Void) async throws {
-        guard case .ready = launchState,
-              !isResettingStore, !isRecoveryActive, !isExporting else { throw CocoaError(.userCancelled) }
+        guard case .ready = launchState, !isBusy else { throw CocoaError(.userCancelled) }
         try Task.checkCancellation()
         try validateSource()
         importCleanupError = nil
@@ -299,25 +289,13 @@ final class StartupDataCoordinator: ObservableObject {
     private nonisolated static func makeContainerAsync(
         using factory: @escaping ContainerFactory
     ) async -> Result<ModelContainer, Error> {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    continuation.resume(returning: .success(try factory()))
-                } catch {
-                    continuation.resume(returning: .failure(error))
-                }
-            }
-        }
+        await Task.detached(priority: .userInitiated) { Result { try factory() } }.value
     }
 
     private static func resetPersistentStoreAsync() async -> Result<Void, Error> {
         await Task.detached(priority: .userInitiated) {
-            do {
-                try await AppDataReset.complete()
-                return Result<Void, Error>.success(())
-            } catch {
-                return Result<Void, Error>.failure(error)
-            }
+            do { try await AppDataReset.complete(); return .success(()) }
+            catch { return .failure(error) }
         }.value
     }
 
@@ -333,11 +311,8 @@ struct StartupDataGateView<LoadingContent: View, ReadyContent: View>: View {
     private let readyContent: (ModelContainer) -> ReadyContent
     @State private var isShowingRecovery = false
     @State private var isShowingCleanupError = false
-    @State private var exportArchive: RawDataExport?
+    @State private var preparedExport: DataPreparedExport?
     @State private var exportError: String?
-    #if os(macOS)
-    @State private var exportDocument: DataBackupDocument?
-    #endif
 
     init(
         coordinator: StartupDataCoordinator,
@@ -386,19 +361,11 @@ struct StartupDataGateView<LoadingContent: View, ReadyContent: View>: View {
                     onExport: {
                         Task {
                             do {
-                                let archive = try await coordinator.exportData()
-                                exportArchive = archive
-                                #if os(macOS)
-                                exportDocument = try await Task.detached(priority: .userInitiated) {
-                                    DataBackupDocument(data: try Data(contentsOf: archive.url))
-                                }.value
-                                #endif
+                                preparedExport = try await coordinator.exportData()
                             } catch {
-                                #if os(macOS)
-                                finishMacExport(error: error)
-                                #else
-                                exportError = error.localizedDescription
-                                #endif
+                                if (error as? CocoaError)?.code != .userCancelled {
+                                    exportError = error.localizedDescription
+                                }
                             }
                         }
                     }
@@ -408,40 +375,13 @@ struct StartupDataGateView<LoadingContent: View, ReadyContent: View>: View {
                     .id(ObjectIdentifier(container))
             }
         }
-        #if os(macOS)
-        .fileExporter(
-            isPresented: Binding(
-                get: { exportDocument != nil },
-                set: { if !$0 { finishMacExport() } }
-            ),
-            document: exportDocument,
-            contentType: .zip,
-            defaultFilename: exportArchive?.url.deletingPathExtension().lastPathComponent
-        ) { result in
-            if case .failure(let error) = result { finishMacExport(error: error) }
-            else { finishMacExport() }
+        .dataExportPresentation(export: preparedExport) { error in
+            if let error { exportError = error.localizedDescription }
+            preparedExport = nil
+            coordinator.finishExport()
         }
-        #else
-        .background {
-            DataExportSharePresenter(url: exportArchive?.url) { _, error in
-                if let error {
-                    exportError = error.localizedDescription
-                }
-                coordinator.finishExport(exportArchive)
-                exportArchive = nil
-            }
-            .frame(width: 1, height: 1)
-        }
-        #endif
-        .alert("DATA_ACTION_CLEAR_APP_DATA", isPresented: Binding(
-            get: { coordinator.resetError != nil },
-            set: { if !$0 { coordinator.resetError = nil } }
-        )) {
-            Button("COMMON_ACTION_OK", role: .cancel) { coordinator.resetError = nil }
-        } message: { Text(coordinator.resetError ?? "") }
-        .alert("DATA_EXPORT", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
-            Button("COMMON_ACTION_OK", role: .cancel) { exportError = nil }
-        } message: { Text(exportError ?? "") }
+        .errorAlert("DATA_ACTION_CLEAR_APP_DATA", message: $coordinator.resetError)
+        .errorAlert("DATA_EXPORT", message: $exportError)
         .sheet(isPresented: $isShowingRecovery, onDismiss: {
             coordinator.cancelRecovery()
             isShowingCleanupError = coordinator.importCleanupError != nil
@@ -461,17 +401,6 @@ struct StartupDataGateView<LoadingContent: View, ReadyContent: View>: View {
             if oldValue != nil, newValue == nil { isShowingRecovery = false }
         }
     }
-
-    #if os(macOS)
-    private func finishMacExport(error: Error? = nil) {
-        if let error, (error as? CocoaError)?.code != .userCancelled {
-            exportError = error.localizedDescription
-        }
-        coordinator.finishExport(exportArchive)
-        exportArchive = nil
-        exportDocument = nil
-    }
-    #endif
 }
 
 struct StartupLoadingView: View {
@@ -499,6 +428,7 @@ struct StartupDataErrorView: View {
     let onRecover: () -> Void
     let onExport: () -> Void
     @State private var isConfirmingReset = false
+    private var isBusy: Bool { isResetting || isRecoveryActive || isExporting }
 
     var body: some View {
         ZStack {
@@ -537,7 +467,7 @@ struct StartupDataErrorView: View {
         .alert("DATA_CLEAR_CONFIRMATION", isPresented: $isConfirmingReset) {
             Button("COMMON_ACTION_CANCEL", role: .cancel) {}
             Button("DATA_ACTION_CLEAR_APP_DATA", role: .destructive, action: onReset)
-                .disabled(isResetting || isRecoveryActive || isExporting)
+                .disabled(isBusy)
         } message: {
             Text("DATA_CLEAR_WARNING")
         }
@@ -547,7 +477,7 @@ struct StartupDataErrorView: View {
     private var actions: some View {
         Button("COMMON_ACTION_EXIT", action: onExit)
             .buttonStyle(.bordered)
-            .disabled(isResetting || isRecoveryActive || isExporting)
+            .disabled(isBusy)
 
         Button(role: .destructive) {
             isConfirmingReset = true
@@ -560,7 +490,7 @@ struct StartupDataErrorView: View {
         .buttonStyle(.bordered)
         .tint(.red)
         .foregroundStyle(.red)
-        .disabled(isResetting || isRecoveryActive || isExporting)
+        .disabled(isBusy)
 
         Button(action: onExport) {
             Text("DATA_ACTION_EXPORT")
@@ -572,11 +502,11 @@ struct StartupDataErrorView: View {
         .buttonStyle(.bordered)
         .accessibilityLabel(Text("DATA_ACTION_EXPORT"))
         .accessibilityValue(isExporting ? Text("COMMON_LOADING") : Text(""))
-        .disabled(isResetting || isRecoveryActive || isExporting || hasPendingReset)
+        .disabled(isBusy || hasPendingReset)
 
         Button("RECOVERY_ACTION_RECOVER", action: onRecover)
             .buttonStyle(.borderedProminent)
-            .disabled(isResetting || isRecoveryActive || isExporting || hasPendingReset)
+            .disabled(isBusy || hasPendingReset)
     }
 
 }

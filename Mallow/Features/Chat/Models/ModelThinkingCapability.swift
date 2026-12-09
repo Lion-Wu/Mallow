@@ -27,35 +27,30 @@ struct ModelThinkingOption: Codable, Equatable, Hashable, Sendable, Identifiable
     }
 
     var displayName: String {
-        if self == .serverDefault { return NSLocalizedString("COMMON_DEFAULT", value: "Default", comment: "Server default") }
-        if self == .off || self == .none {
-            return NSLocalizedString("COMMON_OFF", value: "Off", comment: "Thinking control option")
+        switch normalizedKey {
+        case "server_default":
+            NSLocalizedString("COMMON_DEFAULT", value: "Default", comment: "Server default")
+        case "off":
+            NSLocalizedString("COMMON_OFF", value: "Off", comment: "Thinking control option")
+        case "on":
+            NSLocalizedString("COMMON_ON", value: "On", comment: "Thinking control option")
+        case "minimal":
+            NSLocalizedString("THINKING_LEVEL_MINIMAL", value: "Minimal", comment: "Thinking effort option")
+        case "low":
+            NSLocalizedString("THINKING_LEVEL_LOW", value: "Low", comment: "Thinking effort option")
+        case "medium":
+            NSLocalizedString("THINKING_LEVEL_MEDIUM", value: "Medium", comment: "Thinking effort option")
+        case "high":
+            NSLocalizedString("THINKING_LEVEL_HIGH", value: "High", comment: "Thinking effort option")
+        case "xhigh":
+            NSLocalizedString("THINKING_LEVEL_EXTRA_HIGH", value: "Extra High", comment: "Thinking effort option")
+        case "max":
+            NSLocalizedString("THINKING_LEVEL_MAX", value: "Max", comment: "Thinking effort option")
+        case "ultra":
+            NSLocalizedString("THINKING_LEVEL_ULTRA", value: "Ultra", comment: "Thinking effort option")
+        default:
+            rawValue
         }
-        if self == .on {
-            return NSLocalizedString("COMMON_ON", value: "On", comment: "Thinking control option")
-        }
-        if self == .minimal {
-            return NSLocalizedString("THINKING_LEVEL_MINIMAL", value: "Minimal", comment: "Thinking effort option")
-        }
-        if self == .low {
-            return NSLocalizedString("THINKING_LEVEL_LOW", value: "Low", comment: "Thinking effort option")
-        }
-        if self == .medium {
-            return NSLocalizedString("THINKING_LEVEL_MEDIUM", value: "Medium", comment: "Thinking effort option")
-        }
-        if self == .high {
-            return NSLocalizedString("THINKING_LEVEL_HIGH", value: "High", comment: "Thinking effort option")
-        }
-        if self == .xhigh {
-            return NSLocalizedString("THINKING_LEVEL_EXTRA_HIGH", value: "Extra High", comment: "Thinking effort option")
-        }
-        if self == .max {
-            return NSLocalizedString("THINKING_LEVEL_MAX", value: "Max", comment: "Thinking effort option")
-        }
-        if self == .ultra {
-            return NSLocalizedString("THINKING_LEVEL_ULTRA", value: "Ultra", comment: "Thinking effort option")
-        }
-        return rawValue
     }
 
     init(rawValue: String, normalizedKey: String? = nil) {
@@ -229,127 +224,58 @@ struct ModelThinkingCapabilityDescriptor: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: CodingKeys.self) {
-            allowed_options = try container.decodeIfPresent([String].self, forKey: .allowed_options)
-            allowedOptions = try container.decodeIfPresent([String].self, forKey: .allowedOptions)
-            options = try container.decodeIfPresent([String].self, forKey: .options)
-            values = try container.decodeIfPresent([String].self, forKey: .values)
-            defaultValue = try container.decodeIfPresent(String.self, forKey: .defaultValue)
-            default_option = try container.decodeIfPresent(String.self, forKey: .default_option)
-            supported_efforts = try container.decodeIfPresent([String].self, forKey: .supported_efforts)
-            supportedEfforts = try container.decodeIfPresent([String].self, forKey: .supportedEfforts)
-            default_effort = try container.decodeIfPresent(String.self, forKey: .default_effort)
-            defaultEffort = try container.decodeIfPresent(String.self, forKey: .defaultEffort)
-            mandatory = try container.decodeIfPresent(Bool.self, forKey: .mandatory)
-            default_enabled = try container.decodeIfPresent(Bool.self, forKey: .default_enabled)
-            defaultEnabled = try container.decodeIfPresent(Bool.self, forKey: .defaultEnabled)
+            self.init(
+                allowed_options: try container.decodeIfPresent([String].self, forKey: .allowed_options),
+                allowedOptions: try container.decodeIfPresent([String].self, forKey: .allowedOptions),
+                options: try container.decodeIfPresent([String].self, forKey: .options),
+                values: try container.decodeIfPresent([String].self, forKey: .values),
+                defaultValue: try container.decodeIfPresent(String.self, forKey: .defaultValue),
+                default_option: try container.decodeIfPresent(String.self, forKey: .default_option),
+                supported_efforts: try container.decodeIfPresent([String].self, forKey: .supported_efforts),
+                supportedEfforts: try container.decodeIfPresent([String].self, forKey: .supportedEfforts),
+                default_effort: try container.decodeIfPresent(String.self, forKey: .default_effort),
+                defaultEffort: try container.decodeIfPresent(String.self, forKey: .defaultEffort),
+                mandatory: try container.decodeIfPresent(Bool.self, forKey: .mandatory),
+                default_enabled: try container.decodeIfPresent(Bool.self, forKey: .default_enabled),
+                defaultEnabled: try container.decodeIfPresent(Bool.self, forKey: .defaultEnabled)
+            )
             return
         }
 
         let singleValue = try decoder.singleValueContainer()
         if let rawOptions = try? singleValue.decode([String].self) {
-            allowed_options = rawOptions
-            allowedOptions = nil
-            options = nil
-            values = nil
-            defaultValue = nil
-            default_option = nil
-            supported_efforts = nil
-            supportedEfforts = nil
-            default_effort = nil
-            defaultEffort = nil
-            mandatory = nil
-            default_enabled = nil
-            defaultEnabled = nil
-            return
+            self.init(allowed_options: rawOptions)
+        } else if let rawOption = try? singleValue.decode(String.self) {
+            self.init(allowed_options: [rawOption], defaultValue: rawOption)
+        } else if let supported = try? singleValue.decode(Bool.self) {
+            self.init(
+                allowed_options: supported ? nil : [],
+                defaultValue: supported ? "on" : "off",
+                default_enabled: supported
+            )
+        } else {
+            self.init()
         }
-        if let rawOption = try? singleValue.decode(String.self) {
-            allowed_options = [rawOption]
-            allowedOptions = nil
-            options = nil
-            values = nil
-            defaultValue = rawOption
-            default_option = nil
-            supported_efforts = nil
-            supportedEfforts = nil
-            default_effort = nil
-            defaultEffort = nil
-            mandatory = nil
-            default_enabled = nil
-            defaultEnabled = nil
-            return
-        }
-        if let supported = try? singleValue.decode(Bool.self) {
-            allowed_options = supported ? nil : []
-            allowedOptions = nil
-            options = nil
-            values = nil
-            defaultValue = supported ? "on" : "off"
-            default_option = nil
-            supported_efforts = nil
-            supportedEfforts = nil
-            default_effort = nil
-            defaultEffort = nil
-            mandatory = nil
-            default_enabled = supported
-            defaultEnabled = nil
-            return
-        }
-
-        allowed_options = nil
-        allowedOptions = nil
-        options = nil
-        values = nil
-        defaultValue = nil
-        default_option = nil
-        supported_efforts = nil
-        supportedEfforts = nil
-        default_effort = nil
-        defaultEffort = nil
-        mandatory = nil
-        default_enabled = nil
-        defaultEnabled = nil
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(allowed_options, forKey: .allowed_options)
-        try container.encodeIfPresent(allowedOptions, forKey: .allowedOptions)
-        try container.encodeIfPresent(options, forKey: .options)
-        try container.encodeIfPresent(values, forKey: .values)
-        try container.encodeIfPresent(defaultValue, forKey: .defaultValue)
-        try container.encodeIfPresent(default_option, forKey: .default_option)
-        try container.encodeIfPresent(supported_efforts, forKey: .supported_efforts)
-        try container.encodeIfPresent(supportedEfforts, forKey: .supportedEfforts)
-        try container.encodeIfPresent(default_effort, forKey: .default_effort)
-        try container.encodeIfPresent(defaultEffort, forKey: .defaultEffort)
-        try container.encodeIfPresent(mandatory, forKey: .mandatory)
-        try container.encodeIfPresent(default_enabled, forKey: .default_enabled)
-        try container.encodeIfPresent(defaultEnabled, forKey: .defaultEnabled)
-    }
-
-    func asThinkingCapability() -> ModelThinkingCapability? {
-        asThinkingCapability(requestParameter: nil)
     }
 
     func asThinkingCapability(requestParameter: ModelThinkingRequestParameter?) -> ModelThinkingCapability? {
         let rawEfforts = supported_efforts ?? supportedEfforts ?? []
-        if !rawEfforts.isEmpty {
-            var parsedOptions = rawEfforts.compactMap(ModelThinkingOption.normalized)
-            if mandatory != true, !parsedOptions.contains(where: \.isDisabled) {
-                parsedOptions.insert(.off, at: 0)
-            }
-            let defaultEnabled = default_enabled ?? defaultEnabled
-            let parsedExplicitDefault = [default_effort, defaultEffort, defaultValue, default_option]
+        let usingEfforts = !rawEfforts.isEmpty
+        let rawOptions = usingEfforts ? rawEfforts : (allowed_options ?? allowedOptions ?? options ?? values ?? [])
+        var parsedOptions = rawOptions.compactMap(ModelThinkingOption.normalized)
+        if !parsedOptions.isEmpty, mandatory != true, !parsedOptions.contains(where: \.isDisabled) {
+            parsedOptions.insert(.off, at: 0)
+        }
+
+        if usingEfforts {
+            guard !parsedOptions.isEmpty else { return nil }
+            let explicitDefault = [default_effort, defaultEffort, defaultValue, default_option]
                 .compactMap { $0 }
                 .compactMap(ModelThinkingOption.normalized)
                 .first
-            let parsedDefault: ModelThinkingOption?
-            if defaultEnabled == false, let disabledOption = parsedOptions.first(where: \.isDisabled) {
-                parsedDefault = disabledOption
-            } else {
-                parsedDefault = parsedExplicitDefault
-            }
-            guard !parsedOptions.isEmpty else { return nil }
+            let parsedDefault = (default_enabled ?? defaultEnabled) == false
+                ? (parsedOptions.first(where: \.isDisabled) ?? explicitDefault)
+                : explicitDefault
             return ModelThinkingCapability(
                 options: parsedOptions,
                 defaultOption: parsedDefault,
@@ -358,17 +284,12 @@ struct ModelThinkingCapabilityDescriptor: Codable, Equatable, Sendable {
             )
         }
 
-        let rawOptions = allowed_options ?? allowedOptions ?? options ?? values ?? []
-        var parsedOptions = rawOptions.compactMap(ModelThinkingOption.normalized)
-        if !parsedOptions.isEmpty, mandatory != true, !parsedOptions.contains(where: \.isDisabled) {
-            parsedOptions.insert(.off, at: 0)
-        }
+        let hasExplicitOptions = allowed_options != nil || allowedOptions != nil || options != nil || values != nil || supported_efforts != nil || supportedEfforts != nil
+        guard hasExplicitOptions || default_enabled != nil || defaultEnabled != nil || mandatory != nil else { return nil }
         let parsedDefault = [defaultValue, default_option, default_effort, defaultEffort]
             .compactMap { $0 }
             .compactMap(ModelThinkingOption.normalized)
             .first
-        let hasExplicitOptions = allowed_options != nil || allowedOptions != nil || options != nil || values != nil || supported_efforts != nil || supportedEfforts != nil
-        guard hasExplicitOptions || default_enabled != nil || defaultEnabled != nil || mandatory != nil else { return nil }
         return ModelThinkingCapability(
             options: parsedOptions,
             defaultOption: parsedDefault,

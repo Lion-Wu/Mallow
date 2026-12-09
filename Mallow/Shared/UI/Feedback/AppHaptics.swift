@@ -21,29 +21,8 @@ enum AppHapticEvent: Hashable {
 }
 
 @MainActor
-protocol HapticFeedbackPolicy: AnyObject {
-    var isHapticFeedbackEnabled: Bool { get }
-}
-
-@MainActor
-final class StaticHapticFeedbackPolicy: HapticFeedbackPolicy {
-    static let enabled = StaticHapticFeedbackPolicy(isEnabled: true)
-    static let disabled = StaticHapticFeedbackPolicy(isEnabled: false)
-
-    private let isEnabled: Bool
-
-    private init(isEnabled: Bool) {
-        self.isEnabled = isEnabled
-    }
-
-    var isHapticFeedbackEnabled: Bool {
-        isEnabled
-    }
-}
-
-@MainActor
 enum AppHaptics {
-    private static var feedbackPolicy: HapticFeedbackPolicy = StaticHapticFeedbackPolicy.enabled
+    private static var isEnabledProvider: () -> Bool = { true }
 
 #if os(iOS)
     private static let minimumGlobalInterval: TimeInterval = 0.05
@@ -57,13 +36,13 @@ enum AppHaptics {
     private static let notificationGenerator = UINotificationFeedbackGenerator()
 #endif
 
-    static func configure(feedbackPolicy: HapticFeedbackPolicy) {
-        self.feedbackPolicy = feedbackPolicy
+    static func configure(isEnabled: @escaping () -> Bool) {
+        isEnabledProvider = isEnabled
     }
 
     static func trigger(_ event: AppHapticEvent) {
 #if os(iOS)
-        guard feedbackPolicy.isHapticFeedbackEnabled else { return }
+        guard isEnabledProvider() else { return }
         guard shouldTrigger(event: event) else { return }
 
         switch event {
@@ -126,7 +105,7 @@ enum AppHaptics {
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 115_000_000)
-            guard feedbackPolicy.isHapticFeedbackEnabled else { return }
+            guard isEnabledProvider() else { return }
             completionTailGenerator.impactOccurred(intensity: 0.58)
             completionTailGenerator.prepare()
         }

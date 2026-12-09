@@ -18,8 +18,6 @@ struct ChatCompletionChunk: Decodable {
     var created: Int?
     var model: String?
     var choices: [Choice]?
-    var usage: ChatCompletionUsage?
-    var timings: LlamaServerTimings?
 }
 
 struct Choice: Decodable {
@@ -34,10 +32,6 @@ struct ChatResponseMetadata: Sendable, Equatable {
     var continuationSeed: ChatContinuationSeed?
     var requestUsedPreviousResponseID: Bool?
     var requestPreviousResponseID: String?
-    var outputTokenCount: Int?
-    var reasoningOutputTokenCount: Int?
-    var tokensPerSecond: Double?
-    var timeToFirstTokenSeconds: Double?
     var finishReason: String?
 
     static let empty = ChatResponseMetadata()
@@ -48,18 +42,13 @@ struct ChatResponseMetadata: Sendable, Equatable {
         continuationSeed != nil ||
         requestUsedPreviousResponseID != nil ||
         requestPreviousResponseID != nil ||
-        outputTokenCount != nil ||
-        reasoningOutputTokenCount != nil ||
-        tokensPerSecond != nil ||
-        timeToFirstTokenSeconds != nil ||
         finishReason != nil
     }
 
     mutating func merge(_ update: ChatResponseMetadata) {
         if let generationRound = update.generationRound { self.generationRound = generationRound }
         if let seed = update.continuationSeed { continuationSeed = seed }
-        if let providerResponseID = update.providerResponseID,
-           !providerResponseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let providerResponseID = Self.nonEmpty(update.providerResponseID) {
             self.providerResponseID = providerResponseID
         }
         if let requestUsedPreviousResponseID = update.requestUsedPreviousResponseID {
@@ -69,31 +58,60 @@ struct ChatResponseMetadata: Sendable, Equatable {
             }
         }
         if update.requestUsedPreviousResponseID != false,
-           let requestPreviousResponseID = update.requestPreviousResponseID,
-           !requestPreviousResponseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+           let requestPreviousResponseID = Self.nonEmpty(update.requestPreviousResponseID) {
             self.requestPreviousResponseID = requestPreviousResponseID
             if update.requestUsedPreviousResponseID == nil {
                 self.requestUsedPreviousResponseID = true
             }
         }
-        if let outputTokenCount = update.outputTokenCount, outputTokenCount >= 0 {
-            self.outputTokenCount = outputTokenCount
-        }
-        if let reasoningOutputTokenCount = update.reasoningOutputTokenCount, reasoningOutputTokenCount >= 0 {
-            self.reasoningOutputTokenCount = reasoningOutputTokenCount
-        }
-        if let tokensPerSecond = update.tokensPerSecond, tokensPerSecond.isFinite, tokensPerSecond >= 0 {
-            self.tokensPerSecond = tokensPerSecond
-        }
-        if let timeToFirstTokenSeconds = update.timeToFirstTokenSeconds,
-           timeToFirstTokenSeconds.isFinite,
-           timeToFirstTokenSeconds >= 0 {
-            self.timeToFirstTokenSeconds = timeToFirstTokenSeconds
-        }
-        if let finishReason = update.finishReason,
-           !finishReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let finishReason = Self.nonEmpty(update.finishReason) {
             self.finishReason = finishReason
         }
+    }
+
+    static func extract(from dictionary: [String: Any], style: ChatRequestStyle) -> ChatResponseMetadata {
+        var metadata = ChatResponseMetadata.empty
+        switch style {
+        case .openAIResponses, .openAIChatCompletions:
+            let response = dictionary["response"] as? [String: Any]
+            metadata.providerResponseID = firstNonEmpty([
+                dictionary["id"] as? String,
+                dictionary["response_id"] as? String,
+                response?["id"] as? String
+            ])
+            metadata.finishReason = firstNonEmpty([
+                (dictionary["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String,
+                response?["status"] as? String
+            ])
+        case .anthropicMessages:
+            let message = dictionary["message"] as? [String: Any]
+            metadata.providerResponseID = firstNonEmpty([
+                dictionary["id"] as? String,
+                message?["id"] as? String
+            ])
+            metadata.finishReason = firstNonEmpty([
+                dictionary["stop_reason"] as? String,
+                message?["stop_reason"] as? String
+            ])
+        case .lmStudioRESTV1:
+            let result = dictionary["result"] as? [String: Any]
+            let response = dictionary["response"] as? [String: Any]
+            metadata.providerResponseID = firstNonEmpty([
+                dictionary["response_id"] as? String,
+                result?["response_id"] as? String,
+                response?["response_id"] as? String
+            ])
+        }
+        return metadata
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+
+    private static func firstNonEmpty(_ values: [String?]) -> String? {
+        values.compactMap(nonEmpty).first
     }
 }
 
@@ -232,7 +250,7 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
             || dictionary["timings"] is [String: Any]
         switch requestStyle {
         case .anthropicMessages:
-            if containsUsage && (type == "message_delta" && finishReason != nil || type == "message" || type.isEmpty && finishReason != nil) { hasFinalUsage = true }
+            if containsUsage && ((type == "message_delta" || type == "message_stop" || type.isEmpty) && finishReason != nil || type == "message") { hasFinalUsage = true }
         case .openAIResponses:
             if containsUsage && (["response.completed", "response.done", "response.incomplete", "response.failed"].contains(type)
                 || type.isEmpty && ["completed", "incomplete", "failed"].contains(string("status") ?? "")) { hasFinalUsage = true }
@@ -278,24 +296,6 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-struct ChatCompletionUsage: Decodable {
-    var completion_tokens: Int?
-    var total_tokens: Int?
-    var completion_tokens_details: ChatCompletionUsageDetails?
-}
-
-struct ChatCompletionUsageDetails: Decodable {
-    var reasoning_tokens: Int?
-}
-
-struct LlamaServerTimings: Decodable {
-    var cache_n: Int?
-    var prompt_n: Int?
-    var predicted_n: Int?
-    var predicted_per_second: Double?
-    var time_to_first_token_seconds: Double?
-}
-
 /// Decodes reasoning fields produced by LM Studio v0.3.23 and later.
 struct ReasoningValue: Codable {
     let text: String
@@ -305,74 +305,11 @@ struct ReasoningValue: Codable {
             self.text = single
             return
         }
-        if let obj = try? AnyDict(from: decoder) {
-            if let s = obj.dict["content"]?.stringValue ?? obj.dict["text"]?.stringValue {
-                self.text = s
-                return
-            }
-            let joined = obj.dict.values.compactMap { $0.stringValue }.joined()
-            if !joined.isEmpty {
-                self.text = joined
-                return
-            }
-        }
-        if let arr = try? [AnyDict](from: decoder) {
-            let collected = arr.compactMap { item in
-                item.dict["content"]?.stringValue ?? item.dict["text"]?.stringValue
-            }.joined()
-            self.text = collected
+        if let value = try? JSONValue(from: decoder) {
+            self.text = value.flattenedText(preferredKeys: ["content", "text"])
             return
         }
         self.text = ""
-    }
-}
-
-struct AnyDecodable: Decodable {
-    let value: Any
-
-    var stringValue: String? {
-        if let s = value as? String { return s }
-        if let n = value as? NSNumber { return n.stringValue }
-        return nil
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let s = try? container.decode(String.self) {
-            value = s
-        } else if let b = try? container.decode(Bool.self) {
-            value = b
-        } else if let i = try? container.decode(Int.self) {
-            value = i
-        } else if let d = try? container.decode(Double.self) {
-            value = d
-        } else if let obj = try? AnyDict(from: decoder) {
-            value = obj.dict
-        } else if let arr = try? [AnyDecodable](from: decoder) {
-            value = arr.map { $0.value }
-        } else {
-            value = NSNull()
-        }
-    }
-}
-
-fileprivate struct DynamicCodingKey: CodingKey {
-    let stringValue: String
-    init?(stringValue: String) { self.stringValue = stringValue }
-    var intValue: Int? { nil }
-    init?(intValue: Int) { return nil }
-}
-
-struct AnyDict: Decodable {
-    let dict: [String: AnyDecodable]
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: DynamicCodingKey.self)
-        var result: [String: AnyDecodable] = [:]
-        for key in container.allKeys {
-            result[key.stringValue] = try container.decode(AnyDecodable.self, forKey: key)
-        }
-        self.dict = result
     }
 }
 
@@ -402,36 +339,12 @@ struct Delta: Decodable {
             content = text
             return
         }
-        if let loose = try? container.decodeIfPresent(AnyDecodable.self, forKey: .content) {
-            let flattened = Self.flattenedContentText(from: loose.value)
+        if let loose = try? container.decodeIfPresent(JSONValue.self, forKey: .content) {
+            let flattened = loose.flattenedText(preferredKeys: ["text", "content", "value", "delta"])
             content = flattened.isEmpty ? nil : flattened
             return
         }
         content = nil
-    }
-
-    private static func flattenedContentText(from value: Any) -> String {
-        if let text = value as? String {
-            return text
-        }
-        if let number = value as? NSNumber {
-            return number.stringValue
-        }
-        if let object = value as? [String: AnyDecodable] {
-            for key in ["text", "content", "value", "delta"] {
-                if let candidate = object[key] {
-                    let flattened = flattenedContentText(from: candidate.value)
-                    if !flattened.isEmpty {
-                        return flattened
-                    }
-                }
-            }
-            return object.values.map { flattenedContentText(from: $0.value) }.joined()
-        }
-        if let array = value as? [Any] {
-            return array.map(flattenedContentText(from:)).joined()
-        }
-        return ""
     }
 }
 

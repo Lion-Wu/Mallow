@@ -7,33 +7,19 @@
 
 import Foundation
 
-protocol ChatResponseTextExtracting {
-    func extractLMStudioAssistantText(from dictionary: [String: Any]) -> String?
-    func extractOpenAIAssistantText(from dictionary: [String: Any]) -> String?
-    func extractOpenAIResponseOutputText(_ output: [[String: Any]]) -> String?
-    func extractAnthropicAssistantText(from dictionary: [String: Any]) -> String?
-    func flattenedText(from value: Any) -> String
-}
-
-struct ChatResponseTextExtractor: ChatResponseTextExtracting {
+struct ChatResponseTextExtractor: Sendable {
     func extractLMStudioAssistantText(from dictionary: [String: Any]) -> String? {
-        if let output = dictionary["output"] as? [[String: Any]],
-           let text = extractLMStudioOutputText(output) {
-            return text
+        let containers = [
+            dictionary,
+            dictionary["result"] as? [String: Any],
+            dictionary["response"] as? [String: Any]
+        ].compactMap { $0 }
+        for container in containers {
+            if let output = container["output"] as? [[String: Any]],
+               let text = extractLMStudioOutputText(output) {
+                return text
+            }
         }
-
-        if let result = dictionary["result"] as? [String: Any],
-           let output = result["output"] as? [[String: Any]],
-           let text = extractLMStudioOutputText(output) {
-            return text
-        }
-
-        if let response = dictionary["response"] as? [String: Any],
-           let output = response["output"] as? [[String: Any]],
-           let text = extractLMStudioOutputText(output) {
-            return text
-        }
-
         return nil
     }
 
@@ -48,11 +34,8 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
                let text = extractOpenAIResponseOutputText(output) {
                 return text
             }
-            if let outputText = response["output_text"] {
-                let text = flattenedText(from: outputText).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    return text
-                }
+            if let text = nonEmptyFlattened(response["output_text"]) {
+                return text
             }
         }
 
@@ -61,67 +44,41 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
             if itemType == "reasoning" || itemType.contains("tool") {
                 return nil
             }
-            if let content = item["content"] {
-                let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    return text
-                }
-            }
-            if let textValue = item["text"] {
-                let text = flattenedText(from: textValue).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    return text
-                }
+            if let text = nonEmptyFlattened(item["content"]) ?? nonEmptyFlattened(item["text"]) {
+                return text
             }
         }
 
         if let choices = dictionary["choices"] as? [[String: Any]] {
             for choice in choices {
                 if let message = choice["message"] as? [String: Any],
-                   let content = message["content"] {
-                    let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        return text
-                    }
+                   let text = nonEmptyFlattened(message["content"]) {
+                    return text
                 }
                 if let delta = choice["delta"] as? [String: Any],
-                   let content = delta["content"] {
-                    let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        return text
-                    }
+                   let text = nonEmptyFlattened(delta["content"]) {
+                    return text
                 }
             }
         }
 
-        if let outputText = dictionary["output_text"] {
-            let text = flattenedText(from: outputText).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                return text
-            }
+        if let text = nonEmptyFlattened(dictionary["output_text"]) {
+            return text
         }
 
         if let textValue = dictionary["text"],
-           !isOpenAITextConfiguration(textValue) {
-            let text = flattenedText(from: textValue).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                return text
-            }
+           !isOpenAITextConfiguration(textValue),
+           let text = nonEmptyFlattened(textValue) {
+            return text
         }
 
-        if let content = dictionary["content"] {
-            let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                return text
-            }
+        if let text = nonEmptyFlattened(dictionary["content"]) {
+            return text
         }
 
         if let message = dictionary["message"] as? [String: Any],
-           let content = message["content"] {
-            let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                return text
-            }
+           let text = nonEmptyFlattened(message["content"]) {
+            return text
         }
 
         return nil
@@ -145,16 +102,7 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
                         guard partType == "output_text" || partType == "text" || partType == "refusal" || partType.isEmpty else {
                             return nil
                         }
-                        if let text = part["text"] as? String, !text.isEmpty {
-                            return text
-                        }
-                        if let refusal = part["refusal"] as? String, !refusal.isEmpty {
-                            return refusal
-                        }
-                        if let content = part["content"] as? String, !content.isEmpty {
-                            return content
-                        }
-                        return nil
+                        return firstNonEmptyString(in: part, keys: ["text", "refusal", "content"])
                     }
                         .joined()
                         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -163,28 +111,17 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
                     }
                 }
 
-                if let content = item["content"] {
-                    let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        return text
-                    }
+                if let text = nonEmptyFlattened(item["content"]) {
+                    return text
                 }
             }
 
             if itemType == "output_text" || itemType == "text" || itemType == "refusal" {
-                if let text = item["text"] as? String,
-                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let text = firstNonEmptyTrimmedString(in: item, keys: ["text", "refusal"]) {
                     return text
                 }
-                if let refusal = item["refusal"] as? String,
-                   !refusal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return refusal
-                }
-                if let content = item["content"] {
-                    let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        return text
-                    }
+                if let text = nonEmptyFlattened(item["content"]) {
+                    return text
                 }
             }
         }
@@ -192,18 +129,17 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
     }
 
     func extractAnthropicAssistantText(from dictionary: [String: Any]) -> String? {
-        if let content = dictionary["content"] as? [[String: Any]] {
+        let containers = [
+            dictionary,
+            dictionary["message"] as? [String: Any]
+        ].compactMap { $0 }
+        for container in containers {
+            guard let content = container["content"] as? [[String: Any]] else { continue }
             let merged = content
                 .compactMap { part -> String? in
                     let partType = ((part["type"] as? String) ?? "").lowercased()
                     guard partType == "text" || partType.isEmpty else { return nil }
-                    if let text = part["text"] as? String, !text.isEmpty {
-                        return text
-                    }
-                    if let text = part["content"] as? String, !text.isEmpty {
-                        return text
-                    }
-                    return nil
+                    return firstNonEmptyString(in: part, keys: ["text", "content"])
                 }
                 .joined()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,51 +147,36 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
                 return merged
             }
         }
-
-        if let message = dictionary["message"] as? [String: Any],
-           let content = message["content"] as? [[String: Any]] {
-            let merged = content
-                .compactMap { part -> String? in
-                    let partType = ((part["type"] as? String) ?? "").lowercased()
-                    guard partType == "text" || partType.isEmpty else { return nil }
-                    if let text = part["text"] as? String, !text.isEmpty {
-                        return text
-                    }
-                    if let text = part["content"] as? String, !text.isEmpty {
-                        return text
-                    }
-                    return nil
-                }
-                .joined()
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !merged.isEmpty {
-                return merged
-            }
-        }
-
         return nil
     }
 
     func flattenedText(from value: Any) -> String {
-        if let text = value as? String {
-            return text
-        }
-        if let number = value as? NSNumber {
-            return number.stringValue
-        }
-        if let array = value as? [Any] {
-            return array.map(flattenedText(from:)).joined()
-        }
-        if let dictionary = value as? [String: Any] {
-            if let text = dictionary["text"] as? String, !text.isEmpty {
+        JSONValue.normalized(value).flattenedText(preferredKeys: ["text", "content"])
+    }
+
+    private func nonEmptyFlattened(_ value: Any?) -> String? {
+        guard let value else { return nil }
+        let text = flattenedText(from: value).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private func firstNonEmptyString(in dictionary: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let text = dictionary[key] as? String, !text.isEmpty {
                 return text
             }
-            if let content = dictionary["content"] as? String, !content.isEmpty {
-                return content
-            }
-            return dictionary.values.map(flattenedText(from:)).joined()
         }
-        return ""
+        return nil
+    }
+
+    private func firstNonEmptyTrimmedString(in dictionary: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let text = dictionary[key] as? String,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text
+            }
+        }
+        return nil
     }
 
     private func extractLMStudioOutputText(_ output: [[String: Any]]) -> String? {
@@ -264,21 +185,15 @@ struct ChatResponseTextExtractor: ChatResponseTextExtracting {
             if type == "reasoning" || type == "tool_call" || type == "invalid_tool_call" {
                 continue
             }
-            if let content = item["content"] {
-                let text = flattenedText(from: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    return text
-                }
+            if let text = nonEmptyFlattened(item["content"]) {
+                return text
             }
             if let text = item["text"] as? String,
                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return text
             }
-            if let message = item["message"] {
-                let text = flattenedText(from: message).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    return text
-                }
+            if let text = nonEmptyFlattened(item["message"]) {
+                return text
             }
         }
         return nil

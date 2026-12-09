@@ -126,6 +126,13 @@ extension ChatSession {
         }
     }
 
+    func rebuildSidebarSummary(from messages: [ChatMessage]) {
+        let latest = messages.max(by: ChatMessageBranchResolver.stableMessageOrder)
+        lastMessageID = latest?.id
+        lastMessageAt = latest?.createdAt
+        sidebarPreviewText = Self.sidebarPreviewText(for: latest)
+    }
+
     static func sidebarPreviewText(for message: ChatMessage?) -> String {
         guard let message else { return "" }
         let bodyText = message.content

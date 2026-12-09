@@ -9,76 +9,17 @@ import SwiftUI
 
 struct SettingsChatServerSection: View {
     @ObservedObject var viewModel: SettingsViewModel
-    let hideHeader: Bool
     let detectedChatAPIFormatName: String
     let requestDeletion: (SettingsDeletionTarget) -> Void
 
     var body: some View {
         Section {
-            #if os(macOS)
-            LabeledContent("PRESET_TITLE") {
-                Picker("", selection: $viewModel.selectedChatServerPresetID) {
-                    ForEach(viewModel.chatServerPresetList) { preset in
-                        Text(preset.name).tag(Optional.some(preset.id))
-                    }
-                }
-                .labelsHidden()
-            }
-
-            HStack {
-                Spacer()
-                HStack(spacing: 8) {
-                    Button {
-                        viewModel.addChatServerPreset()
-                    } label: {
-                        Label("COMMON_ACTION_ADD", systemImage: "plus.circle.fill")
-                            .foregroundStyle(.blue)
-                    }
-                    .buttonStyle(.plain)
-                    .controlSize(.small)
-                    .help("PRESET_ACTION_ADD")
-
-                    Button(role: .destructive) {
-                        requestDeletion(.chatServerPreset)
-                    } label: {
-                        Label(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), systemImage: "trash")
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(.plain)
-                    .controlSize(.small)
-                    .help("PRESET_ACTION_DELETE_SELECTED")
-                    .disabled(viewModel.chatServerPresetList.count <= 1 || viewModel.selectedChatServerPresetID == nil)
-                }
-            }
-            #else
-            Picker("PRESET_TITLE", selection: $viewModel.selectedChatServerPresetID) {
-                ForEach(viewModel.chatServerPresetList) { preset in
-                    Text(preset.name).tag(Optional.some(preset.id))
-                }
-            }
-            .pickerStyle(.menu)
-
-            HStack(spacing: 16) {
-                Button {
-                    viewModel.addChatServerPreset()
-                } label: {
-                    Label("COMMON_ACTION_ADD", systemImage: "plus.circle.fill")
-                        .foregroundStyle(.blue)
-                }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
-
-                Button(role: .destructive) {
-                    requestDeletion(.chatServerPreset)
-                } label: {
-                    Label(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), systemImage: "trash")
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
-                .disabled(viewModel.chatServerPresetList.count <= 1 || viewModel.selectedChatServerPresetID == nil)
-            }
-            #endif
+            SettingsPresetControls(
+                presets: viewModel.chatServerPresetList,
+                selectedID: $viewModel.selectedChatServerPresetID,
+                onAdd: viewModel.addChatServerPreset,
+                onDelete: { requestDeletion(.chatServerPreset) }
+            )
 
             LabeledTextField(
                 label: "PRESET_NAME",
@@ -128,22 +69,7 @@ struct SettingsChatServerSection: View {
                 onCommit: { viewModel.commitChatServerEdits() }
             )
         } header: {
-            header
-        }
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        if hideHeader {
-            EmptyView()
-        } else {
-            #if os(macOS)
-            Text("SETTINGS_CHAT_SERVER")
-                .font(.headline)
-                .textCase(.none)
-            #else
-            Text("SETTINGS_CHAT_SERVER")
-            #endif
+            SettingsSectionHeader("SETTINGS_CHAT_SERVER")
         }
     }
 }

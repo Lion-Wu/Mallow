@@ -8,22 +8,11 @@
 #if os(iOS) || os(macOS) || os(visionOS)
 import Foundation
 import ImageIO
-import SwiftUI
 import PhotosUI
+import SwiftUI
 import UniformTypeIdentifiers
 
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
-
-struct ChatImageImportPayload: Sendable {
-    let data: Data
-    let mimeType: String?
-}
-
-enum ChatImageAttachmentImporter {
+nonisolated enum ChatImageAttachmentImporter {
     private static let imageProcessingQueue = DispatchQueue(
         label: "com.lionwu.mallow.image-processing",
         qos: .userInitiated
@@ -35,12 +24,9 @@ enum ChatImageAttachmentImporter {
         imported.reserveCapacity(min(items.count, limit))
 
         for item in items {
-            guard !Task.isCancelled else { return imported }
-            guard imported.count < limit else { return imported }
+            guard !Task.isCancelled, imported.count < limit else { return imported }
             guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else { continue }
-
-            let mimeType = preferredImageMIMEType(for: item, data: data)
-            guard let attachment = try await makeImageAttachmentAsync(data: data, mimeTypeHint: mimeType) else { continue }
+            guard let attachment = try await makeImageAttachmentAsync(data: data) else { continue }
             imported.append(attachment)
         }
 
@@ -48,51 +34,11 @@ enum ChatImageAttachmentImporter {
     }
 
     static func loadImageAttachments(fromFileURLs urls: [URL], limit: Int) async throws -> [ChatImageAttachment] {
-        guard limit > 0 else { return [] }
-        let worker = Task.detached(priority: .utility) {
-            var imported: [ChatImageAttachment] = []
-            imported.reserveCapacity(min(urls.count, limit))
-
-            for url in urls {
-                guard !Task.isCancelled else { return imported }
-                guard imported.count < limit else { return imported }
-                guard let attachment = try await loadImageAttachmentAsync(fromFileURL: url) else { continue }
-                imported.append(attachment)
-            }
-
-            return imported
-        }
-
-        return try await withTaskCancellationHandler {
-            try await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
+        try await loadDetached(from: urls, limit: limit, loader: loadImageAttachmentAsync(fromFileURL:))
     }
 
-    static func loadImageAttachments(from payloads: [ChatImageImportPayload], limit: Int) async throws -> [ChatImageAttachment] {
-        guard limit > 0 else { return [] }
-        let worker = Task.detached(priority: .utility) {
-            var imported: [ChatImageAttachment] = []
-            imported.reserveCapacity(min(payloads.count, limit))
-
-            for payload in payloads {
-                guard !Task.isCancelled else { return imported }
-                guard imported.count < limit else { return imported }
-                guard let attachment = try await makeImageAttachmentAsync(data: payload.data, mimeTypeHint: payload.mimeType) else {
-                    continue
-                }
-                imported.append(attachment)
-            }
-
-            return imported
-        }
-
-        return try await withTaskCancellationHandler {
-            try await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
+    static func loadImageAttachments(from payloads: [Data], limit: Int) async throws -> [ChatImageAttachment] {
+        try await loadDetached(from: payloads, limit: limit, loader: makeImageAttachmentAsync(data:))
     }
 
     @MainActor
@@ -102,8 +48,7 @@ enum ChatImageAttachmentImporter {
         imported.reserveCapacity(min(providers.count, limit))
 
         for provider in providers {
-            guard !Task.isCancelled else { return imported }
-            guard imported.count < limit else { return imported }
+            guard !Task.isCancelled, imported.count < limit else { return imported }
             guard let attachment = try await loadImageAttachment(from: provider) else { continue }
             imported.append(attachment)
         }
@@ -136,14 +81,15 @@ enum ChatImageAttachmentImporter {
     }
 
     @MainActor
-    static func loadImageAttachment(from provider: NSItemProvider) async throws -> ChatImageAttachment? {
+    static func loadRawImageData(from provider: NSItemProvider) async -> Data? {
         let imageType = provider.registeredTypeIdentifiers
             .compactMap(UTType.init)
             .first(where: { $0.conforms(to: .image) })
 
         if let imageType,
-           let data = try? await provider.loadDataRepresentationAsync(forTypeIdentifier: imageType.identifier) {
-            return try await makeImageAttachmentAsync(data: data, mimeTypeHint: imageType.preferredMIMEType)
+           let data = try? await provider.loadDataRepresentationAsync(forTypeIdentifier: imageType.identifier),
+           !data.isEmpty {
+            return data
         }
 
         guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
@@ -151,10 +97,18 @@ enum ChatImageAttachmentImporter {
             return nil
         }
 
-        return try await loadImageAttachmentAsync(fromFileURL: url)
+        return await Task.detached(priority: .utility) {
+            Self.loadRawImageData(fromFileURL: url)
+        }.value
     }
 
-    static func loadImageAttachment(fromFileURL url: URL) -> ChatImageAttachment? {
+    @MainActor
+    static func loadImageAttachment(from provider: NSItemProvider) async throws -> ChatImageAttachment? {
+        guard let data = await loadRawImageData(from: provider) else { return nil }
+        return try await makeImageAttachmentAsync(data: data)
+    }
+
+    static func loadRawImageData(fromFileURL url: URL) -> Data? {
         let didStartSecurityScope = url.startAccessingSecurityScopedResource()
         defer {
             if didStartSecurityScope {
@@ -168,53 +122,29 @@ enum ChatImageAttachmentImporter {
         }
 
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        if contentType == nil, sniffedImageMIMEType(from: data) == nil {
+        if contentType == nil, !looksLikeImageData(data) {
             return nil
         }
-        return makeImageAttachment(data: data, mimeTypeHint: contentType?.preferredMIMEType)
+        return data
+    }
+
+    static func loadImageAttachment(fromFileURL url: URL) -> ChatImageAttachment? {
+        guard let data = loadRawImageData(fromFileURL: url) else { return nil }
+        return makeImageAttachment(data: data)
     }
 
     static func loadImageAttachmentAsync(fromFileURL url: URL) async throws -> ChatImageAttachment? {
-        try await withCheckedThrowingContinuation { continuation in
-            imageProcessingQueue.async {
-                let attachment = loadImageAttachment(fromFileURL: url)
-                do {
-                    continuation.resume(returning: try attachment?.persisted(at: StartupPersistentStore.defaultURL, staging: true))
-                } catch { continuation.resume(throwing: error) }
-            }
-        }
+        try await persistAttachmentAsync { Self.loadImageAttachment(fromFileURL: url) }
     }
 
-    static func makeImageAttachmentAsync(data: Data, mimeTypeHint: String?) async throws -> ChatImageAttachment? {
-        try await withCheckedThrowingContinuation { continuation in
-            imageProcessingQueue.async {
-                let attachment = makeImageAttachment(data: data, mimeTypeHint: mimeTypeHint)
-                do {
-                    continuation.resume(returning: try attachment?.persisted(at: StartupPersistentStore.defaultURL, staging: true))
-                } catch { continuation.resume(throwing: error) }
-            }
-        }
+    static func makeImageAttachmentAsync(data: Data) async throws -> ChatImageAttachment? {
+        try await persistAttachmentAsync { Self.makeImageAttachment(data: data) }
     }
 
-    static func makeImageAttachment(data: Data, mimeTypeHint: String?) -> ChatImageAttachment? {
+    static func makeImageAttachment(data: Data) -> ChatImageAttachment? {
         guard !data.isEmpty else { return nil }
         guard let payload = transcodeToCompatibleImagePayload(from: data) else { return nil }
         return ChatImageAttachment(mimeType: payload.mimeType, data: payload.data)
-    }
-
-    static func canonicalImageMIMEType(_ mimeType: String) -> String {
-        let normalized = mimeType
-            .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: true)
-            .first?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased() ?? ""
-
-        switch normalized {
-        case "image/jpg":
-            return "image/jpeg"
-        default:
-            return normalized.isEmpty ? "image/jpeg" : normalized
-        }
     }
 
     static func isUserCancelledImageImport(_ error: any Error) -> Bool {
@@ -222,46 +152,68 @@ enum ChatImageAttachmentImporter {
         if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
             return true
         }
-
         if let underlyingError = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
             return underlyingError.domain == NSCocoaErrorDomain && underlyingError.code == NSUserCancelledError
         }
-
         return false
     }
 
-    static func preferredImageMIMEType(for item: PhotosPickerItem, data: Data) -> String {
-        if let type = item.supportedContentTypes.first(where: { $0.conforms(to: .image) }),
-           let mime = type.preferredMIMEType {
-            return canonicalImageMIMEType(mime)
+    private static func loadDetached<Input: Sendable>(
+        from inputs: [Input],
+        limit: Int,
+        loader: @escaping @Sendable (Input) async throws -> ChatImageAttachment?
+    ) async throws -> [ChatImageAttachment] {
+        guard limit > 0 else { return [] }
+        let worker = Task.detached(priority: .utility) {
+            var imported: [ChatImageAttachment] = []
+            imported.reserveCapacity(min(inputs.count, limit))
+
+            for input in inputs {
+                guard !Task.isCancelled, imported.count < limit else { return imported }
+                if let attachment = try await loader(input) {
+                    imported.append(attachment)
+                }
+            }
+
+            return imported
         }
-        return inferredMIMEType(from: data)
+
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
-    static func inferredMIMEType(from data: Data) -> String {
-        sniffedImageMIMEType(from: data) ?? "image/jpeg"
+    private static func persistAttachmentAsync(
+        _ build: @escaping @Sendable () -> ChatImageAttachment?
+    ) async throws -> ChatImageAttachment? {
+        try await withCheckedThrowingContinuation { continuation in
+            imageProcessingQueue.async {
+                let attachment = build()
+                do {
+                    continuation.resume(returning: try attachment?.persisted(at: StartupPersistentStore.defaultURL, staging: true))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
-    static func sniffedImageMIMEType(from data: Data) -> String? {
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
-        if data.starts(with: [0x47, 0x49, 0x46, 0x38]) { return "image/gif" }
-        if data.starts(with: [0x49, 0x49, 0x2A, 0x00]) || data.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) {
-            return "image/tiff"
+    private static func looksLikeImageData(_ data: Data) -> Bool {
+        if data.starts(with: [0xFF, 0xD8, 0xFF])
+            || data.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            || data.starts(with: [0x47, 0x49, 0x46, 0x38])
+            || data.starts(with: [0x49, 0x49, 0x2A, 0x00])
+            || data.starts(with: [0x4D, 0x4D, 0x00, 0x2A])
+            || data.starts(with: [0x42, 0x4D]) {
+            return true
         }
-        if data.starts(with: [0x42, 0x4D]) { return "image/bmp" }
-
         if data.count >= 12 {
             let marker = String(decoding: data[4..<12], as: UTF8.self).lowercased()
-            if marker.contains("heic") || marker.contains("heif") {
-                return "image/heic"
-            }
-            if marker.contains("webp") {
-                return "image/webp"
-            }
+            return marker.contains("heic") || marker.contains("heif") || marker.contains("webp")
         }
-
-        return nil
+        return false
     }
 
     private static func transcodeToCompatibleImagePayload(from data: Data) -> (data: Data, mimeType: String)? {

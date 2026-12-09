@@ -11,21 +11,16 @@ struct SettingsAdvancedAPICurrentBackendSection: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject var settingsManager: SettingsManager
 
-    private var context: SettingsAdvancedAPIContext {
-        SettingsAdvancedAPIContext(
-            viewModel: viewModel,
-            settingsManager: settingsManager
-        )
+    private var currentProfile: SettingsAdvancedAPIParameterProfile {
+        let context = SettingsAdvancedAPIContext(viewModel: viewModel, settingsManager: settingsManager)
+        return SettingsAdvancedAPIParameterProfile(requestStyle: context.currentRequestStyle)
     }
 
     var body: some View {
         Section {
-            SettingsAdvancedAPIParameterControls(
-                viewModel: viewModel,
-                profile: .init(current: context)
-            )
+            SettingsAdvancedAPIParameterControls(viewModel: viewModel, profile: currentProfile)
         } header: {
-            SettingsAdvancedAPISectionHeader(title: "SETTINGS_CURRENT_BACKEND_PARAMETERS")
+            SettingsSectionHeader("SETTINGS_CURRENT_BACKEND_PARAMETERS")
         } footer: {
             Text("SETTINGS_SAMPLING_DESCRIPTION")
         }
@@ -37,50 +32,13 @@ struct SettingsAdvancedAPIBackendOverridesSection: View {
 
     var body: some View {
         Section {
-            ForEach(AdvancedAPIBackendOverrideID.allCases) { backend in
-                DisclosureGroup(backend.title) {
-                    SettingsAdvancedAPIParameterControls(
-                        viewModel: viewModel,
-                        profile: .init(override: backend)
-                    )
+            ForEach(SettingsAdvancedAPIParameterProfile.allCases) { profile in
+                DisclosureGroup(profile.title) {
+                    SettingsAdvancedAPIParameterControls(viewModel: viewModel, profile: profile)
                 }
             }
         } header: {
-            SettingsAdvancedAPISectionHeader(title: "SETTINGS_BACKEND_OVERRIDES")
-        }
-    }
-}
-
-struct SettingsAdvancedAPIDefaultsSection: View {
-    @ObservedObject var viewModel: SettingsViewModel
-    @Binding var showingResetConfirmation: Bool
-
-    var body: some View {
-        Section {
-            HStack {
-                Spacer()
-                Button(role: .destructive) {
-                    showingResetConfirmation = true
-                } label: {
-                    Label("SETTINGS_ACTION_RESTORE_DEFAULTS", systemImage: "arrow.counterclockwise")
-                }
-                .settingsActionButtonStyle()
-                .tint(.red)
-            }
-            .confirmationDialog(
-                "SETTINGS_RESTORE_DEFAULTS_CONFIRMATION",
-                isPresented: $showingResetConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("SETTINGS_ACTION_RESTORE_DEFAULTS", role: .destructive) {
-                    viewModel.resetAPIAdvancedSettingsToDefaults()
-                }
-                Button("COMMON_ACTION_CANCEL", role: .cancel) {}
-            } message: {
-                Text("SETTINGS_RESET_DEFAULTS_DESCRIPTION")
-            }
-        } header: {
-            SettingsAdvancedAPISectionHeader(title: "SETTINGS_DEFAULTS")
+            SettingsSectionHeader("SETTINGS_BACKEND_OVERRIDES")
         }
     }
 }
@@ -109,7 +67,7 @@ struct SettingsDeveloperDefaultsSection: View {
                 Text("SETTINGS_RESET_DEVELOPER_DEFAULTS_DESCRIPTION")
             }
         } header: {
-            SettingsAdvancedAPISectionHeader(title: "SETTINGS_DEVELOPER_DEFAULTS")
+            SettingsSectionHeader("SETTINGS_DEVELOPER_DEFAULTS")
         }
     }
 }

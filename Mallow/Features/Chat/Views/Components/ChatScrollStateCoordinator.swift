@@ -86,10 +86,6 @@ struct ChatScrollState: Equatable, Sendable {
     var contentHeight: CGFloat = 0
     var viewportHeight: CGFloat = 0
     var bottomAnchorMaxY: CGFloat = 0
-    var pendingContentHeight: CGFloat?
-    var pendingViewportHeight: CGFloat?
-    var pendingBottomAnchorMaxY: CGFloat?
-    var showScrollToBottomButton: Bool = false
     var hasActivatedComposerOverflowBottomAnchor: Bool = false
     var pendingComposerOverflowScrollToBottom: Bool = false
 
@@ -111,32 +107,19 @@ struct ChatScrollState: Equatable, Sendable {
     }
 
     mutating func resetForSessionTransition() {
-        pendingContentHeight = nil
-        pendingBottomAnchorMaxY = nil
         contentHeight = 0
         bottomAnchorMaxY = 0
-        showScrollToBottomButton = false
         cancelOverflowTransitionScroll()
         cancelScrollToBottomAfterSend()
     }
 
-    mutating func enqueueMetricUpdate(
-        contentHeight nextContentHeight: CGFloat? = nil,
-        viewportHeight nextViewportHeight: CGFloat? = nil,
-        bottomAnchorMaxY nextBottomAnchorMaxY: CGFloat? = nil
-    ) {
-        if let nextContentHeight {
-            pendingContentHeight = nextContentHeight
-        }
-        if let nextViewportHeight {
-            pendingViewportHeight = nextViewportHeight
-        }
-        if let nextBottomAnchorMaxY {
-            pendingBottomAnchorMaxY = nextBottomAnchorMaxY
-        }
-    }
-
-    mutating func applyPendingMetricUpdate(messageListBottomInset: CGFloat, threshold: CGFloat) -> ChatScrollMetricUpdateResult {
+    mutating func updateGeometry(
+        contentHeight nextContentHeight: CGFloat,
+        viewportHeight nextViewportHeight: CGFloat,
+        bottomAnchorMaxY nextBottomAnchorMaxY: CGFloat,
+        messageListBottomInset: CGFloat,
+        threshold: CGFloat
+    ) -> ChatScrollMetricUpdateResult {
         let wasPastComposerOverflowThreshold = metrics(
             messageListBottomInset: messageListBottomInset,
             threshold: threshold
@@ -144,32 +127,20 @@ struct ChatScrollState: Equatable, Sendable {
         var didUpdate = false
         var didUpdateScrollableGeometry = false
 
-        if let pendingContentHeight {
-            self.pendingContentHeight = nil
-            if abs(pendingContentHeight - contentHeight) > 0.5 {
-                contentHeight = pendingContentHeight
-                didUpdate = true
-                didUpdateScrollableGeometry = true
-            }
+        if abs(nextContentHeight - contentHeight) > 0.5 {
+            contentHeight = nextContentHeight
+            didUpdate = true
+            didUpdateScrollableGeometry = true
         }
-
-        if let pendingViewportHeight {
-            self.pendingViewportHeight = nil
-            if abs(pendingViewportHeight - viewportHeight) > 0.5 {
-                viewportHeight = pendingViewportHeight
-                didUpdate = true
-                didUpdateScrollableGeometry = true
-            }
+        if abs(nextViewportHeight - viewportHeight) > 0.5 {
+            viewportHeight = nextViewportHeight
+            didUpdate = true
+            didUpdateScrollableGeometry = true
         }
-
-        if let pendingBottomAnchorMaxY {
-            self.pendingBottomAnchorMaxY = nil
-            if abs(pendingBottomAnchorMaxY - bottomAnchorMaxY) > 0.5 {
-                bottomAnchorMaxY = pendingBottomAnchorMaxY
-                didUpdate = true
-            }
+        if abs(nextBottomAnchorMaxY - bottomAnchorMaxY) > 0.5 {
+            bottomAnchorMaxY = nextBottomAnchorMaxY
+            didUpdate = true
         }
-
         if didUpdateScrollableGeometry,
            hasActivatedComposerOverflowBottomAnchor,
            !metrics(messageListBottomInset: messageListBottomInset, threshold: threshold).shouldTriggerComposerOverflowScroll {
@@ -238,6 +209,59 @@ struct ChatScrollState: Equatable, Sendable {
 
         cancelScrollToBottomAfterSend()
         return true
+    }
+}
+
+struct ChatScrollInteractionState {
+    var pendingSearchScrollTarget: ChatSearchNavigationTarget?
+    var activeSearchHighlightMessageID: UUID?
+    var activeSearchHighlightTargetID: UUID?
+
+    func highlightQuery(
+        for messageID: UUID,
+        currentTarget: ChatSearchNavigationTarget?
+    ) -> String? {
+        ChatSearchScrollCoordinator.highlightQuery(
+            for: messageID,
+            target: currentTarget,
+            activeTargetID: activeSearchHighlightTargetID,
+            activeMessageID: activeSearchHighlightMessageID
+        )
+    }
+
+    func hasSearchInterruption(currentTarget: ChatSearchNavigationTarget?) -> Bool {
+        currentTarget != nil || pendingSearchScrollTarget != nil
+    }
+
+    mutating func scheduleSearchNavigationIfNeeded(
+        _ target: ChatSearchNavigationTarget?,
+        sessionID: UUID
+    ) -> Bool {
+        guard let target, target.sessionID == sessionID else {
+            clearNavigation()
+            return false
+        }
+
+        pendingSearchScrollTarget = target
+        activeSearchHighlightMessageID = target.messageID
+        activeSearchHighlightTargetID = target.id
+        return true
+    }
+
+    mutating func applySearchScrollDecision(_ decision: ChatSearchScrollDecision) {
+        activeSearchHighlightMessageID = decision.messageID
+        activeSearchHighlightTargetID = decision.targetID
+        pendingSearchScrollTarget = nil
+    }
+
+    mutating func clearNavigation() {
+        pendingSearchScrollTarget = nil
+        activeSearchHighlightMessageID = nil
+        activeSearchHighlightTargetID = nil
+    }
+
+    mutating func prepareScrollToBottomAfterSend() {
+        pendingSearchScrollTarget = nil
     }
 }
 

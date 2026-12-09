@@ -14,7 +14,6 @@ struct AnthropicStreamEvent: Decodable {
     let delta: AnthropicStreamDelta?
     let content_block: AnthropicStreamContentBlock?
     let message: AnthropicStreamMessage?
-    let usage: AnthropicStreamUsage?
     let error: AnthropicStreamErrorPayload?
 }
 
@@ -47,20 +46,9 @@ struct AnthropicStreamErrorPayload: Decodable {
     let message: String?
 }
 
-struct AnthropicStreamUsage: Decodable {
-    let output_tokens: Int?
-    let output_tokens_details: AnthropicStreamUsageDetails?
-}
-
-struct AnthropicStreamUsageDetails: Decodable {
-    let thinking_tokens: Int?
-    let reasoning_tokens: Int?
-}
-
 struct AnthropicStreamMessage: Decodable {
     let id: String?
     let stop_reason: String?
-    let usage: AnthropicStreamUsage?
 }
 
 struct AnthropicAssistantContentAccumulator {

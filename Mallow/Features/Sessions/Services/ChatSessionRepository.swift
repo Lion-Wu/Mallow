@@ -52,7 +52,6 @@ protocol ChatSessionRepository: ChatSessionPersisting {
 final class SwiftDataChatSessionRepository: ChatSessionRepository {
     private var context: ModelContext?
     private var lastSaveTime: [UUID: Date] = [:]
-    private var pendingSessionIDs: Set<UUID> = []
     private var pendingSessions: [UUID: ChatSession] = [:]
     private var pendingSaveTasks: [UUID: Task<Void, Never>] = [:]
     private let throttleInterval: TimeInterval
@@ -78,7 +77,6 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
     func detach() {
         pendingSaveTasks.values.forEach { $0.cancel() }
         pendingSaveTasks.removeAll()
-        pendingSessionIDs.removeAll()
         pendingSessions.removeAll()
         lastSaveTime.removeAll()
         context = nil
@@ -109,7 +107,6 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
 
     func delete(_ session: ChatSession) {
         guard let context = context else { return }
-        pendingSessionIDs.remove(session.id)
         pendingSessions.removeValue(forKey: session.id)
         deletedImageDigests.formUnion(session.messages.flatMap { $0.imageAttachments.map(\.digest) })
         context.delete(session)
@@ -133,7 +130,6 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
     func persist(session: ChatSession, reason: SessionPersistReason) -> Bool {
         guard context != nil else { return false }
         let now = Date()
-        pendingSessionIDs.insert(session.id)
         pendingSessions[session.id] = session
 
         switch reason {
@@ -191,38 +187,28 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
         notifyObserver: Bool = false
     ) throws -> Bool {
         guard let context else { return false }
-        let savedSessionIDs = pendingSessionIDs
+        let savedSessionIDs = Set(pendingSessions.keys)
+        func finishPendingSessions(recordingSaveTime: Bool) {
+            for sessionID in savedSessionIDs {
+                pendingSessions.removeValue(forKey: sessionID)?.markTransientMessageStatePersisted()
+                if recordingSaveTime { lastSaveTime[sessionID] = saveTime }
+                cancelPendingSaveTask(for: sessionID)
+            }
+            onSaveError(nil)
+        }
         do {
             for sessionID in savedSessionIDs {
                 try pendingSessions[sessionID]?.synchronizeTransientMessageStateForPersistence()
             }
             guard context.hasChanges else {
-                for sessionID in savedSessionIDs {
-                    pendingSessions[sessionID]?.markTransientMessageStatePersisted()
-                }
-                pendingSessionIDs.subtract(savedSessionIDs)
-                for sessionID in savedSessionIDs {
-                    pendingSessions.removeValue(forKey: sessionID)
-                }
-                cancelPendingSaveTasks(for: savedSessionIDs)
-                onSaveError(nil)
+                finishPendingSessions(recordingSaveTime: false)
                 return false
             }
 
             try ChatImageStore.persistPending(in: context)
             try context.save()
-            for sessionID in savedSessionIDs {
-                pendingSessions[sessionID]?.markTransientMessageStatePersisted()
-                lastSaveTime[sessionID] = saveTime
-            }
-            pendingSessionIDs.subtract(savedSessionIDs)
-            for sessionID in savedSessionIDs {
-                pendingSessions.removeValue(forKey: sessionID)
-            }
-            cancelPendingSaveTasks(for: savedSessionIDs)
-            onSaveError(nil)
-            let shouldNotifyObserver = notifyObserver || savedSessionIDs.count > 1
-            if shouldNotifyObserver, !savedSessionIDs.isEmpty {
+            finishPendingSessions(recordingSaveTime: true)
+            if (notifyObserver || savedSessionIDs.count > 1), !savedSessionIDs.isEmpty {
                 didPersistSessions?(savedSessionIDs)
             }
             if let configuration = context.container.configurations.first, !configuration.isStoredInMemoryOnly {
@@ -265,11 +251,5 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
     private func cancelPendingSaveTask(for sessionID: UUID) {
         pendingSaveTasks[sessionID]?.cancel()
         pendingSaveTasks[sessionID] = nil
-    }
-
-    private func cancelPendingSaveTasks(for sessionIDs: Set<UUID>) {
-        for sessionID in sessionIDs {
-            cancelPendingSaveTask(for: sessionID)
-        }
     }
 }

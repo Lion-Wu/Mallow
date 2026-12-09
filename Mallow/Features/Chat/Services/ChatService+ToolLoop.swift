@@ -10,31 +10,29 @@ import Foundation
 extension ChatService {
     func collectOpenAIToolCalls(from jsonData: Data, fallbackType: String?) {
         guard configurationProvider.toolUseSettings.isEnabled,
-              let object = try? JSONSerialization.jsonObject(with: jsonData),
-              let dictionary = object as? [String: Any] else {
+              let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
             return
         }
         if activeStreamRequest?.endpoint.style == .openAIChatCompletions,
            let chunk = try? decoder.decode(ChatCompletionChunk.self, from: jsonData) {
-            let details = chunk.choices?
-                .flatMap { $0.delta?.reasoning_details ?? [] } ?? []
-            openAIChatCompletionsReasoningDetails.append(contentsOf: details)
+            let details = chunk.choices?.flatMap { $0.delta?.reasoning_details ?? [] } ?? []
+            stream.openAIChatCompletionsReasoningDetails.append(contentsOf: details)
             for choice in chunk.choices ?? [] {
                 guard let delta = choice.delta else { continue }
                 if let reasoning = delta.reasoning?.text, !reasoning.isEmpty {
-                    openAIChatCompletionsReasoningText += reasoning
+                    stream.openAIChatCompletionsReasoningText += reasoning
                 } else if let reasoning = delta.reasoning_content, !reasoning.isEmpty {
-                    openAIChatCompletionsReasoningText += reasoning
+                    stream.openAIChatCompletionsReasoningText += reasoning
                 }
             }
         }
-        let calls = toolCallAccumulator.absorbOpenAICompatiblePayload(
+        let calls = stream.toolCallAccumulator.absorbOpenAICompatiblePayload(
             dictionary,
             fallbackType: fallbackType,
             provider: activeStreamRequest?.endpoint.provider
         )
         emitGeneratingToolActivities(
-            toolCallAccumulator.inProgressCalls(provider: activeStreamRequest?.endpoint.provider)
+            stream.toolCallAccumulator.inProgressCalls(provider: activeStreamRequest?.endpoint.provider)
         )
         appendPendingToolCalls(calls)
     }
@@ -42,8 +40,7 @@ extension ChatService {
     func collectOpenAIResponsesOutputItems(from jsonData: Data, fallbackType: String?) {
         guard let endpoint = activeStreamRequest?.endpoint,
               endpoint.style == .openAIResponses,
-              let object = try? JSONSerialization.jsonObject(with: jsonData),
-              let dictionary = object as? [String: Any] else {
+              let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
             return
         }
 
@@ -70,32 +67,29 @@ extension ChatService {
 
     func collectAnthropicToolCalls(from event: AnthropicStreamEvent) {
         guard configurationProvider.toolUseSettings.isEnabled else { return }
-        let calls = toolCallAccumulator.absorbAnthropicEvent(
+        let calls = stream.toolCallAccumulator.absorbAnthropicEvent(
             event,
             provider: activeStreamRequest?.endpoint.provider
         )
         emitGeneratingToolActivities(
-            toolCallAccumulator.inProgressCalls(provider: activeStreamRequest?.endpoint.provider)
+            stream.toolCallAccumulator.inProgressCalls(provider: activeStreamRequest?.endpoint.provider)
         )
         appendPendingToolCalls(calls)
     }
 
     func shouldRunToolLoopInsteadOfFinishing() -> Bool {
-        guard configurationProvider.toolUseSettings.isEnabled,
-              !pendingToolCalls.isEmpty,
-              activeToolLoopContext != nil else {
-            return false
-        }
-        return true
+        configurationProvider.toolUseSettings.isEnabled
+            && !stream.pendingToolCalls.isEmpty
+            && activeToolLoopContext != nil
     }
 
     func runPendingToolCallsAndContinue() {
         finishGenerationRound(outcome: "completed")
         guard let context = activeToolLoopContext else { return }
-        let calls = pendingToolCalls
-        pendingToolCalls.removeAll(keepingCapacity: true)
-        generatingToolActivities.removeAll(keepingCapacity: true)
-        toolCallAccumulator.reset()
+        let calls = stream.pendingToolCalls
+        stream.pendingToolCalls.removeAll(keepingCapacity: true)
+        stream.generatingToolActivities.removeAll(keepingCapacity: true)
+        stream.toolCallAccumulator.reset()
 
         guard !calls.isEmpty else {
             emitStreamFinishedOnce()
@@ -104,7 +98,7 @@ extension ChatService {
         stopWatchdog()
         activeStreamRequest?.task.cancel()
         activeStreamRequest = nil
-        isToolContinuationStarting = true
+        stream.isToolContinuationStarting = true
 
         cancelActiveToolExecution()
         let executionID = UUID()
@@ -168,26 +162,18 @@ extension ChatService {
             guard !Task.isCancelled,
                   await isCurrentRequestGenerationAsync(context.requestGeneration) else { return results }
             results.append(result)
-            let phase: ChatToolActivityPhase
-            switch result.status {
-            case .success:
-                phase = .succeeded
-            case .denied:
-                phase = .denied
-            case .unsupported:
-                phase = .unsupported
-            case .invalidArguments, .failed:
-                phase = .failed
+            let phase: ChatToolActivityPhase = switch result.status {
+            case .success: .succeeded
+            case .denied: .denied
+            case .unsupported: .unsupported
+            case .invalidArguments, .failed: .failed
             }
             emitToolActivity(.init(
                 id: call.callID,
                 toolName: call.name,
                 title: title,
                 phase: phase,
-                summary: context.toolRegistry.summary(
-                    for: call,
-                    resultSummary: result.summary
-                ),
+                summary: context.toolRegistry.summary(for: call, resultSummary: result.summary),
                 presentation: result.presentation,
                 modelRequestPayload: modelRequestPayload,
                 resultPayload: result.payload
@@ -204,11 +190,7 @@ extension ChatService {
         await drainToolCallbacksBeforeContinuation()
         await withCheckedContinuation { continuation in
             stateQueue.async { [weak self] in
-                guard let self else {
-                    continuation.resume()
-                    return
-                }
-                guard self.isCurrentRequestGeneration(context.requestGeneration) else {
+                guard let self, self.isCurrentRequestGeneration(context.requestGeneration) else {
                     continuation.resume()
                     return
                 }
@@ -216,8 +198,8 @@ extension ChatService {
                 var nextContext = context
                 nextContext.iteration += 1
                 nextContext.previousResponseID = self.configurationProvider.toolUseSettings.useProviderContinuationIDs(for: context.endpoint)
-                    ? Self.previousResponseIDForToolContinuation(
-                        providerResponseIDFromToolCallResponse: self.pendingResponseMetadata.providerResponseID,
+                    ? ChatToolResultMessageEncoder.previousResponseIDForToolContinuation(
+                        self.stream.pendingResponseMetadata.providerResponseID,
                         endpoint: context.endpoint,
                         settings: self.configurationProvider.toolUseSettings
                     )
@@ -234,10 +216,10 @@ extension ChatService {
                     calls: calls,
                     results: results,
                     previousResponseID: nextContext.previousResponseID,
-                    responsesOutputItems: self.openAIResponsesOutputItems,
-                    anthropicContentBlocks: self.anthropicAssistantContentAccumulator.contentBlocks,
-                    chatCompletionsReasoningDetails: self.openAIChatCompletionsReasoningDetails,
-                    chatCompletionsReasoning: self.openAIChatCompletionsReasoningText
+                    responsesOutputItems: self.stream.openAIResponsesOutputItems,
+                    anthropicContentBlocks: self.stream.anthropicAssistantContentAccumulator.contentBlocks,
+                    chatCompletionsReasoningDetails: self.stream.openAIChatCompletionsReasoningDetails,
+                    chatCompletionsReasoning: self.stream.openAIChatCompletionsReasoningText
                 )
                 nextContext.currentPayload = ChatToolLoopPayload(messages: nextPayload)
                 do {
@@ -253,7 +235,7 @@ extension ChatService {
                         thinkingCapability: self.configurationProvider.thinkingCapability,
                         thinkingOption: self.configurationProvider.thinkingOption
                     )
-                    self.resetStreamStateForToolContinuation()
+                    self.resetStreamState(mode: .toolContinuation)
                     self.emitToolContinuationProcessingActivity(for: calls)
                     self.activeToolLoopContext = nextContext
                     self.mergeResponseMetadata(ChatResponseMetadata(
@@ -273,9 +255,7 @@ extension ChatService {
 
     private func drainToolCallbacksBeforeContinuation() async {
         await withCheckedContinuation { continuation in
-            stateQueue.async {
-                continuation.resume()
-            }
+            stateQueue.async { continuation.resume() }
         }
         await MainActor.run {}
     }
@@ -306,52 +286,11 @@ extension ChatService {
         ))
     }
 
-    private func resetStreamStateForToolContinuation() {
-        // A tool continuation starts a new stream stage, but the completed stage's
-        // queued callbacks (notably its persisted function-call output) remain valid.
-        // Failed HTTP retries use the invalidating reset path instead.
-        beginStreamCallbackAttempt(invalidatingCurrentAttempt: false)
-        let shouldPreserveOpenAIThinking = newFormatActive &&
-            sentThinkOpen &&
-            !sentThinkClose
-        sawAnyAssistantToken = false
-        sawAnyPrimaryAssistantToken = false
-        lmStudioSawAnyReasoningToken = false
-        newFormatActive = shouldPreserveOpenAIThinking
-        sentThinkOpen = shouldPreserveOpenAIThinking
-        sentThinkClose = false
-        isInsideLegacyThinkTag = false
-        shouldTrimNextLegacyThinkLeadingNewline = false
-        legacyThinkTagBuffer = ""
-        streamFinishedEmitted = false
-        lastProcessedSSESequenceNumber = nil
-        reasoningDeltaItemIDs.removeAll(keepingCapacity: true)
-        outputTextDeltaItemIDs.removeAll(keepingCapacity: true)
-        openAIResponsesStreamItemState = .init()
-        anthropicStreamState = .init()
-        anthropicAssistantContentAccumulator.reset()
-        sseParser.reset()
-        updateLongWaitNotice(nil)
-        httpStatusCode = nil
-        errorResponseData.removeAll(keepingCapacity: true)
-        successResponseData.removeAll(keepingCapacity: true)
-        pendingLMStudioStreamErrorMessage = nil
-        pendingResponseMetadata = .empty
-        openAIResponsesOutputItems.removeAll(keepingCapacity: true)
-        openAIChatCompletionsReasoningDetails.removeAll(keepingCapacity: true)
-        openAIChatCompletionsReasoningText = ""
-        pendingToolCalls.removeAll(keepingCapacity: true)
-        toolCallAccumulator.reset()
-        resetPromptToolGate(preservingOpenThinking: promptToolKeepsThinkOpen)
-        endBackgroundExecutionForCurrentRequest()
-    }
-
     func appendPendingToolCalls(_ calls: [ChatToolCallEnvelope]) {
-        guard !calls.isEmpty else { return }
         for call in calls {
-            generatingToolActivities[call.callID] = nil
-            if !pendingToolCalls.contains(where: { $0.callID == call.callID }) {
-                pendingToolCalls.append(call)
+            stream.generatingToolActivities[call.callID] = nil
+            if !stream.pendingToolCalls.contains(where: { $0.callID == call.callID }) {
+                stream.pendingToolCalls.append(call)
             }
         }
     }
@@ -365,8 +304,8 @@ extension ChatService {
                 phase: .generating,
                 summary: activeStreamRequest?.toolRegistry.summary(for: call)
             )
-            guard generatingToolActivities[call.callID] != activity else { continue }
-            generatingToolActivities[call.callID] = activity
+            guard stream.generatingToolActivities[call.callID] != activity else { continue }
+            stream.generatingToolActivities[call.callID] = activity
             emitToolActivity(activity)
         }
     }
@@ -375,41 +314,30 @@ extension ChatService {
         Task { await toolAuthorizationCoordinator.resolve(requestID: requestID, allowed: allowed) }
     }
 
-    static func previousResponseIDForToolContinuation(
-        providerResponseIDFromToolCallResponse: String?,
-        endpoint: ChatAPIEndpointCandidate,
-        settings: ToolUseSettings
-    ) -> String? {
-        ChatToolResultMessageEncoder.previousResponseIDForToolContinuation(
-            providerResponseIDFromToolCallResponse,
-            endpoint: endpoint,
-            settings: settings
-        )
-    }
-
     private func appendOpenAIResponsesOutputItem(_ item: [String: Any]) {
         let type = ((item["type"] as? String) ?? "").lowercased()
         guard type == "reasoning" || type == "message" || type == "function_call" else { return }
         let key = openAIResponsesOutputItemKey(item)
-        guard !openAIResponsesOutputItems.contains(where: { openAIResponsesOutputItemKey($0) == key }) else {
+        guard !stream.openAIResponsesOutputItems.contains(where: { openAIResponsesOutputItemKey($0) == key }) else {
             return
         }
-        openAIResponsesOutputItems.append(item)
+        stream.openAIResponsesOutputItems.append(item)
     }
 
     private func replaceOpenAIResponsesOutputItems(with items: [[String: Any]]) {
-        openAIResponsesOutputItems.removeAll(keepingCapacity: true)
+        stream.openAIResponsesOutputItems.removeAll(keepingCapacity: true)
         items.forEach(appendOpenAIResponsesOutputItem)
     }
 
     func recordCurrentOpenAIResponsesOutputItemsIfNeeded() {
         guard activeStreamRequest?.endpoint.style == .openAIResponses else { return }
-        let previousCount = openAIResponsesConversationItems.count
-        for item in openAIResponsesOutputItems {
+        let previousCount = stream.openAIResponsesConversationItems.count
+        for item in stream.openAIResponsesOutputItems {
             appendOpenAIResponsesConversationItem(item)
         }
-        guard openAIResponsesConversationItems.count != previousCount else { return }
-        deliverOpenAIResponsesConversationItems(openAIResponsesConversationItems)
+        guard stream.openAIResponsesConversationItems.count != previousCount else { return }
+        let items = stream.openAIResponsesConversationItems
+        deliverOnMainIfValid { $0.onOpenAIResponsesConversationItems?(items) }
     }
 
     private func recordOpenAIResponsesToolExchangeIfNeeded(
@@ -434,7 +362,8 @@ extension ChatService {
                 "output": result.outputJSONString
             ])
         }
-        deliverOpenAIResponsesConversationItems(openAIResponsesConversationItems)
+        let items = stream.openAIResponsesConversationItems
+        deliverOnMainIfValid { $0.onOpenAIResponsesConversationItems?(items) }
     }
 
     private func appendOpenAIResponsesConversationItem(_ item: [String: Any]) {
@@ -443,13 +372,13 @@ extension ChatService {
             return
         }
         let key = openAIResponsesOutputItemKey(item)
-        guard !openAIResponsesConversationItems.contains(where: { value in
+        guard !stream.openAIResponsesConversationItems.contains(where: { value in
             guard let existing = value.jsonObject as? [String: Any] else { return false }
             return openAIResponsesOutputItemKey(existing) == key
         }) else {
             return
         }
-        openAIResponsesConversationItems.append(.normalized(item))
+        stream.openAIResponsesConversationItems.append(.normalized(item))
     }
 
     private func openAIResponsesOutputItemKey(_ item: [String: Any]) -> String {
@@ -467,5 +396,4 @@ extension ChatService {
         }
         return type
     }
-
 }

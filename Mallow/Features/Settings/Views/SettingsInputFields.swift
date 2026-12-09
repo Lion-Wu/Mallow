@@ -20,32 +20,20 @@ struct LabeledTextField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Group {
-        #if os(macOS)
-        LabeledContent(label) {
+        SettingsLabeledFieldContainer(label: label) {
+            #if os(macOS)
             TextField("", text: $text, prompt: Text(placeholder))
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: .infinity)
                 .focused($isFocused)
-        }
-        #else
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+            #else
             TextField(placeholder, text: $text)
                 .textInputAutocapitalization(.never)
                 .focused($isFocused)
-        }
-        #endif
+            #endif
         }
         .onSubmit(onCommit)
-        .onChange(of: isFocused) { wasFocused, isFocused in
-            if wasFocused && !isFocused {
-                onCommit()
-            }
-        }
-        .onDisappear(perform: onCommit)
+        .settingsCommitOnBlur(isFocused: $isFocused, onCommit: onCommit)
     }
 }
 
@@ -59,9 +47,8 @@ struct LabeledTextEditor: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Group {
-        #if os(macOS)
-        LabeledContent(label) {
+        SettingsLabeledFieldContainer(label: label) {
+            #if os(macOS)
             TextEditor(text: $text)
                 .font(.body)
                 .frame(minHeight: 120)
@@ -71,12 +58,7 @@ struct LabeledTextEditor: View {
                 )
                 .background(Color(NSColor.textBackgroundColor))
                 .focused($isFocused)
-        }
-        #else
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+            #else
             TextEditor(text: $text)
                 .frame(minHeight: 120)
                 .overlay(
@@ -93,15 +75,9 @@ struct LabeledTextEditor: View {
                     }
                 }
                 .focused($isFocused)
+            #endif
         }
-        #endif
-        }
-        .onChange(of: isFocused) { wasFocused, isFocused in
-            if wasFocused && !isFocused {
-                onCommit()
-            }
-        }
-        .onDisappear(perform: onCommit)
+        .settingsCommitOnBlur(isFocused: $isFocused, onCommit: onCommit)
     }
 }
 
@@ -115,31 +91,53 @@ struct LabeledSecureField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Group {
-        #if os(macOS)
-        LabeledContent(label) {
+        SettingsLabeledFieldContainer(label: label) {
+            #if os(macOS)
             SecureField("", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .privacySensitive()
                 .frame(maxWidth: .infinity)
                 .focused($isFocused)
+            #else
+            SecureField(placeholder, text: $text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .privacySensitive()
+                .focused($isFocused)
+            #endif
+        }
+        .onSubmit(onCommit)
+        .settingsCommitOnBlur(isFocused: $isFocused, onCommit: onCommit)
+    }
+}
+
+private struct SettingsLabeledFieldContainer<Content: View>: View {
+    let label: LocalizedStringKey
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(macOS)
+        LabeledContent(label) {
+            content()
         }
         #else
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(.subheadline)
                 .foregroundColor(.secondary)
-            SecureField(placeholder, text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .privacySensitive()
-                .focused($isFocused)
+            content()
         }
         #endif
-        }
-        .onSubmit(onCommit)
-        .onChange(of: isFocused) { wasFocused, isFocused in
-            if wasFocused && !isFocused {
+    }
+}
+
+private extension View {
+    func settingsCommitOnBlur(
+        isFocused: FocusState<Bool>.Binding,
+        onCommit: @escaping () -> Void
+    ) -> some View {
+        onChange(of: isFocused.wrappedValue) { wasFocused, nowFocused in
+            if wasFocused && !nowFocused {
                 onCommit()
             }
         }

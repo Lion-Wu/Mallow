@@ -42,90 +42,19 @@ enum EventKitReminderDateComponentsFactory {
     }
 }
 
+#if canImport(EventKit)
 struct EventKitCalendarTool: CalendarToolServing {
     func listEvents(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        #if canImport(EventKit)
-        let store = EKEventStore()
-        try await EventKitAuthorization.requestCalendarAccess(store: store)
+        try await queryEvents(arguments: arguments, includePresentation: false)
+    }
 
-        let calendar = Calendar.autoupdatingCurrent
-        let requestedRange = try arguments.temporalRange(defaultRange: .today, calendar: calendar)
-        guard let requestedRange, requestedRange.isValid else {
-            throw ChatToolError.invalidArguments(NSLocalizedString("TOOLS_CALENDAR_INVALID_RANGE", value: "Calendar range end must be after start.", comment: "Tool-use error"))
-        }
-        let cappedEndExclusive = min(calendar.date(byAdding: .day, value: 31, to: requestedRange.start) ?? requestedRange.end, requestedRange.end)
-        let rangeTruncated = requestedRange.end > cappedEndExclusive
-        let limit = try arguments.int("limit", default: 20, range: 1...50)
-        let calendarName = arguments.string("calendar_name")?.lowercased()
-        let keywords = try Self.keywords(from: arguments)
-
-        let calendars = store.calendars(for: .event).filter { calendar in
-            guard let calendarName else { return true }
-            return calendar.title.lowercased() == calendarName
-        }
-        if calendarName != nil && calendars.isEmpty {
-            var payload: [String: JSONValue] = [
-                "events": .array([]),
-                "count": .number(0),
-                "truncated": .bool(false),
-                "range_truncated": .bool(rangeTruncated),
-                "start": .string(Self.isoString(requestedRange.start)),
-                "end": .string(Self.isoString(cappedEndExclusive)),
-                "keywords": .array(keywords.map(JSONValue.string))
-            ]
-            payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
-            return ChatToolExecutionPayload(
-                payload: payload,
-                summary: String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Calendar events found: %d.", comment: "Tool summary"), 0)
-            )
-        }
-        let predicate = store.predicateForEvents(
-            withStart: requestedRange.start,
-            end: cappedEndExclusive,
-            calendars: calendars
-        )
-        let sortedEvents = store.events(matching: predicate)
-            .filter { Self.matches($0, keywords: keywords) }
-            .sorted { $0.startDate < $1.startDate }
-        let events = Array(sortedEvents.prefix(limit))
-
-        let rows: [JSONValue] = events.map { event in
-            .object([
-                "event_id": .string(event.eventIdentifier ?? ""),
-                "title": .string(event.title ?? ""),
-                "calendar": .string(event.calendar?.title ?? ""),
-                "start": .string(Self.isoString(event.startDate)),
-                "start_utc": .string(Self.utcIsoString(event.startDate)),
-                "end": .string(Self.isoString(event.endDate)),
-                "end_utc": .string(Self.utcIsoString(event.endDate)),
-                "is_all_day": .bool(event.isAllDay),
-                "location": .string(event.location ?? ""),
-                "notes": .string(event.notes ?? "")
-            ])
-        }
-        var payload: [String: JSONValue] = [
-            "events": .array(rows),
-            "count": .number(Double(rows.count)),
-            "truncated": .bool(sortedEvents.count > limit || rangeTruncated),
-            "range_truncated": .bool(rangeTruncated),
-            "start": .string(Self.isoString(requestedRange.start)),
-            "end": .string(Self.isoString(cappedEndExclusive)),
-            "keywords": .array(keywords.map(JSONValue.string))
-        ]
-        payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
-        return ChatToolExecutionPayload(
-            payload: payload,
-            summary: String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Calendar events found: %d.", comment: "Tool summary"), rows.count)
-        )
-        #else
-        throw ChatToolError.unsupported(NSLocalizedString("TOOLS_CALENDAR_UNSUPPORTED", value: "Calendar access is not available on this platform.", comment: "Tool-use error"))
-        #endif
+    func showEvents(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
+        try await queryEvents(arguments: arguments, includePresentation: true)
     }
 
     func createEvent(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        #if canImport(EventKit)
         let store = EKEventStore()
-        try await EventKitAuthorization.requestCalendarAccess(store: store)
+        try await EventKitHelper.requestAccess(for: .event, store: store)
 
         let title = try arguments.requiredString("title")
         let start = try arguments.requiredTemporalDate("start")
@@ -141,25 +70,24 @@ struct EventKitCalendarTool: CalendarToolServing {
         event.isAllDay = try arguments.bool("is_all_day")
         event.location = arguments.string("location")
         event.notes = arguments.string("notes")
-        event.calendar = try Self.calendar(
-            named: arguments.string("calendar_name"),
-            in: store
-        )
+        event.calendar = try EventKitHelper.resolveCalendar(named: arguments.string("calendar_name"), entityType: .event, in: store)
         try Task.checkCancellation()
         try store.save(event, span: .thisEvent, commit: true)
 
-        let payload: [String: JSONValue] = [
+        let startISO = EventKitHelper.localISO(event.startDate)
+        let endISO = EventKitHelper.localISO(event.endDate)
+        var payload: [String: JSONValue] = [
             "event_id": .string(event.eventIdentifier ?? ""),
             "title": .string(event.title ?? ""),
             "calendar": .string(event.calendar?.title ?? ""),
-            "start": .string(Self.isoString(event.startDate)),
-            "start_utc": .string(Self.utcIsoString(event.startDate)),
-            "end": .string(Self.isoString(event.endDate)),
-            "end_utc": .string(Self.utcIsoString(event.endDate)),
-            "timezone": .string(TimeZone.autoupdatingCurrent.identifier),
-            "timezone_offset": .string(ChatToolTimeFormatter.timeZoneOffsetString(for: event.startDate)),
+            "start": .string(startISO),
+            "start_utc": .string(EventKitHelper.utcISO(event.startDate)),
+            "end": .string(endISO),
+            "end_utc": .string(EventKitHelper.utcISO(event.endDate)),
             "is_all_day": .bool(event.isAllDay)
         ]
+        payload.merge(ChatToolTimeFormatter.timeZonePayloadFields(for: event.startDate)) { current, _ in current }
+
         return ChatToolExecutionPayload(
             payload: payload,
             summary: NSLocalizedString("TOOLS_CALENDAR_EVENT_CREATED", value: "Calendar event was created.", comment: "Tool summary"),
@@ -170,7 +98,7 @@ struct EventKitCalendarTool: CalendarToolServing {
                     ChatToolPresentationItem(
                         id: event.eventIdentifier ?? UUID().uuidString,
                         title: event.title ?? "",
-                        subtitle: "\(Self.isoString(event.startDate)) - \(Self.isoString(event.endDate))",
+                        subtitle: "\(startISO) - \(endISO)",
                         detail: event.location,
                         metadata: [
                             "calendar": event.calendar?.title ?? "",
@@ -182,15 +110,11 @@ struct EventKitCalendarTool: CalendarToolServing {
                 kind: .calendar
             )
         )
-        #else
-        throw ChatToolError.unsupported(NSLocalizedString("TOOLS_CALENDAR_UNSUPPORTED", value: "Calendar access is not available on this platform.", comment: "Tool-use error"))
-        #endif
     }
 
     func deleteEvent(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        #if canImport(EventKit)
         let store = EKEventStore()
-        try await EventKitAuthorization.requestCalendarAccess(store: store)
+        try await EventKitHelper.requestAccess(for: .event, store: store)
 
         let eventID = try arguments.requiredString("event_id")
         guard let event = store.event(withIdentifier: eventID) else {
@@ -203,263 +127,143 @@ struct EventKitCalendarTool: CalendarToolServing {
             "event_id": .string(event.eventIdentifier ?? eventID),
             "title": .string(event.title ?? ""),
             "calendar": .string(event.calendar?.title ?? ""),
-            "start": .string(Self.isoString(event.startDate)),
-            "end": .string(Self.isoString(event.endDate)),
+            "start": .string(EventKitHelper.localISO(event.startDate)),
+            "end": .string(EventKitHelper.localISO(event.endDate)),
             "deleted_future_events": .bool(deleteFutureEvents)
         ]
         try Task.checkCancellation()
-        try store.remove(
-            event,
-            span: deleteFutureEvents ? .futureEvents : .thisEvent,
-            commit: true
-        )
+        try store.remove(event, span: deleteFutureEvents ? .futureEvents : .thisEvent, commit: true)
         return ChatToolExecutionPayload(
             payload: payload,
             summary: NSLocalizedString("TOOLS_CALENDAR_EVENT_DELETED", value: "Calendar event was deleted.", comment: "Tool summary")
         )
-        #else
-        throw ChatToolError.unsupported(NSLocalizedString("TOOLS_CALENDAR_UNSUPPORTED", value: "Calendar access is not available on this platform.", comment: "Tool-use error"))
-        #endif
     }
 
-    func showEvents(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        var result = try await listEvents(arguments: arguments)
-        let items = Self.presentationItems(fromEventsPayload: result.payload)
-        result.presentation = ChatToolPresentation(
-            title: NSLocalizedString("TOOLS_CALENDAR_EVENTS", value: "Calendar Events", comment: "Tool presentation title"),
-            subtitle: result.summary,
-            items: items,
-            kind: .calendar
-        )
-        return result
-    }
+    private func queryEvents(
+        arguments: ChatToolArgumentReader,
+        includePresentation: Bool
+    ) async throws -> ChatToolExecutionPayload {
+        let store = EKEventStore()
+        try await EventKitHelper.requestAccess(for: .event, store: store)
 
-    #if canImport(EventKit)
-    private static func isoString(_ date: Date?) -> String {
-        guard let date else { return "" }
-        return ChatToolTimeFormatter.localISO8601String(from: date)
-    }
-
-    private static func utcIsoString(_ date: Date?) -> String {
-        guard let date else { return "" }
-        return ChatToolTimeFormatter.utcISO8601String(from: date)
-    }
-
-    private static func calendar(named name: String?, in store: EKEventStore) throws -> EKCalendar {
-        guard let name else {
-            guard let calendar = store.defaultCalendarForNewEvents else {
-                throw ChatToolError.failed(NSLocalizedString("TOOLS_CALENDAR_DEFAULT_UNAVAILABLE", value: "No default calendar is available.", comment: "Tool-use error"))
-            }
-            return calendar
+        let calendar = Calendar.autoupdatingCurrent
+        let requestedRange = try arguments.temporalRange(defaultRange: .today, calendar: calendar)
+        guard let requestedRange, requestedRange.isValid else {
+            throw ChatToolError.invalidArguments(NSLocalizedString("TOOLS_CALENDAR_INVALID_RANGE", value: "Calendar range end must be after start.", comment: "Tool-use error"))
         }
-        let lowercased = name.lowercased()
-        let calendars = store.calendars(for: .event)
-        let exactMatches = calendars.filter { $0.title.lowercased() == lowercased }
-        if exactMatches.count == 1, let calendar = exactMatches.first {
-            return calendar
-        }
-        if exactMatches.count > 1 {
-            throw ChatToolError.invalidArguments(
-                String(format: NSLocalizedString("TOOLS_CALENDAR_NAME_AMBIGUOUS", value: "Calendar name is ambiguous: %@", comment: "Tool-use error"), name)
-            )
-        }
-        throw ChatToolError.invalidArguments(
-            String(format: NSLocalizedString("TOOLS_CALENDAR_NOT_FOUND", value: "Calendar not found: %@", comment: "Tool-use error"), name)
-        )
-    }
+        let cappedEndExclusive = min(calendar.date(byAdding: .day, value: 31, to: requestedRange.start) ?? requestedRange.end, requestedRange.end)
+        let rangeTruncated = requestedRange.end > cappedEndExclusive
+        let limit = try arguments.int("limit", default: 20, range: 1...50)
+        let calendarName = arguments.string("calendar_name")?.lowercased()
+        let keywords = try EventKitHelper.keywords(from: arguments)
 
-    private static func keywords(from arguments: ChatToolArgumentReader) throws -> [String] {
-        let values = try arguments.stringArray("keywords")
-        var output: [String] = []
-        var seen = Set<String>()
-        for value in values {
-            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !normalized.isEmpty, !seen.contains(normalized) else { continue }
-            seen.insert(normalized)
-            output.append(normalized)
+        let calendars = store.calendars(for: .event).filter { cal in
+            calendarName.map { cal.title.lowercased() == $0 } ?? true
         }
-        return output
-    }
 
-    private static func matches(_ event: EKEvent, keywords: [String]) -> Bool {
-        guard !keywords.isEmpty else { return true }
-        let haystack = [
-            event.title,
-            event.location,
-            event.notes,
-            event.calendar?.title
+        let events: [EKEvent]
+        let truncated: Bool
+        if calendarName != nil && calendars.isEmpty {
+            events = []
+            truncated = false
+        } else {
+            let predicate = store.predicateForEvents(withStart: requestedRange.start, end: cappedEndExclusive, calendars: calendars)
+            let sorted = store.events(matching: predicate)
+                .filter { EventKitHelper.matches(fields: [$0.title, $0.location, $0.notes, $0.calendar?.title], keywords: keywords) }
+                .sorted { $0.startDate < $1.startDate }
+            events = Array(sorted.prefix(limit))
+            truncated = sorted.count > limit || rangeTruncated
+        }
+
+        let rows: [JSONValue] = events.map { event in
+            .object([
+                "event_id": .string(event.eventIdentifier ?? ""),
+                "title": .string(event.title ?? ""),
+                "calendar": .string(event.calendar?.title ?? ""),
+                "start": .string(EventKitHelper.localISO(event.startDate)),
+                "start_utc": .string(EventKitHelper.utcISO(event.startDate)),
+                "end": .string(EventKitHelper.localISO(event.endDate)),
+                "end_utc": .string(EventKitHelper.utcISO(event.endDate)),
+                "is_all_day": .bool(event.isAllDay),
+                "location": .string(event.location ?? ""),
+                "notes": .string(event.notes ?? "")
+            ])
+        }
+        var payload: [String: JSONValue] = [
+            "events": .array(rows),
+            "count": .number(Double(rows.count)),
+            "truncated": .bool(truncated),
+            "range_truncated": .bool(rangeTruncated),
+            "start": .string(EventKitHelper.localISO(requestedRange.start)),
+            "end": .string(EventKitHelper.localISO(cappedEndExclusive)),
+            "keywords": .array(keywords.map(JSONValue.string))
         ]
-        .compactMap { $0?.lowercased() }
-        .joined(separator: "\n")
-        return keywords.contains { haystack.contains($0) }
-    }
+        payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
 
-    private static func presentationItems(fromEventsPayload payload: [String: JSONValue]) -> [ChatToolPresentationItem] {
-        guard case let .array(events)? = payload["events"] else { return [] }
-        return events.enumerated().compactMap { index, value in
-            guard case let .object(event) = value else { return nil }
-            let title = event.stringValue("title") ?? NSLocalizedString("TOOLS_CALENDAR_UNTITLED_EVENT", value: "Untitled Event", comment: "Tool presentation fallback")
-            let start = event.stringValue("start") ?? ""
-            let end = event.stringValue("end") ?? ""
-            return ChatToolPresentationItem(
-                id: event.stringValue("event_id") ?? "\(index)-\(title)-\(start)",
-                title: title,
-                subtitle: "\(start) - \(end)",
-                detail: event.stringValue("location"),
-                metadata: [
-                    "calendar": event.stringValue("calendar") ?? "",
-                    "all_day": event.boolValue("is_all_day") ? "true" : "false",
-                    "notes": event.stringValue("notes") ?? ""
-                ]
-            )
-        }
+        let summary = String(format: NSLocalizedString("TOOLS_CALENDAR_FOUND_COUNT", value: "Calendar events found: %d.", comment: "Tool summary"), rows.count)
+        let presentation: ChatToolPresentation? = includePresentation ? ChatToolPresentation(
+            title: NSLocalizedString("TOOLS_CALENDAR_EVENTS", value: "Calendar Events", comment: "Tool presentation title"),
+            subtitle: summary,
+            items: events.enumerated().map { index, event in
+                let title = EventKitHelper.nonEmpty(event.title) ?? NSLocalizedString("TOOLS_CALENDAR_UNTITLED_EVENT", value: "Untitled Event", comment: "Tool presentation fallback")
+                let start = EventKitHelper.localISO(event.startDate)
+                let end = EventKitHelper.localISO(event.endDate)
+                return ChatToolPresentationItem(
+                    id: EventKitHelper.nonEmpty(event.eventIdentifier) ?? "\(index)-\(title)-\(start)",
+                    title: title,
+                    subtitle: "\(start) - \(end)",
+                    detail: EventKitHelper.nonEmpty(event.location),
+                    metadata: [
+                        "calendar": event.calendar?.title ?? "",
+                        "all_day": event.isAllDay ? "true" : "false",
+                        "notes": event.notes ?? ""
+                    ]
+                )
+            },
+            kind: .calendar
+        ) : nil
+
+        return ChatToolExecutionPayload(payload: payload, summary: summary, presentation: presentation)
     }
-    #endif
 }
 
 struct EventKitRemindersTool: RemindersToolServing {
     func listReminders(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        #if canImport(EventKit)
-        let store = EKEventStore()
-        try await EventKitAuthorization.requestReminderAccess(store: store)
+        try await queryReminders(arguments: arguments, includePresentation: false)
+    }
 
-        let status = arguments.string("status") ?? "incomplete"
-        guard ["incomplete", "completed", "all"].contains(status) else {
-            throw ChatToolError.invalidArguments(NSLocalizedString("TOOLS_REMINDERS_INVALID_STATUS", value: "status must be incomplete, completed, or all.", comment: "Tool-use error"))
-        }
-        let listName = arguments.string("list_name")?.lowercased()
-        let limit = try arguments.int("limit", default: 20, range: 1...50)
-        let calendar = Calendar.autoupdatingCurrent
-        let requestedRange = try arguments.temporalRange(defaultRange: nil, calendar: calendar)
-        if let requestedRange, !requestedRange.isValid {
-            throw ChatToolError.invalidArguments(NSLocalizedString("TOOLS_REMINDERS_INVALID_RANGE", value: "Reminder range end must be after start.", comment: "Tool-use error"))
-        }
-        let keywords = try Self.keywords(from: arguments)
-
-        let calendars = store.calendars(for: .reminder).filter { calendar in
-            guard let listName else { return true }
-            return calendar.title.lowercased() == listName
-        }
-        if listName != nil && calendars.isEmpty {
-            var payload: [String: JSONValue] = [
-                "reminders": .array([]),
-                "count": .number(0),
-                "truncated": .bool(false),
-                "start": .string(requestedRange.map { EventKitCalendarToolISO.isoString($0.start) } ?? ""),
-                "end": .string(requestedRange.map { EventKitCalendarToolISO.isoString($0.end) } ?? ""),
-                "keywords": .array(keywords.map(JSONValue.string))
-            ]
-            payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
-            return ChatToolExecutionPayload(
-                payload: payload,
-                summary: String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Reminders found: %d.", comment: "Tool summary"), 0)
-            )
-        }
-        let predicate = store.predicateForReminders(in: calendars)
-        let reminders: [EventKitReminderSnapshot] = await withCheckedContinuation { (continuation: CheckedContinuation<[EventKitReminderSnapshot], Never>) in
-            store.fetchReminders(matching: predicate) { reminders in
-                continuation.resume(returning: (reminders ?? []).map(EventKitReminderSnapshot.init(reminder:)))
-            }
-        }
-
-        let filteredReminders = reminders.filter { reminder in
-            let statusMatches: Bool
-            switch status {
-            case "completed":
-                statusMatches = reminder.isCompleted
-            case "all":
-                statusMatches = true
-            default:
-                statusMatches = !reminder.isCompleted
-            }
-
-            let due = reminder.dueDate
-            let startsAfter: Bool
-            if let requestedRange {
-                startsAfter = due.map { $0 >= requestedRange.start } ?? false
-            } else {
-                startsAfter = true
-            }
-
-            let endsBefore: Bool
-            if let requestedRange {
-                endsBefore = due.map { $0 < requestedRange.end } ?? false
-            } else {
-                endsBefore = true
-            }
-
-            return statusMatches && startsAfter && endsBefore && Self.matches(reminder, keywords: keywords)
-        }
-
-        let sortedReminders = filteredReminders.sorted { lhs, rhs in
-            (lhs.dueDate ?? .distantFuture) < (rhs.dueDate ?? .distantFuture)
-        }
-        let limitedReminders = Array(sortedReminders.prefix(limit))
-
-        let rows: [JSONValue] = limitedReminders.map { reminder in
-            .object([
-                "reminder_id": .string(reminder.identifier),
-                "title": .string(reminder.title ?? ""),
-                "list": .string(reminder.listTitle),
-                "is_completed": .bool(reminder.isCompleted),
-                "due": .string(reminder.dueDate.map(EventKitCalendarToolISO.isoString) ?? ""),
-                "due_utc": .string(reminder.dueDate.map(EventKitCalendarToolISO.utcIsoString) ?? ""),
-                "priority": .number(Double(reminder.priority)),
-                "notes": .string(reminder.notes ?? "")
-            ])
-        }
-        var payload: [String: JSONValue] = [
-            "reminders": .array(rows),
-            "count": .number(Double(rows.count)),
-            "truncated": .bool(sortedReminders.count > limit),
-            "start": .string(requestedRange.map { EventKitCalendarToolISO.isoString($0.start) } ?? ""),
-            "end": .string(requestedRange.map { EventKitCalendarToolISO.isoString($0.end) } ?? ""),
-            "keywords": .array(keywords.map(JSONValue.string))
-        ]
-        payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
-        return ChatToolExecutionPayload(
-            payload: payload,
-            summary: String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Reminders found: %d.", comment: "Tool summary"), rows.count)
-        )
-        #else
-        throw ChatToolError.unsupported(NSLocalizedString("TOOLS_REMINDERS_UNSUPPORTED", value: "Reminders access is not available on this platform.", comment: "Tool-use error"))
-        #endif
+    func showReminders(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
+        try await queryReminders(arguments: arguments, includePresentation: true)
     }
 
     func createReminder(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        #if canImport(EventKit)
         let store = EKEventStore()
-        try await EventKitAuthorization.requestReminderAccess(store: store)
+        try await EventKitHelper.requestAccess(for: .reminder, store: store)
 
         let reminder = EKReminder(eventStore: store)
         reminder.title = try arguments.requiredString("title")
         reminder.notes = arguments.string("notes")
         reminder.priority = try arguments.int("priority", default: 0, range: 0...9)
-        reminder.calendar = try Self.calendar(
-            named: arguments.string("list_name"),
-            in: store
-        )
+        reminder.calendar = try EventKitHelper.resolveCalendar(named: arguments.string("list_name"), entityType: .reminder, in: store)
         if let due = try arguments.temporalTimePoint("due") {
-            let dateComponents = EventKitReminderDateComponentsFactory.make(
-                date: due.date,
-                isDateOnly: due.isDateOnly
-            )
+            let dateComponents = EventKitReminderDateComponentsFactory.make(date: due.date, isDateOnly: due.isDateOnly)
             reminder.startDateComponents = dateComponents
             reminder.dueDateComponents = dateComponents
         }
         try Task.checkCancellation()
         try store.save(reminder, commit: true)
 
-        let payload: [String: JSONValue] = [
+        let dueDate = reminder.dueDateComponents?.date
+        var payload: [String: JSONValue] = [
             "reminder_id": .string(reminder.calendarItemIdentifier),
             "title": .string(reminder.title ?? ""),
             "list": .string(reminder.calendar.title),
-            "due": .string(reminder.dueDateComponents?.date.map(EventKitCalendarToolISO.isoString) ?? ""),
-            "due_utc": .string(reminder.dueDateComponents?.date.map(EventKitCalendarToolISO.utcIsoString) ?? ""),
-            "timezone": .string(TimeZone.autoupdatingCurrent.identifier),
-            "timezone_offset": .string(ChatToolTimeFormatter.timeZoneOffsetString(for: reminder.dueDateComponents?.date ?? Date())),
+            "due": .string(EventKitHelper.localISO(dueDate)),
+            "due_utc": .string(EventKitHelper.utcISO(dueDate)),
             "priority": .number(Double(reminder.priority))
         ]
+        payload.merge(ChatToolTimeFormatter.timeZonePayloadFields(for: dueDate ?? Date())) { current, _ in current }
+
         return ChatToolExecutionPayload(
             payload: payload,
             summary: NSLocalizedString("TOOLS_REMINDERS_CREATED", value: "Reminder was created.", comment: "Tool summary"),
@@ -470,7 +274,7 @@ struct EventKitRemindersTool: RemindersToolServing {
                     ChatToolPresentationItem(
                         id: reminder.calendarItemIdentifier,
                         title: reminder.title ?? "",
-                        subtitle: reminder.dueDateComponents?.date.map(EventKitCalendarToolISO.isoString),
+                        subtitle: dueDate.map { EventKitHelper.localISO($0) },
                         detail: reminder.notes,
                         metadata: [
                             "list": reminder.calendar.title,
@@ -482,15 +286,11 @@ struct EventKitRemindersTool: RemindersToolServing {
                 kind: .reminders
             )
         )
-        #else
-        throw ChatToolError.unsupported(NSLocalizedString("TOOLS_REMINDERS_UNSUPPORTED", value: "Reminders access is not available on this platform.", comment: "Tool-use error"))
-        #endif
     }
 
     func deleteReminder(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        #if canImport(EventKit)
         let store = EKEventStore()
-        try await EventKitAuthorization.requestReminderAccess(store: store)
+        try await EventKitHelper.requestAccess(for: .reminder, store: store)
 
         let reminderID = try arguments.requiredString("reminder_id")
         guard let reminder = store.calendarItem(withIdentifier: reminderID) as? EKReminder else {
@@ -498,12 +298,11 @@ struct EventKitRemindersTool: RemindersToolServing {
                 NSLocalizedString("TOOLS_REMINDERS_NOT_FOUND", value: "No reminder matches the supplied reminder_id.", comment: "Tool-use error")
             )
         }
-        let dueDate = reminder.dueDateComponents?.date
         let payload: [String: JSONValue] = [
             "reminder_id": .string(reminder.calendarItemIdentifier),
             "title": .string(reminder.title ?? ""),
             "list": .string(reminder.calendar.title),
-            "due": .string(dueDate.map(EventKitCalendarToolISO.isoString) ?? ""),
+            "due": .string(EventKitHelper.localISO(reminder.dueDateComponents?.date)),
             "is_completed": .bool(reminder.isCompleted)
         ]
         try Task.checkCancellation()
@@ -512,129 +311,180 @@ struct EventKitRemindersTool: RemindersToolServing {
             payload: payload,
             summary: NSLocalizedString("TOOLS_REMINDERS_DELETED", value: "Reminder was deleted.", comment: "Tool summary")
         )
-        #else
-        throw ChatToolError.unsupported(NSLocalizedString("TOOLS_REMINDERS_UNSUPPORTED", value: "Reminders access is not available on this platform.", comment: "Tool-use error"))
-        #endif
     }
 
-    func showReminders(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        var result = try await listReminders(arguments: arguments)
-        result.presentation = ChatToolPresentation(
-            title: NSLocalizedString("TOOLS_REMINDERS", value: "Reminders", comment: "Tool presentation title"),
-            subtitle: result.summary,
-            items: Self.presentationItems(fromRemindersPayload: result.payload),
-            kind: .reminders
-        )
-        return result
-    }
+    private func queryReminders(
+        arguments: ChatToolArgumentReader,
+        includePresentation: Bool
+    ) async throws -> ChatToolExecutionPayload {
+        let store = EKEventStore()
+        try await EventKitHelper.requestAccess(for: .reminder, store: store)
 
-    #if canImport(EventKit)
-    private static func calendar(named name: String?, in store: EKEventStore) throws -> EKCalendar {
-        guard let name else {
-            guard let calendar = store.defaultCalendarForNewReminders() else {
-                throw ChatToolError.failed(NSLocalizedString("TOOLS_REMINDERS_DEFAULT_LIST_UNAVAILABLE", value: "No default reminder list is available.", comment: "Tool-use error"))
+        let status = arguments.string("status") ?? "incomplete"
+        guard ["incomplete", "completed", "all"].contains(status) else {
+            throw ChatToolError.invalidArguments(NSLocalizedString("TOOLS_REMINDERS_INVALID_STATUS", value: "status must be incomplete, completed, or all.", comment: "Tool-use error"))
+        }
+        let listName = arguments.string("list_name")?.lowercased()
+        let limit = try arguments.int("limit", default: 20, range: 1...50)
+        let requestedRange = try arguments.temporalRange(defaultRange: nil, calendar: .autoupdatingCurrent)
+        if let requestedRange, !requestedRange.isValid {
+            throw ChatToolError.invalidArguments(NSLocalizedString("TOOLS_REMINDERS_INVALID_RANGE", value: "Reminder range end must be after start.", comment: "Tool-use error"))
+        }
+        let keywords = try EventKitHelper.keywords(from: arguments)
+
+        let calendars = store.calendars(for: .reminder).filter { cal in
+            listName.map { cal.title.lowercased() == $0 } ?? true
+        }
+
+        let limitedReminders: [EventKitReminderSnapshot]
+        let truncated: Bool
+        if listName != nil && calendars.isEmpty {
+            limitedReminders = []
+            truncated = false
+        } else {
+            let predicate = store.predicateForReminders(in: calendars)
+            let fetched: [EventKitReminderSnapshot] = await withCheckedContinuation { continuation in
+                store.fetchReminders(matching: predicate) { reminders in
+                    continuation.resume(returning: (reminders ?? []).map(EventKitReminderSnapshot.init(reminder:)))
+                }
             }
-            return calendar
+            let sorted = fetched
+                .filter { reminder in
+                    let statusMatches = status == "all" || (status == "completed" ? reminder.isCompleted : !reminder.isCompleted)
+                    let rangeMatches = requestedRange.map { range in
+                        reminder.dueDate.map { $0 >= range.start && $0 < range.end } ?? false
+                    } ?? true
+                    return statusMatches && rangeMatches && EventKitHelper.matches(fields: [reminder.title, reminder.notes, reminder.listTitle], keywords: keywords)
+                }
+                .sorted { ($0.dueDate ?? .distantFuture) < ($1.dueDate ?? .distantFuture) }
+            limitedReminders = Array(sorted.prefix(limit))
+            truncated = sorted.count > limit
+        }
+
+        let rows: [JSONValue] = limitedReminders.map { reminder in
+            .object([
+                "reminder_id": .string(reminder.identifier),
+                "title": .string(reminder.title ?? ""),
+                "list": .string(reminder.listTitle),
+                "is_completed": .bool(reminder.isCompleted),
+                "due": .string(EventKitHelper.localISO(reminder.dueDate)),
+                "due_utc": .string(EventKitHelper.utcISO(reminder.dueDate)),
+                "priority": .number(Double(reminder.priority)),
+                "notes": .string(reminder.notes ?? "")
+            ])
+        }
+        var payload: [String: JSONValue] = [
+            "reminders": .array(rows),
+            "count": .number(Double(rows.count)),
+            "truncated": .bool(truncated),
+            "start": .string(EventKitHelper.localISO(requestedRange?.start)),
+            "end": .string(EventKitHelper.localISO(requestedRange?.end)),
+            "keywords": .array(keywords.map(JSONValue.string))
+        ]
+        payload.merge(ChatToolTimeFormatter.timeZonePayloadFields()) { current, _ in current }
+
+        let summary = String(format: NSLocalizedString("TOOLS_REMINDERS_FOUND_COUNT", value: "Reminders found: %d.", comment: "Tool summary"), rows.count)
+        let presentation: ChatToolPresentation? = includePresentation ? ChatToolPresentation(
+            title: NSLocalizedString("TOOLS_REMINDERS", value: "Reminders", comment: "Tool presentation title"),
+            subtitle: summary,
+            items: limitedReminders.enumerated().map { index, reminder in
+                let title = EventKitHelper.nonEmpty(reminder.title) ?? NSLocalizedString("TOOLS_REMINDERS_UNTITLED", value: "Untitled Reminder", comment: "Tool presentation fallback")
+                let due = EventKitHelper.localISO(reminder.dueDate)
+                return ChatToolPresentationItem(
+                    id: EventKitHelper.nonEmpty(reminder.identifier) ?? "\(index)-\(title)-\(due)",
+                    title: title,
+                    subtitle: due.isEmpty ? nil : due,
+                    detail: EventKitHelper.nonEmpty(reminder.notes),
+                    metadata: [
+                        "list": reminder.listTitle,
+                        "priority": "\(reminder.priority)",
+                        "completed": reminder.isCompleted ? "true" : "false"
+                    ]
+                )
+            },
+            kind: .reminders
+        ) : nil
+
+        return ChatToolExecutionPayload(payload: payload, summary: summary, presentation: presentation)
+    }
+}
+
+private enum EventKitHelper {
+    static func requestAccess(for entityType: EKEntityType, store: EKEventStore) async throws {
+        let granted: Bool
+        let deniedMessage: String
+        switch entityType {
+        case .event:
+            granted = try await store.requestFullAccessToEvents()
+            deniedMessage = NSLocalizedString("TOOLS_CALENDAR_PERMISSION_DENIED", value: "Calendar permission was denied.", comment: "Tool-use error")
+        case .reminder:
+            granted = try await store.requestFullAccessToReminders()
+            deniedMessage = NSLocalizedString("TOOLS_REMINDERS_PERMISSION_DENIED", value: "Reminders permission was denied.", comment: "Tool-use error")
+        @unknown default:
+            granted = false
+            deniedMessage = NSLocalizedString("TOOLS_CALENDAR_PERMISSION_DENIED", value: "Calendar permission was denied.", comment: "Tool-use error")
+        }
+        guard granted else { throw ChatToolError.denied(deniedMessage) }
+    }
+
+    static func resolveCalendar(named name: String?, entityType: EKEntityType, in store: EKEventStore) throws -> EKCalendar {
+        let isEvent = entityType == .event
+        guard let name else {
+            let defaultCalendar = isEvent ? store.defaultCalendarForNewEvents : store.defaultCalendarForNewReminders()
+            guard let defaultCalendar else {
+                let message = isEvent
+                    ? NSLocalizedString("TOOLS_CALENDAR_DEFAULT_UNAVAILABLE", value: "No default calendar is available.", comment: "Tool-use error")
+                    : NSLocalizedString("TOOLS_REMINDERS_DEFAULT_LIST_UNAVAILABLE", value: "No default reminder list is available.", comment: "Tool-use error")
+                throw ChatToolError.failed(message)
+            }
+            return defaultCalendar
         }
         let lowercased = name.lowercased()
-        let calendars = store.calendars(for: .reminder)
-        let exactMatches = calendars.filter { $0.title.lowercased() == lowercased }
+        let exactMatches = store.calendars(for: entityType).filter { $0.title.lowercased() == lowercased }
         if exactMatches.count == 1, let calendar = exactMatches.first {
             return calendar
         }
         if exactMatches.count > 1 {
-            throw ChatToolError.invalidArguments(
-                String(format: NSLocalizedString("TOOLS_REMINDERS_LIST_AMBIGUOUS", value: "Reminder list name is ambiguous: %@", comment: "Tool-use error"), name)
-            )
+            let format = isEvent
+                ? NSLocalizedString("TOOLS_CALENDAR_NAME_AMBIGUOUS", value: "Calendar name is ambiguous: %@", comment: "Tool-use error")
+                : NSLocalizedString("TOOLS_REMINDERS_LIST_AMBIGUOUS", value: "Reminder list name is ambiguous: %@", comment: "Tool-use error")
+            throw ChatToolError.invalidArguments(String(format: format, name))
         }
-        throw ChatToolError.invalidArguments(
-            String(format: NSLocalizedString("TOOLS_REMINDERS_LIST_NOT_FOUND", value: "Reminder list not found: %@", comment: "Tool-use error"), name)
-        )
+        let format = isEvent
+            ? NSLocalizedString("TOOLS_CALENDAR_NOT_FOUND", value: "Calendar not found: %@", comment: "Tool-use error")
+            : NSLocalizedString("TOOLS_REMINDERS_LIST_NOT_FOUND", value: "Reminder list not found: %@", comment: "Tool-use error")
+        throw ChatToolError.invalidArguments(String(format: format, name))
     }
 
-    private static func keywords(from arguments: ChatToolArgumentReader) throws -> [String] {
-        let values = try arguments.stringArray("keywords")
+    static func keywords(from arguments: ChatToolArgumentReader) throws -> [String] {
         var output: [String] = []
         var seen = Set<String>()
-        for value in values {
-            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !normalized.isEmpty, !seen.contains(normalized) else { continue }
-            seen.insert(normalized)
-            output.append(normalized)
+        for value in try arguments.stringArray("keywords") {
+            let normalized = value.lowercased()
+            if seen.insert(normalized).inserted {
+                output.append(normalized)
+            }
         }
         return output
     }
 
-    private static func matches(_ reminder: EventKitReminderSnapshot, keywords: [String]) -> Bool {
+    static func matches(fields: [String?], keywords: [String]) -> Bool {
         guard !keywords.isEmpty else { return true }
-        let haystack = [
-            reminder.title,
-            reminder.notes,
-            reminder.listTitle
-        ]
-        .compactMap { $0?.lowercased() }
-        .joined(separator: "\n")
+        let haystack = fields.compactMap { $0?.lowercased() }.joined(separator: "\n")
         return keywords.contains { haystack.contains($0) }
     }
 
-    private static func presentationItems(fromRemindersPayload payload: [String: JSONValue]) -> [ChatToolPresentationItem] {
-        guard case let .array(reminders)? = payload["reminders"] else { return [] }
-        return reminders.enumerated().compactMap { index, value in
-            guard case let .object(reminder) = value else { return nil }
-            let title = reminder.stringValue("title") ?? NSLocalizedString("TOOLS_REMINDERS_UNTITLED", value: "Untitled Reminder", comment: "Tool presentation fallback")
-            return ChatToolPresentationItem(
-                id: reminder.stringValue("reminder_id") ?? "\(index)-\(title)-\(reminder.stringValue("due") ?? "")",
-                title: title,
-                subtitle: reminder.stringValue("due"),
-                detail: reminder.stringValue("notes"),
-                metadata: [
-                    "list": reminder.stringValue("list") ?? "",
-                    "priority": "\(Int(reminder.numberValue("priority") ?? 0))",
-                    "completed": reminder.boolValue("is_completed") ? "true" : "false"
-                ]
-            )
-        }
+    static func localISO(_ date: Date?) -> String {
+        date.map { ChatToolTimeFormatter.localISO8601String(from: $0) } ?? ""
     }
-    #endif
-}
 
-private extension Dictionary where Key == String, Value == JSONValue {
-    func stringValue(_ key: String) -> String? {
-        guard case let .string(value)? = self[key], !value.isEmpty else { return nil }
+    static func utcISO(_ date: Date?) -> String {
+        date.map(ChatToolTimeFormatter.utcISO8601String) ?? ""
+    }
+
+    static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
         return value
-    }
-
-    func boolValue(_ key: String) -> Bool {
-        guard case let .bool(value)? = self[key] else { return false }
-        return value
-    }
-
-    func numberValue(_ key: String) -> Double? {
-        guard case let .number(value)? = self[key] else { return nil }
-        return value
-    }
-}
-
-#if canImport(EventKit)
-private enum EventKitAuthorization {
-    static func requestCalendarAccess(store: EKEventStore) async throws {
-        let granted = try await store.requestFullAccessToEvents()
-        guard granted else { throw ChatToolError.denied(NSLocalizedString("TOOLS_CALENDAR_PERMISSION_DENIED", value: "Calendar permission was denied.", comment: "Tool-use error")) }
-    }
-
-    static func requestReminderAccess(store: EKEventStore) async throws {
-        let granted = try await store.requestFullAccessToReminders()
-        guard granted else { throw ChatToolError.denied(NSLocalizedString("TOOLS_REMINDERS_PERMISSION_DENIED", value: "Reminders permission was denied.", comment: "Tool-use error")) }
-    }
-}
-
-private enum EventKitCalendarToolISO {
-    static func isoString(_ date: Date) -> String {
-        ChatToolTimeFormatter.localISO8601String(from: date)
-    }
-
-    static func utcIsoString(_ date: Date) -> String {
-        ChatToolTimeFormatter.utcISO8601String(from: date)
     }
 }
 
@@ -656,5 +506,27 @@ private struct EventKitReminderSnapshot: Sendable {
         priority = reminder.priority
         notes = reminder.notes
     }
+}
+#else
+struct EventKitCalendarTool: CalendarToolServing {
+    private static var unsupportedError: ChatToolError {
+        .unsupported(NSLocalizedString("TOOLS_CALENDAR_UNSUPPORTED", value: "Calendar access is not available on this platform.", comment: "Tool-use error"))
+    }
+
+    func listEvents(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+    func createEvent(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+    func deleteEvent(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+    func showEvents(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+}
+
+struct EventKitRemindersTool: RemindersToolServing {
+    private static var unsupportedError: ChatToolError {
+        .unsupported(NSLocalizedString("TOOLS_REMINDERS_UNSUPPORTED", value: "Reminders access is not available on this platform.", comment: "Tool-use error"))
+    }
+
+    func listReminders(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+    func createReminder(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+    func deleteReminder(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
+    func showReminders(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw Self.unsupportedError }
 }
 #endif

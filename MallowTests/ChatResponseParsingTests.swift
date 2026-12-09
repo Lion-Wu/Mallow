@@ -79,7 +79,18 @@ final class ChatResponseParsingTests: XCTestCase {
         XCTAssertEqual(result.text, "buffered answer")
         XCTAssertNil(result.errorMessage)
         XCTAssertEqual(result.metadata.providerResponseID, "resp_buffered")
-        XCTAssertEqual(result.metadata.outputTokenCount, 12)
-        XCTAssertEqual(result.metadata.reasoningOutputTokenCount, 2)
+
+        var round = ChatGenerationRound(
+            id: UUID(),
+            requestStyle: .openAIChatCompletions,
+            requestedModel: "gpt-test",
+            requestURL: "https://api.openai.com/v1/chat/completions",
+            startedAt: Date(),
+            previousResponseID: nil
+        )
+        let dictionary = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        round.absorb(dictionary)
+        XCTAssertEqual(round.outputTokens, 12)
+        XCTAssertEqual(round.reasoningTokens, 2)
     }
 }

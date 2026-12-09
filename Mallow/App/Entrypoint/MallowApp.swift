@@ -26,14 +26,12 @@ struct MallowApp: App {
                 appEnvironment?.start(with: container)
             }
         }
-        appEnvironment.settingsManager.onPersistentStoreReadFailure = { [weak startupCoordinator, weak appEnvironment] error in
+        let handleStoreReadFailure: (Error) -> Void = { [weak startupCoordinator, weak appEnvironment] error in
             appEnvironment?.quiescePersistentStore()
             startupCoordinator?.reportPersistentStoreReadFailure(error)
         }
-        appEnvironment.chatSessionsViewModel.onPersistentStoreReadFailure = { [weak startupCoordinator, weak appEnvironment] error in
-            appEnvironment?.quiescePersistentStore()
-            startupCoordinator?.reportPersistentStoreReadFailure(error)
-        }
+        appEnvironment.settingsManager.onPersistentStoreReadFailure = handleStoreReadFailure
+        appEnvironment.chatSessionsViewModel.onPersistentStoreReadFailure = handleStoreReadFailure
         startupCoordinator.onWillClearAllAppData = { [weak appEnvironment, weak onboardingCoordinator] in
             onboardingCoordinator?.requireConsent()
             appEnvironment?.prepareForClearingAllAppData()
@@ -48,20 +46,10 @@ struct MallowApp: App {
 
     var body: some Scene {
         WindowGroup {
-            StartupDataGateView(
-                coordinator: startupCoordinator,
-                loadingContent: {
-                    StartupLoadingView(title: "COMMON_LOADING")
-                },
-                readyContent: { container in
-                    if onboardingCoordinator.hasAccepted {
-                        mainContent
-                            .modelContainer(container)
-                    } else {
-                        onboardingContent(container: container)
-                    }
-                }
-            )
+            startupGate(loadingTitle: "COMMON_LOADING") { container in
+                mainContent
+                    .modelContainer(container)
+            }
         }
         #if os(visionOS)
         .defaultSize(width: 1400, height: 900)
@@ -81,23 +69,13 @@ struct MallowApp: App {
         .defaultPosition(.center)
 
         Settings {
-            StartupDataGateView(
-                coordinator: startupCoordinator,
-                loadingContent: {
-                    StartupLoadingView(title: "SETTINGS_LOADING")
-                },
-                readyContent: { container in
-                    if onboardingCoordinator.hasAccepted {
-                        SettingsView(settingsManager: appEnvironment.settingsManager)
-                            .environmentObject(appEnvironment)
-                            .environmentObject(startupCoordinator)
-                            .environmentObject(appEnvironment.errorCenter)
-                            .modelContainer(container)
-                    } else {
-                        onboardingContent(container: container)
-                    }
-                }
-            )
+            startupGate(loadingTitle: "SETTINGS_LOADING") { container in
+                SettingsView(settingsManager: appEnvironment.settingsManager)
+                    .environmentObject(appEnvironment)
+                    .environmentObject(startupCoordinator)
+                    .environmentObject(appEnvironment.errorCenter)
+                    .modelContainer(container)
+            }
         }
         .commands {
             AppMenuCommands(appEnvironment.chatSessionsViewModel, isAppAccessAllowed: onboardingCoordinator.hasAccepted)
@@ -105,10 +83,25 @@ struct MallowApp: App {
         #endif
     }
 
-    private func onboardingContent(container: ModelContainer) -> some View {
-        AppOnboardingView(coordinator: onboardingCoordinator) {
-            appEnvironment.start(with: container)
-        }
+    private func startupGate<Content: View>(
+        loadingTitle: LocalizedStringKey,
+        @ViewBuilder readyContent: @escaping (ModelContainer) -> Content
+    ) -> some View {
+        StartupDataGateView(
+            coordinator: startupCoordinator,
+            loadingContent: {
+                StartupLoadingView(title: loadingTitle)
+            },
+            readyContent: { container in
+                if onboardingCoordinator.hasAccepted {
+                    readyContent(container)
+                } else {
+                    AppOnboardingView(coordinator: onboardingCoordinator) {
+                        appEnvironment.start(with: container)
+                    }
+                }
+            }
+        )
     }
 
     private var mainContent: some View {

@@ -8,6 +8,10 @@
 import Foundation
 
 struct ChatModelCapabilityStore: Equatable {
+    static let manualThinkingOptions: [ModelThinkingOption] = [
+        .off, .on, .minimal, .low, .medium, .high, .xhigh, .max, .ultra
+    ]
+
     private(set) var imageInputSupport: [String: Bool]
     private(set) var imageInputOverrides: [String: Bool]
     private(set) var thinkingCapabilities: [String: ModelThinkingCapability]
@@ -75,47 +79,30 @@ struct ChatModelCapabilityStore: Equatable {
         return "\(endpointKey)|\(trimmedModel)"
     }
 
-    private static func decodeDictionary<Value: Decodable>(_ json: String?) -> [String: Value] {
-        guard let json, let data = json.data(using: .utf8) else { return [:] }
-        return (try? JSONDecoder().decode([String: Value].self, from: data)) ?? [:]
-    }
-
     static func decodeImageInputOverrides(from json: String?) -> [String: Bool] {
         decodeDictionary(json)
     }
 
+    static func preferenceKey(apiBaseURL: String, requestStyle: ChatRequestStyle?, modelIdentifier: String) -> String? {
+        guard let requestStyle,
+              let key = scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelIdentifier) else { return nil }
+        return "\(requestStyle.rawValue)|\(key)"
+    }
+
     mutating func updateImageInputSupport(_ supportByModel: [String: Bool], for apiBaseURL: String) {
-        guard let prefix = Self.scopedPrefix(for: apiBaseURL) else { return }
-
-        imageInputSupport.keys
-            .filter { $0.hasPrefix(prefix) }
-            .forEach { imageInputSupport.removeValue(forKey: $0) }
-
-        for (modelID, supportsImageInput) in supportByModel {
-            guard let key = Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelID) else { continue }
-            imageInputSupport[key] = supportsImageInput
-        }
+        replaceScopedEntries(in: &imageInputSupport, with: supportByModel, for: apiBaseURL)
     }
 
     mutating func updateThinkingCapabilities(
         _ capabilitiesByModel: [String: ModelThinkingCapability],
         for apiBaseURL: String
     ) {
-        guard let prefix = Self.scopedPrefix(for: apiBaseURL) else { return }
-
-        thinkingCapabilities.keys
-            .filter { $0.hasPrefix(prefix) }
-            .forEach { thinkingCapabilities.removeValue(forKey: $0) }
-
-        for (modelID, capability) in capabilitiesByModel {
-            guard let key = Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelID) else { continue }
-            thinkingCapabilities[key] = capability
-        }
+        replaceScopedEntries(in: &thinkingCapabilities, with: capabilitiesByModel, for: apiBaseURL)
     }
 
     mutating func noteDetectedProvider(_ provider: ChatProvider, for apiBaseURL: String) {
-        guard provider != .unknown else { return }
-        guard let key = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL) else { return }
+        guard provider != .unknown,
+              let key = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL) else { return }
         detectedProviderHints[key] = provider
     }
 
@@ -125,24 +112,16 @@ struct ChatModelCapabilityStore: Equatable {
     }
 
     func detectedProvider(for apiBaseURL: String) -> ChatProvider? {
-        guard let key = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL) else { return nil }
-        return detectedProviderHints[key]
+        ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL).flatMap { detectedProviderHints[$0] }
     }
 
     func detectedRequestStyle(for apiBaseURL: String) -> ChatRequestStyle? {
-        guard let key = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL) else { return nil }
-        return detectedRequestStyleHints[key]
-    }
-
-    static func preferenceKey(apiBaseURL: String, requestStyle: ChatRequestStyle?, modelIdentifier: String) -> String? {
-        guard let requestStyle,
-              let key = scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelIdentifier) else { return nil }
-        return "\(requestStyle.rawValue)|\(key)"
+        ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL).flatMap { detectedRequestStyleHints[$0] }
     }
 
     func imageInputManualOverride(for modelIdentifier: String, apiBaseURL: String, requestStyle: ChatRequestStyle?) -> Bool? {
-        guard let key = Self.preferenceKey(apiBaseURL: apiBaseURL, requestStyle: requestStyle, modelIdentifier: modelIdentifier) else { return nil }
-        return imageInputOverrides[key]
+        Self.preferenceKey(apiBaseURL: apiBaseURL, requestStyle: requestStyle, modelIdentifier: modelIdentifier)
+            .flatMap { imageInputOverrides[$0] }
     }
 
     mutating func setImageInputManualOverride(_ enabled: Bool?, for modelIdentifier: String, apiBaseURL: String, requestStyle: ChatRequestStyle?) {
@@ -161,13 +140,13 @@ struct ChatModelCapabilityStore: Equatable {
     }
 
     func reportedThinkingCapability(for modelIdentifier: String, apiBaseURL: String) -> ModelThinkingCapability? {
-        guard let key = Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelIdentifier) else { return nil }
-        return thinkingCapabilities[key]
+        Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelIdentifier)
+            .flatMap { thinkingCapabilities[$0] }
     }
 
     func manualThinkingOptions(for modelIdentifier: String, apiBaseURL: String, requestStyle: ChatRequestStyle?) -> [ModelThinkingOption]? {
-        guard let key = Self.preferenceKey(apiBaseURL: apiBaseURL, requestStyle: requestStyle, modelIdentifier: modelIdentifier) else { return nil }
-        return thinkingOptionOverrides[key]
+        Self.preferenceKey(apiBaseURL: apiBaseURL, requestStyle: requestStyle, modelIdentifier: modelIdentifier)
+            .flatMap { thinkingOptionOverrides[$0] }
     }
 
     mutating func setManualThinkingOptions(_ options: [ModelThinkingOption], for modelIdentifier: String, apiBaseURL: String, requestStyle: ChatRequestStyle?) {
@@ -180,7 +159,7 @@ struct ChatModelCapabilityStore: Equatable {
         if reported?.hasKnownOptions == true { return reported }
         guard let requestStyle,
               let options = manualThinkingOptions(for: modelIdentifier, apiBaseURL: apiBaseURL, requestStyle: requestStyle) else { return reported }
-        return ModelCapabilityResolver.applyingManualThinkingOptions(options, to: reported, style: requestStyle)
+        return Self.applyingManualThinkingOptions(options, to: reported, style: requestStyle)
     }
 
     func selectedThinkingOption(
@@ -202,20 +181,62 @@ struct ChatModelCapabilityStore: Equatable {
         requestStyle: ChatRequestStyle?,
         capability: ModelThinkingCapability
     ) {
-        guard let key = Self.preferenceKey(apiBaseURL: apiBaseURL, requestStyle: requestStyle, modelIdentifier: modelIdentifier) else {
+        guard let key = Self.preferenceKey(apiBaseURL: apiBaseURL, requestStyle: requestStyle, modelIdentifier: modelIdentifier),
+              let normalized = capability.normalizedSelection(option) else {
             return
         }
-        guard let normalized = capability.normalizedSelection(option) else { return }
         thinkingPreferences[key] = normalized
     }
 
     private func explicitImageInputSupport(for modelIdentifier: String, apiBaseURL: String) -> Bool? {
-        guard let key = Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelIdentifier) else { return nil }
-        return imageInputSupport[key]
+        Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelIdentifier)
+            .flatMap { imageInputSupport[$0] }
     }
 
-    private static func scopedPrefix(for apiBaseURL: String) -> String? {
-        guard let endpointKey = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL) else { return nil }
-        return "\(endpointKey)|"
+    private func replaceScopedEntries<Value>(
+        in dictionary: inout [String: Value],
+        with valuesByModel: [String: Value],
+        for apiBaseURL: String
+    ) {
+        guard let endpointKey = ChatAPIEndpointResolver.normalizedAPIBaseKey(apiBaseURL) else { return }
+        let prefix = "\(endpointKey)|"
+        for key in dictionary.keys where key.hasPrefix(prefix) {
+            dictionary.removeValue(forKey: key)
+        }
+        for (modelID, value) in valuesByModel {
+            guard let key = Self.scopedKey(apiBaseURL: apiBaseURL, modelIdentifier: modelID) else { continue }
+            dictionary[key] = value
+        }
+    }
+
+    private static func decodeDictionary<Value: Decodable>(_ json: String?) -> [String: Value] {
+        guard let json, let data = json.data(using: .utf8) else { return [:] }
+        return (try? JSONDecoder().decode([String: Value].self, from: data)) ?? [:]
+    }
+
+    private static func applyingManualThinkingOptions(
+        _ options: [ModelThinkingOption],
+        to reported: ModelThinkingCapability?,
+        style: ChatRequestStyle
+    ) -> ModelThinkingCapability {
+        var capability = reported ?? ModelThinkingCapability(options: [], hasKnownOptions: false)
+        let selectedOptions = options.filter {
+            manualThinkingOptions.contains($0) && (capability.allowsDisabling != false || !$0.isDisabled)
+        }
+        capability.options = [.serverDefault] + selectedOptions
+        capability.hasKnownOptions = true
+        if style == .anthropicMessages {
+            let reportedModes = reported?.anthropicThinkingModes ?? []
+            let usesAdaptiveOn = reportedModes.contains("adaptive") && !reportedModes.contains("enabled")
+            capability.anthropicThinkingModes = ["disabled", "enabled", "adaptive"].filter { mode in
+                switch mode {
+                case "disabled": selectedOptions.contains(.off)
+                case "enabled": selectedOptions.contains(.on) && !usesAdaptiveOn
+                default: selectedOptions.contains(where: \.isEffortLevel) || (selectedOptions.contains(.on) && usesAdaptiveOn)
+                }
+            }
+            capability.anthropicEfforts = capability.options.filter(\.isEffortLevel)
+        }
+        return capability
     }
 }

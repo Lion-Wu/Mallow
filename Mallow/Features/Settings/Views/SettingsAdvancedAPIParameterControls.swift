@@ -7,6 +7,37 @@
 
 import SwiftUI
 
+enum SettingsAdvancedAPIParameterProfile: String, CaseIterable, Identifiable {
+    case openAIResponses
+    case openAIChat
+    case anthropic
+    case lmStudioREST
+
+    var id: String { rawValue }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .openAIResponses:
+            LocalizedStringResource("API_FORMAT_OPENAI_RESPONSES", defaultValue: "OpenAI Responses")
+        case .openAIChat:
+            LocalizedStringResource("API_FORMAT_OPENAI_CHAT_COMPLETIONS", defaultValue: "OpenAI Chat Completions")
+        case .anthropic:
+            LocalizedStringResource("API_FORMAT_ANTHROPIC_MESSAGES", defaultValue: "Anthropic Messages")
+        case .lmStudioREST:
+            LocalizedStringResource("API_FORMAT_LM_STUDIO_REST_V1", defaultValue: "LM Studio REST v1")
+        }
+    }
+
+    init(requestStyle: ChatRequestStyle) {
+        switch requestStyle {
+        case .anthropicMessages: self = .anthropic
+        case .lmStudioRESTV1: self = .lmStudioREST
+        case .openAIResponses: self = .openAIResponses
+        case .openAIChatCompletions: self = .openAIChat
+        }
+    }
+}
+
 struct SettingsAdvancedAPIParameterControls: View {
     @ObservedObject var viewModel: SettingsViewModel
     let profile: SettingsAdvancedAPIParameterProfile
@@ -106,13 +137,11 @@ struct SettingsAdvancedAPISamplingControls: View {
     @Binding var sampling: APIAdvancedSamplingSettings
     var includeTopK = false
     var includeMinP = false
-    var includeTopA = false
     var includePenalties = true
     var includeRepetitionPenalty = false
     var repetitionPenaltyTitle: LocalizedStringKey = "SETTINGS_PARAMETER_REPETITION_PENALTY"
     var includeSeed = true
     var includeJSONMode = true
-    var includeStructuredOutputs = false
     var includeLogprobs = true
 
     var body: some View {
@@ -138,13 +167,6 @@ struct SettingsAdvancedAPISamplingControls: View {
                 title: "SETTINGS_PARAMETER_MIN_P",
                 enabled: $sampling.minPEnabled,
                 value: $sampling.minP
-            )
-        }
-        if includeTopA {
-            SettingsAdvancedAPIDoubleToggleField(
-                title: "SETTINGS_PARAMETER_TOP_A",
-                enabled: $sampling.topAEnabled,
-                value: $sampling.topA
             )
         }
         if includePenalties {
@@ -177,12 +199,6 @@ struct SettingsAdvancedAPISamplingControls: View {
             SettingsAdvancedAPIBooleanToggleField(
                 title: "SETTINGS_JSON_MODE",
                 isOn: $sampling.jsonModeEnabled
-            )
-        }
-        if includeStructuredOutputs {
-            SettingsAdvancedAPIBooleanToggleField(
-                title: "SETTINGS_PARAMETER_STRUCTURED_OUTPUTS",
-                isOn: $sampling.structuredOutputsEnabled
             )
         }
         if includeLogprobs {

@@ -237,18 +237,13 @@ struct IncrementalTextSegmenter {
         durationIndex: SpeechTextSegmentation.DurationIndex,
         minimumDuration: Double
     ) -> String.Index? {
-        var best: (index: String.Index, score: Double)?
-
-        for boundary in boundaries where boundary > text.startIndex && boundary < text.endIndex {
-            let duration = durationIndex.estimatedSeconds(from: text.startIndex, to: boundary)
-            if duration > profile.maximumSeconds { break }
-            guard duration >= minimumDuration else { continue }
-            let score = abs(duration - profile.preferredSeconds)
-            if best == nil || score < best!.score {
-                best = (boundary, score)
-            }
-        }
-        return best?.index
+        durationIndex.bestBoundary(
+            in: boundaries.lazy.filter { $0 > text.startIndex && $0 < text.endIndex },
+            from: text.startIndex,
+            minimumDuration: minimumDuration,
+            preferredDuration: profile.preferredSeconds,
+            maximumDuration: profile.maximumSeconds
+        )
     }
 
     private mutating func emitPrefix(endingAt boundary: String.Index) -> String? {

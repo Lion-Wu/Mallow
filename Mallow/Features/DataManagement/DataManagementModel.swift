@@ -114,9 +114,7 @@ final class DataManagementModel: ObservableObject {
 
     func finishExport(source: DataPreparedExport.Source, error: Error? = nil) {
         if preparedExport?.source == source { preparedExport = nil }
-        if let error, (error as? CocoaError)?.code != .userCancelled {
-            errorMessage = error.localizedDescription
-        }
+        if let error { errorMessage = error.localizedDescription }
     }
 
     func importBackup(_ url: URL, environment: AppEnvironment, commitEdits: @escaping () -> Void) {
@@ -145,23 +143,21 @@ final class DataManagementModel: ObservableObject {
         guard let reviewed = preview else { return }
         run(.mergeImport, message: String(localized: "DATA_CHECKING_CHANGES", defaultValue: "Checking for Changes...")) {
             commitEdits()
-            try environment.validateDataImportAvailability()
-            guard try await environment.validatedDataImportSource(reviewed.original) != nil else {
-                let current = try await self.readCurrentData(environment: environment)
-                self.preview = try await Self.background { try DataBackupMerge.preview(current: current, incoming: reviewed.incoming) }
-                throw DataBackupError.dataChanged
+            @MainActor func requireUnchangedSource() async throws -> AppEnvironment.DataManagementReadVersion {
+                try environment.validateDataImportAvailability()
+                guard let version = try await environment.validatedDataImportSource(reviewed.original) else {
+                    let current = try await self.readCurrentData(environment: environment)
+                    self.preview = try await Self.background { try DataBackupMerge.preview(current: current, incoming: reviewed.incoming) }
+                    throw DataBackupError.dataChanged
+                }
+                return version
             }
+            _ = try await requireUnchangedSource()
             self.progress?.message = String(localized: "DATA_MERGING", defaultValue: "Merging Data...")
-            let worker = Task.detached(priority: .userInitiated) { try reviewed.merged.prepareStore() }
-            let plan = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            let plan = try await Self.background { try reviewed.merged.prepareStore() }
             defer { plan.discardInBackground() }
             try Task.checkCancellation()
-            try environment.validateDataImportAvailability()
-            guard let version = try await environment.validatedDataImportSource(reviewed.original) else {
-                let latest = try await self.readCurrentData(environment: environment)
-                self.preview = try await Self.background { try DataBackupMerge.preview(current: latest, incoming: reviewed.incoming) }
-                throw DataBackupError.dataChanged
-            }
+            let version = try await requireUnchangedSource()
             let changedCredentials = reviewed.merged.credentials.filter { !reviewed.original.snapshot.credentials.contains($0) }
             try await coordinator.installImportedStore(plan, credentials: changedCredentials) {
                 try environment.requireCurrentDataImportSource(version, reviewed: reviewed.original)
@@ -249,8 +245,6 @@ final class DataManagementModel: ObservableObject {
         }
     }
 
-    func cancel() { operation?.cancel() }
-
     private func readStoredData(environment: AppEnvironment, includeCatalog: Bool = false, includeThumbnails: Bool = false, includeCleanupReport: Bool = false) async throws {
         let catalog = includeCatalog || self.catalog != nil
         let thumbnails = includeThumbnails || attachmentThumbnails != nil
@@ -291,6 +285,22 @@ final class DataManagementModel: ObservableObject {
             catch is CancellationError { }
             catch { self.errorMessage = error.localizedDescription }
         }
+    }
+
+    static func loadVerifiedPreview<T: Sendable>(
+        environment: AppEnvironment,
+        expectedRevision: SHA256.Digest?,
+        load: @escaping @Sendable (DataPreviewSnapshot) throws -> T
+    ) async throws -> T {
+        let snapshot = DataPreviewSnapshot(try await environment.stageDataManagementRead())
+        let result = try await background {
+            guard try AppDataBackup.sourceRevision(at: snapshot.storeURL) == expectedRevision else {
+                throw DataBackupError.dataChanged
+            }
+            return try load(snapshot)
+        }
+        try Task.checkCancellation()
+        return result
     }
 
     static func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

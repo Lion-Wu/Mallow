@@ -9,21 +9,10 @@ import Foundation
 
 // MARK: - Configuration
 
-/// Provides chat API configuration without tying the service to a global singleton.
-protocol ChatServiceConfiguring {
-    var apiBaseURL: String { get }
-    var modelIdentifier: String { get }
-    var apiKey: String { get }
-    var providerHint: ChatProvider? { get }
-    var requestStyleHint: ChatRequestStyle? { get }
-    var thinkingCapability: ModelThinkingCapability? { get }
-    var thinkingOption: ModelThinkingOption? { get }
-    var apiAdvancedSettings: APIAdvancedSettings { get }
-    var toolUseSettings: ToolUseSettings { get }
-}
+typealias ChatServiceConfiguring = ChatServiceConfiguration
 
 /// Lightweight snapshot of chat configuration to avoid actor-hopping from main-actor singletons.
-struct ChatServiceConfiguration: ChatServiceConfiguring, Equatable, Sendable {
+struct ChatServiceConfiguration: Equatable, Sendable {
     let apiBaseURL: String
     let modelIdentifier: String
     let apiKey: String

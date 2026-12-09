@@ -14,41 +14,9 @@ extension GlobalAudioManager {
     // MARK: - Entry (Full-text mode)
 
     func startProcessing(text: String) {
-        let configuration = makeTTSConfiguration(isRealtime: false)
-        isRealtimeMode = false
-        realtimeFinalized = false
-        realtimeRequestQueue.removeAll()
-
-        resetPlayer(releasingAudioSession: false)
+        guard let configuration = beginPlaybackSession(isRealtime: false) else { return }
         let generationID = currentGenerationID
-        currentTTSConfiguration = configuration
-        isShowingAudioPlayer = true
-        isLoading = true
-        isPlaybackRequested = true
-        isAudioPlaying = false
-        currentTime = 0
-
-        textSegments = []
-        audioChunks = []
-        audioMotionTimelines = []
-        chunkDurations = []
-        totalDuration = 0
-        currentChunkIndex = 0
-        currentPlayingIndex = 0
-        refreshPlaybackLoadState()
-
-        guard let configuration else {
-            isLoading = false
-            isPlaybackRequested = false
-            isAudioPlaying = false
-            refreshPlaybackLoadState()
-            deactivateSystemPlaybackSession()
-            surfaceTTSIssue(invalidTTSConfigurationMessage())
-            return
-        }
-
         let activation = activateSystemPlaybackSession()
-
         let streamingEnabled = configuration.usesStreamingSegments
         let worker = segmentationWorker
 
@@ -77,39 +45,7 @@ extension GlobalAudioManager {
 
     /// Starts a realtime voice stream. Segments are appended later via `appendRealtimeSegment`.
     func startRealtimeStream() {
-        let configuration = makeTTSConfiguration(isRealtime: true)
-        isRealtimeMode = true
-        realtimeFinalized = false
-        realtimeRequestQueue.removeAll()
-
-        resetPlayer(releasingAudioSession: false)
-        currentTTSConfiguration = configuration
-        isShowingAudioPlayer = true
-        isLoading = true
-        isPlaybackRequested = true
-        isAudioPlaying = false
-        currentTime = 0
-
-        textSegments = []
-        audioChunks = []
-        audioMotionTimelines = []
-        chunkDurations = []
-        totalDuration = 0
-
-        currentChunkIndex = 0
-        currentPlayingIndex = 0
-        refreshPlaybackLoadState()
-
-        guard configuration != nil else {
-            isLoading = false
-            isPlaybackRequested = false
-            isAudioPlaying = false
-            refreshPlaybackLoadState()
-            deactivateSystemPlaybackSession()
-            surfaceTTSIssue(invalidTTSConfigurationMessage())
-            return
-        }
-
+        guard beginPlaybackSession(isRealtime: true) != nil else { return }
         let generationID = currentGenerationID
         let activation = activateSystemPlaybackSession()
         playbackStartupTask = Task { [weak self] in
@@ -121,6 +57,27 @@ extension GlobalAudioManager {
             self.processRealtimeQueueIfNeeded()
             self.concludeRealtimeIfIdle()
         }
+    }
+
+    private func beginPlaybackSession(isRealtime: Bool) -> TTSSynthesisConfiguration? {
+        let configuration = makeTTSConfiguration(isRealtime: isRealtime)
+        isRealtimeMode = isRealtime
+        realtimeFinalized = false
+        resetPlayer(releasingAudioSession: false)
+        currentTTSConfiguration = configuration
+        isShowingAudioPlayer = true
+
+        guard let configuration else {
+            refreshPlaybackLoadState()
+            deactivateSystemPlaybackSession()
+            surfaceTTSIssue(invalidTTSConfigurationMessage())
+            return nil
+        }
+
+        isLoading = true
+        isPlaybackRequested = true
+        refreshPlaybackLoadState()
+        return configuration
     }
 
     /// Appends a segment to be converted to speech. Realtime mode enqueues the work, while
@@ -168,10 +125,7 @@ extension GlobalAudioManager {
             if currentPlayingIndex < audioChunks.count {
                 playAudioChunk(at: currentPlayingIndex, fromTime: currentTime, shouldPlay: true)
             } else {
-                isBuffering = true
-                startStallWatchdog()
-                isAudioPlaying = false
-                if isRealtimeMode { isLoading = true }
+                enterBufferingState(playbackRequested: true, stopTimer: false)
             }
         } else {
             isPlaybackRequested = false
@@ -198,12 +152,7 @@ extension GlobalAudioManager {
         let maxKnown = max(totalDuration, startTime(forSegment: chunkDurations.count))
         guard maxKnown > 0.0005 else { return }
 
-        var newT = time
-        if maxKnown > 0 {
-            newT = max(0, min(time, maxKnown))
-        } else {
-            newT = max(0, time)
-        }
+        let newT = max(0, min(time, maxKnown))
         cancelPlaybackPreparation()
         currentTime = newT
 
@@ -221,17 +170,12 @@ extension GlobalAudioManager {
             currentPlayingIndex = target
         }
 
-        if let chunkOpt = audioChunks[safe: target], let _ = chunkOpt {
+        if audioChunk(at: target) != nil {
             playAudioChunk(at: target, fromTime: newT, shouldPlay: shouldPlay)
         } else {
-            isBuffering = shouldPlay
             isSeeking = true
             seekTime = newT
-            stopAudioTimer()
-            startStallWatchdog()
-            isPlaybackRequested = shouldPlay
-            if shouldPlay { isAudioPlaying = false }
-            if isRealtimeMode { isLoading = shouldPlay }
+            enterBufferingState(playbackRequested: shouldPlay, updateAudioPlaying: shouldPlay)
             if target < textSegments.count {
                 if isRealtimeMode {
                     enqueueRealtimeIndex(target)
@@ -248,14 +192,10 @@ extension GlobalAudioManager {
 
     func closeAudioPlayer() {
         resetPlayer()
-        isPlaybackRequested = false
-        isAudioPlaying = false
         isShowingAudioPlayer = false
         isLoading = false
-        outputAudioLevels = .silent
         isRealtimeMode = false
         realtimeFinalized = false
-        realtimeRequestQueue.removeAll()
     }
 
     func resetPlayer(releasingAudioSession: Bool = true) {
@@ -270,10 +210,10 @@ extension GlobalAudioManager {
         activeAppleSpeechSessions.values.forEach { $0.cancel() }
         activeAppleSpeechSessions.removeAll()
         inFlightIndexes.removeAll()
-        realtimeRequestQueue.removeAll()
+        pendingRealtimeIndexes.removeAll()
         ttsRetryTasks.values.forEach { $0.cancel() }
         ttsRetryTasks.removeAll()
-        applyTTSAutoRetryPublishedState(ttsRetryState.reset())
+        resetTTSAutoRetryState()
         playbackNoticeDismissTask?.cancel()
         playbackNoticeDismissTask = nil
         playbackNoticeMessage = nil

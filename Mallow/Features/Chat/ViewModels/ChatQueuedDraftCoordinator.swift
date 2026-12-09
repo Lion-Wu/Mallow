@@ -12,12 +12,8 @@ struct ChatQueuedDraftUnsupportedImagePolicy: Equatable {
     let activeBranchContainsImageInputs: Bool
 
     func shouldWarn(about draft: QueuedChatDraft) -> Bool {
-        guard !draft.isEmpty else { return false }
-        guard !supportsImageInputs else { return false }
-        if !draft.imageAttachments.isEmpty {
-            return true
-        }
-        return activeBranchContainsImageInputs
+        guard !draft.isEmpty, !supportsImageInputs else { return false }
+        return !draft.imageAttachments.isEmpty || activeBranchContainsImageInputs
     }
 }
 
@@ -35,26 +31,25 @@ enum ChatQueuedDraftAutostartDecision: Equatable {
 }
 
 struct ChatQueuedDraftCoordinator {
+    private struct EditState {
+        let draft: QueuedChatDraft
+        let previousDraftID: UUID?
+        let nextDraftID: UUID?
+    }
+
     private(set) var drafts: [QueuedChatDraft] = []
     private(set) var pendingUnsupportedImageDraftID: UUID?
+    private var editState: EditState?
 
-    private var editor = QueuedDraftEditCoordinator()
-
-    var hasDrafts: Bool {
-        !drafts.isEmpty
-    }
-
-    var isEditing: Bool {
-        editor.isEditing
-    }
+    var hasDrafts: Bool { !drafts.isEmpty }
+    var isEditing: Bool { editState != nil }
 
     func draft(id: UUID) -> QueuedChatDraft? {
         drafts.first { $0.id == id }
     }
 
     func canSendAsTextOnly(id: UUID) -> Bool {
-        guard let draft = draft(id: id) else { return false }
-        return !draft.trimmedText.isEmpty
+        draft(id: id).map { !$0.trimmedText.isEmpty } ?? false
     }
 
     mutating func requestUnsupportedImageConfirmation(
@@ -73,7 +68,13 @@ struct ChatQueuedDraftCoordinator {
     }
 
     mutating func enqueue(_ draft: QueuedChatDraft) {
-        if !editor.commitEditedDraft(draft, into: &drafts) {
+        if let editState {
+            var updated = draft
+            updated.id = editState.draft.id
+            updated.createdAt = editState.draft.createdAt
+            insert(updated, previousDraftID: editState.previousDraftID, nextDraftID: editState.nextDraftID)
+            self.editState = nil
+        } else {
             drafts.append(draft)
         }
     }
@@ -84,7 +85,11 @@ struct ChatQueuedDraftCoordinator {
     }
 
     mutating func beginEditing(id: UUID) -> QueuedChatDraft? {
-        guard let draft = editor.beginEditing(id: id, in: &drafts) else { return nil }
+        guard let index = drafts.firstIndex(where: { $0.id == id }) else { return nil }
+        let previousDraftID = index > 0 ? drafts[index - 1].id : nil
+        let nextDraftID = index < drafts.count - 1 ? drafts[index + 1].id : nil
+        let draft = drafts.remove(at: index)
+        editState = EditState(draft: draft, previousDraftID: previousDraftID, nextDraftID: nextDraftID)
         clearPendingUnsupportedImageConfirmation(matching: id)
         return draft
     }
@@ -99,12 +104,10 @@ struct ChatQueuedDraftCoordinator {
         policy: ChatQueuedDraftUnsupportedImagePolicy
     ) -> ChatQueuedDraftSendDecision {
         guard let draft = draft(id: id) else { return .missingDraft }
-
         if policy.shouldWarn(about: draft) && !ignoringUnsupportedImageInputs {
             pendingUnsupportedImageDraftID = id
             return .needsUnsupportedImageConfirmation(id)
         }
-
         pendingUnsupportedImageDraftID = nil
         return .send(draft)
     }
@@ -136,11 +139,24 @@ struct ChatQueuedDraftCoordinator {
     }
 
     mutating func restoreEditedDraft() -> Bool {
-        editor.restoreEditedDraft(into: &drafts)
+        guard let editState else { return false }
+        insert(editState.draft, previousDraftID: editState.previousDraftID, nextDraftID: editState.nextDraftID)
+        self.editState = nil
+        return true
     }
 
     mutating func clearEditing() {
-        editor.clear()
+        editState = nil
+    }
+
+    private mutating func insert(_ draft: QueuedChatDraft, previousDraftID: UUID?, nextDraftID: UUID?) {
+        if let nextDraftID, let index = drafts.firstIndex(where: { $0.id == nextDraftID }) {
+            drafts.insert(draft, at: index)
+        } else if let previousDraftID, let index = drafts.firstIndex(where: { $0.id == previousDraftID }) {
+            drafts.insert(draft, at: min(index + 1, drafts.count))
+        } else {
+            drafts.append(draft)
+        }
     }
 
     private mutating func clearPendingUnsupportedImageConfirmation(matching id: UUID) {

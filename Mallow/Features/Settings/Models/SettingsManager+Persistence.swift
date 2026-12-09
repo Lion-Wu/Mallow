@@ -55,10 +55,7 @@ extension SettingsManager {
     func prepareForClearingAllAppData() {
         modelCatalogController.cancel()
         presetApplyController.reset()
-        pendingDeveloperModeEnabled = nil
-        pendingHapticFeedbackEnabled = nil
-        pendingAPIAdvancedSettings = nil
-        pendingToolUseSettings = nil
+        pendingPreferences = PendingStoredPreferences()
         readyChatModelCatalog = nil
         chatModelCatalogState = .empty
         clearSettingsWriteFailure()
@@ -96,7 +93,6 @@ extension SettingsManager {
         selectedPresetID = loadedState.selectedPresetID
         selectedNormalSystemPromptPresetID = loadedState.selectedNormalSystemPromptPresetID
         selectedVoiceSystemPromptPresetID = loadedState.selectedVoiceSystemPromptPresetID
-
         chatModelCapabilityStore = loadedState.modelCapabilities
     }
 
@@ -120,7 +116,11 @@ extension SettingsManager {
         let next = ModelSettings(modelId: modelId, language: language, autoSplit: autoSplit)
         guard next != modelSettings else { return }
         modelSettings = next
-        saveModelSettings()
+        persistEntityUpdate("save model settings") { e in
+            e.modelId = next.modelId
+            e.language = next.language
+            e.autoSplit = next.autoSplit
+        }
     }
 
     func updateVoiceSettings(
@@ -137,27 +137,32 @@ extension SettingsManager {
         )
         guard next != voiceSettings else { return }
         voiceSettings = next
-        saveVoiceSettings()
+        persistEntityUpdate("save voice settings") { e in
+            e.enableStreaming = next.enableStreaming
+            e.ttsProviderRawValue = next.provider.rawValue
+            e.appleSpeechVoiceIdentifier = next.appleSpeechVoiceIdentifier
+            e.personalVoiceIdentifier = next.personalVoiceIdentifier
+        }
     }
 
     func updateDeveloperModeEnabled(_ enabled: Bool) {
         guard developerModeEnabled != enabled else { return }
         developerModeEnabled = enabled
         guard entity != nil, context != nil else {
-            pendingDeveloperModeEnabled = enabled
+            pendingPreferences.developerModeEnabled = enabled
             return
         }
-        saveDeveloperModeEnabled()
+        persistEntityUpdate("save developer mode") { $0.developerModeEnabled = enabled }
     }
 
     func updateHapticFeedbackEnabled(_ enabled: Bool) {
         guard hapticFeedbackEnabled != enabled else { return }
         hapticFeedbackEnabled = enabled
         guard entity != nil, context != nil else {
-            pendingHapticFeedbackEnabled = enabled
+            pendingPreferences.hapticFeedbackEnabled = enabled
             return
         }
-        saveHapticFeedbackEnabled()
+        persistEntityUpdate("save haptic feedback") { $0.hapticFeedbackEnabled = enabled }
     }
 
     func updateAPIAdvancedSettings(_ settings: APIAdvancedSettings) {
@@ -165,24 +170,24 @@ extension SettingsManager {
         guard next != apiAdvancedSettings else { return }
         apiAdvancedSettings = next
         guard entity != nil, context != nil else {
-            pendingAPIAdvancedSettings = apiAdvancedSettings
+            pendingPreferences.apiAdvancedSettings = next
             return
         }
-        saveAPIAdvancedSettings()
+        persistEntityUpdate("save API advanced settings") {
+            $0.apiAdvancedSettingsJSON = APIAdvancedSettingsCodec.encode(next)
+        }
     }
 
     func updateToolUseSettings(_ settings: ToolUseSettings) {
         guard settings != toolUseSettings else { return }
         toolUseSettings = settings
         guard entity != nil, context != nil else {
-            pendingToolUseSettings = settings
+            pendingPreferences.toolUseSettings = settings
             return
         }
-        saveToolUseSettings()
-    }
-
-    func resetAPIAdvancedSettingsToDefaults() {
-        updateAPIAdvancedSettings(SettingsDefaults.apiAdvancedSettings)
+        persistEntityUpdate("save tool-use settings") {
+            $0.toolUseSettingsJSON = ToolUseSettingsCodec.encode(settings)
+        }
     }
 
     func resetDeveloperSettingsToDefaults() {
@@ -190,96 +195,49 @@ extension SettingsManager {
         updateToolUseSettings(toolUseSettings.resettingDeveloperRequestPolicyToDefaults())
     }
 
-    func saveServerSettings() {
-        saveServerSettings(serverSettings)
-    }
-
     func saveServerSettings(_ settings: ServerSettings) {
-        guard let e = entity, context != nil else { return }
-        e.serverAddress = settings.serverAddress
-        e.textLang = settings.textLang
-        saveContext(label: "save server settings")
-    }
-
-    func saveModelSettings() {
-        guard let e = entity, context != nil else { return }
-        e.modelId = modelSettings.modelId
-        e.language = modelSettings.language
-        e.autoSplit = modelSettings.autoSplit
-        saveContext(label: "save model settings")
-    }
-
-    func saveChatSettings() {
-        saveChatSettings(chatSettings)
+        persistEntityUpdate("save server settings") { e in
+            e.serverAddress = settings.serverAddress
+            e.textLang = settings.textLang
+        }
     }
 
     func saveChatSettings(_ settings: ChatSettings) {
-        guard let e = entity, context != nil else { return }
-        e.apiURL = settings.apiURL
-        e.selectedModel = settings.selectedModel
-        saveContext(label: "save chat settings")
+        persistEntityUpdate("save chat settings") { e in
+            e.apiURL = settings.apiURL
+            e.selectedModel = settings.selectedModel
+        }
     }
 
-    func saveVoiceSettings() {
-        guard let e = entity, context != nil else { return }
-        e.enableStreaming = voiceSettings.enableStreaming
-        e.ttsProviderRawValue = voiceSettings.provider.rawValue
-        e.appleSpeechVoiceIdentifier = voiceSettings.appleSpeechVoiceIdentifier
-        e.personalVoiceIdentifier = voiceSettings.personalVoiceIdentifier
-        saveContext(label: "save voice settings")
-    }
-
-    func saveDeveloperModeEnabled() {
-        guard let e = entity, context != nil else { return }
-        e.developerModeEnabled = developerModeEnabled
-        saveContext(label: "save developer mode")
-    }
-
-    func saveHapticFeedbackEnabled() {
-        guard let e = entity, context != nil else { return }
-        e.hapticFeedbackEnabled = hapticFeedbackEnabled
-        saveContext(label: "save haptic feedback")
-    }
-
-    func saveAPIAdvancedSettings() {
-        guard let e = entity, context != nil else { return }
-        e.apiAdvancedSettingsJSON = APIAdvancedSettingsCodec.encode(apiAdvancedSettings)
-        saveContext(label: "save API advanced settings")
-    }
-
-    func saveToolUseSettings() {
-        guard let e = entity, context != nil else { return }
-        e.toolUseSettingsJSON = ToolUseSettingsCodec.encode(toolUseSettings)
-        saveContext(label: "save tool-use settings")
+    private func persistEntityUpdate(_ label: String, _ update: (AppSettings) -> Void) {
+        guard let entity, context != nil else { return }
+        update(entity)
+        saveContext(label: label)
     }
 
     private func applyPendingStoredPreferences() {
-        if let pending = pendingDeveloperModeEnabled {
-            developerModeEnabled = pending
-            entity?.developerModeEnabled = pending
-            saveContext(label: "apply pending developer mode")
-            pendingDeveloperModeEnabled = nil
-        }
+        let pending = pendingPreferences
+        pendingPreferences = PendingStoredPreferences()
 
-        if let pending = pendingHapticFeedbackEnabled {
-            hapticFeedbackEnabled = pending
-            entity?.hapticFeedbackEnabled = pending
-            saveContext(label: "apply pending haptic feedback")
-            pendingHapticFeedbackEnabled = nil
+        if let value = pending.developerModeEnabled {
+            developerModeEnabled = value
+            persistEntityUpdate("apply pending developer mode") { $0.developerModeEnabled = value }
         }
-
-        if let pending = pendingAPIAdvancedSettings {
-            apiAdvancedSettings = pending.sanitized
-            entity?.apiAdvancedSettingsJSON = APIAdvancedSettingsCodec.encode(apiAdvancedSettings)
-            saveContext(label: "apply pending API advanced settings")
-            pendingAPIAdvancedSettings = nil
+        if let value = pending.hapticFeedbackEnabled {
+            hapticFeedbackEnabled = value
+            persistEntityUpdate("apply pending haptic feedback") { $0.hapticFeedbackEnabled = value }
         }
-
-        if let pending = pendingToolUseSettings {
-            toolUseSettings = pending
-            entity?.toolUseSettingsJSON = ToolUseSettingsCodec.encode(pending)
-            saveContext(label: "apply pending tool-use settings")
-            pendingToolUseSettings = nil
+        if let value = pending.apiAdvancedSettings?.sanitized {
+            apiAdvancedSettings = value
+            persistEntityUpdate("apply pending API advanced settings") {
+                $0.apiAdvancedSettingsJSON = APIAdvancedSettingsCodec.encode(value)
+            }
+        }
+        if let value = pending.toolUseSettings {
+            toolUseSettings = value
+            persistEntityUpdate("apply pending tool-use settings") {
+                $0.toolUseSettingsJSON = ToolUseSettingsCodec.encode(value)
+            }
         }
     }
 }

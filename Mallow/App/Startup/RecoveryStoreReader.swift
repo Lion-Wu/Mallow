@@ -88,8 +88,8 @@ final class RecoveryStoreReader {
 
     /// Counts persisted text and blob payloads without loading attachments into memory.
     /// SQLite pages, indexes, numeric fields, and free space are accounted for separately.
-    func payloadSize(entity: String, only field: String? = nil, excluding excludedField: String? = nil) throws -> Int64 {
-        let expression = try payloadSizeExpression(entity: entity, only: field, excluding: excludedField)
+    func payloadSize(entity: String, excluding excludedField: String? = nil) throws -> Int64 {
+        let expression = try payloadSizeExpression(entity: entity, excluding: excludedField)
         var bytes: Int64 = 0
         try query("SELECT COALESCE(SUM(\(expression)), 0) AS BYTES FROM Z\(entity.uppercased())") { row in
             bytes = try row.integer("BYTES")
@@ -97,13 +97,12 @@ final class RecoveryStoreReader {
         return bytes
     }
 
-    func payloadSizeExpression(entity: String, only field: String? = nil, excluding excludedField: String? = nil) throws -> String {
+    func payloadSizeExpression(entity: String, excluding excludedField: String? = nil) throws -> String {
         let table = "Z" + entity.uppercased()
         var columns: [String] = []
         try query("PRAGMA table_info(\(table))") { row in
             guard case .text(let name) = row.values["name"],
                   case .text(let type) = row.values["type"] else { return }
-            if let field, name != "Z" + field.uppercased() { return }
             if let excludedField, name == "Z" + excludedField.uppercased() { return }
             if ["TEXT", "VARCHAR", "BLOB"].contains(type.uppercased()) { columns.append(name) }
         }

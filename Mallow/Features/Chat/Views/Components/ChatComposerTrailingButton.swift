@@ -23,54 +23,36 @@ struct ChatComposerTrailingButton: View {
         Group {
             if isLoading || isPriming {
                 if canSendDraft && isModelReady {
-                    sendButton(action: onQueueDraft)
+                    actionButton("arrow.up.circle.fill", tint: ChatTheme.accent, label: "CHAT_ACTION_SEND", action: onQueueDraft)
                 } else {
-                    stopButton
+                    actionButton("stop.circle.fill", tint: .red, label: "CHAT_ACTION_STOP_GENERATION", action: onCancelGeneration)
                 }
             } else if canSendDraft {
-                sendButton(action: onSend)
+                actionButton("arrow.up.circle.fill", tint: isModelReady ? ChatTheme.accent : .secondary, label: "CHAT_ACTION_SEND", requiresReadyModel: true, action: onSend)
             } else {
-                realtimeVoiceButton
+                actionButton("waveform.circle.fill", tint: isModelReady ? ChatTheme.accent : .secondary, label: "VOICE_ACTION_START_REALTIME", requiresReadyModel: true, action: onStartRealtimeVoice)
             }
         }
         .frame(height: trackHeight, alignment: .center)
         .offset(y: max(0, (buttonHeight - trackHeight) * 0.5))
     }
 
-    private func sendButton(action: @escaping () -> Void) -> some View {
+    private func actionButton(
+        _ systemName: String,
+        tint: Color,
+        label: LocalizedStringKey,
+        requiresReadyModel: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Image(systemName: "arrow.up.circle.fill")
+            Image(systemName: systemName)
                 .font(.system(size: 28, weight: .semibold))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(isModelReady ? ChatTheme.accent : Color.secondary)
-                .accessibilityLabel("CHAT_ACTION_SEND")
+                .foregroundStyle(tint)
+                .accessibilityLabel(label)
         }
         .buttonStyle(.plain)
-        .disabled(!isModelReady)
-        .help(isModelReady ? "" : ChatNetworkError.modelInformationUnavailable.localizedDescription)
-    }
-
-    private var stopButton: some View {
-        Button(action: onCancelGeneration) {
-            Image(systemName: "stop.circle.fill")
-                .font(.system(size: 28, weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(.red)
-                .accessibilityLabel("CHAT_ACTION_STOP_GENERATION")
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var realtimeVoiceButton: some View {
-        Button(action: onStartRealtimeVoice) {
-            Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 28, weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(isModelReady ? ChatTheme.accent : Color.secondary)
-                .accessibilityLabel("VOICE_ACTION_START_REALTIME")
-        }
-        .buttonStyle(.plain)
-        .disabled(!isModelReady)
-        .help(isModelReady ? "" : ChatNetworkError.modelInformationUnavailable.localizedDescription)
+        .disabled(requiresReadyModel && !isModelReady)
+        .help(!requiresReadyModel || isModelReady ? "" : ChatNetworkError.modelInformationUnavailable.localizedDescription)
     }
 }

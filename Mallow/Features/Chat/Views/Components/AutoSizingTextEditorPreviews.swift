@@ -11,9 +11,7 @@ private struct ComposerChromePreview: View {
     @State private var text: String = ""
     @State private var height: CGFloat = InputMetrics.defaultHeight
 
-    @ViewBuilder
     private var editorView: some View {
-        #if os(macOS)
         AutoSizingTextEditor(
             text: $text,
             height: $height,
@@ -22,15 +20,6 @@ private struct ComposerChromePreview: View {
             onOverflowChange: { _ in },
             onCommit: {}
         )
-        #else
-        AutoSizingTextEditor(
-            text: $text,
-            height: $height,
-            placeholder: "在此输入消息...",
-            maxLines: 6,
-            onOverflowChange: { _ in }
-        )
-        #endif
     }
 
     var body: some View {
@@ -68,7 +57,6 @@ private struct ComposerChromePreview: View {
     @Previewable @State var height: CGFloat = InputMetrics.defaultHeight
 
     VStack(alignment: .leading, spacing: 12) {
-        #if os(macOS)
         AutoSizingTextEditor(
             text: $text,
             height: $height,
@@ -77,15 +65,6 @@ private struct ComposerChromePreview: View {
             onOverflowChange: { _ in },
             onCommit: {}
         )
-        #else
-        AutoSizingTextEditor(
-            text: $text,
-            height: $height,
-            placeholder: "在此输入消息...",
-            maxLines: 6,
-            onOverflowChange: { _ in }
-        )
-        #endif
     }
     .padding(16)
     .frame(width: 420, alignment: .leading)

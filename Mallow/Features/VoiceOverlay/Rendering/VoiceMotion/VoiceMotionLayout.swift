@@ -1,67 +1,10 @@
 import Foundation
 
-internal struct VoiceMotionViewportLayout: Sendable, Equatable {
-    static let centered = VoiceMotionViewportLayout(
-        normalizedCenter: SIMD2(repeating: 0.5),
-        normalizedControlDiameter: 2.0 / 3.0
-    )
-
-    let normalizedCenter: SIMD2<Float>
-    let normalizedControlDiameter: Float
-
-    init(
-        normalizedCenter: SIMD2<Float>,
-        normalizedControlDiameter: Float
-    ) {
-        self.normalizedCenter = SIMD2(
-            normalizedCenter.x.isFinite ? normalizedCenter.x : 0.5,
-            normalizedCenter.y.isFinite ? normalizedCenter.y : 0.5
-        )
-        self.normalizedControlDiameter = max(
-            0,
-            normalizedControlDiameter.isFinite
-                ? normalizedControlDiameter
-                : 0
-        )
-    }
-
-    var shaderParameters: SIMD4<Float> {
-        SIMD4(
-            normalizedCenter.x,
-            normalizedCenter.y,
-            normalizedControlDiameter,
-            VoiceMotionLayout.presentationScale
-        )
-    }
-}
-
 internal enum VoiceMotionLayout {
     static let phaseSeed: Float = 0.61803398875
     static let presentationScale: Float = 2.4
+    static let centeredShaderLayout = SIMD4<Float>(0.5, 0.5, 2.0 / 3.0, presentationScale)
     static let morphCellCount = 5
-
-    static func viewportLayout(
-        controlFrame: CGRect,
-        viewportSize: CGSize,
-        visualScale: CGFloat
-    ) -> VoiceMotionViewportLayout {
-        let width = max(1, viewportSize.width)
-        let height = max(1, viewportSize.height)
-        let minimumDimension = min(width, height)
-        let controlDiameter = max(
-            0,
-            min(controlFrame.width, controlFrame.height) * visualScale
-        )
-        return VoiceMotionViewportLayout(
-            normalizedCenter: SIMD2(
-                Float(controlFrame.midX / width),
-                Float(controlFrame.midY / height)
-            ),
-            normalizedControlDiameter: Float(
-                controlDiameter / minimumDimension
-            )
-        )
-    }
 
     private struct AssignmentPoint {
         let index: Int

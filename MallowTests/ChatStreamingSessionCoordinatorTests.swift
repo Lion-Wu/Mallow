@@ -103,16 +103,15 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
         ]
         let metadata = ChatResponseMetadata(
             providerResponseID: "resp_incomplete",
-            outputTokenCount: 12,
             finishReason: "incomplete"
         )
 
         await withCheckedContinuation { continuation in
             service.stateQueue.async {
                 service.beginNewStreamCallbackEpoch()
-                service.isCancelled = false
+                service.stream.isCancelled = false
                 service.emitSegment(.text(id: "stale", text: "stale"), marksPrimaryOutput: true)
-                service.pendingResponseMetadata = metadata
+                service.stream.pendingResponseMetadata = metadata
                 service.applyOpenAICompatibleStreamActions([
                     .incomplete(message: "Response was incomplete.", segments: terminalSegments)
                 ])
@@ -135,7 +134,7 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
             configuration: chatConfig(model: "original"),
             service: oldService,
             serviceFactory: { configuration in
-                createdConfiguration = configuration as? ChatServiceConfiguration
+                createdConfiguration = configuration
                 return replacement
             }
         )
@@ -222,9 +221,9 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
         let emittedFinish = await withCheckedContinuation { continuation in
             service.stateQueue.async {
                 service.beginNewStreamCallbackEpoch()
-                service.isToolContinuationStarting = true
+                service.stream.isToolContinuationStarting = true
                 service.finishStreamOrRunPendingTools()
-                continuation.resume(returning: service.streamFinishedEmitted)
+                continuation.resume(returning: service.stream.streamFinishedEmitted)
             }
         }
 
@@ -252,7 +251,7 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
         await withCheckedContinuation { continuation in
             service.stateQueue.async {
                 service.beginNewStreamCallbackEpoch()
-                service.isCancelled = false
+                service.stream.isCancelled = false
                 service.activeStreamRequest = ChatActiveStreamRequest(task: task, endpoint: endpoint, toolRegistry: .builtIn)
                 service.emitDelta("ok")
                 service.finishStreamOrRunPendingTools()
@@ -268,7 +267,7 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
         await fulfillment(of: [finished, unexpectedError], timeout: 0.2)
         let finalState = await withCheckedContinuation { continuation in
             service.stateQueue.async {
-                continuation.resume(returning: (service.streamFinishedEmitted, service.activeStreamRequest == nil))
+                continuation.resume(returning: (service.stream.streamFinishedEmitted, service.activeStreamRequest == nil))
             }
         }
         XCTAssertTrue(finalState.0)
@@ -318,14 +317,14 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
             service.stateQueue.async {
                 service.beginNewStreamCallbackEpoch()
                 service.requestGeneration = 1
-                service.isCancelled = false
+                service.stream.isCancelled = false
                 service.activeStreamRequest = ChatActiveStreamRequest(
                     task: service.session.dataTask(with: endpoint.chatURL),
                     endpoint: endpoint,
                     toolRegistry: context.toolRegistry
                 )
                 service.activeToolLoopContext = context
-                service.pendingToolCalls = [call]
+                service.stream.pendingToolCalls = [call]
                 service.runPendingToolCallsAndContinue()
                 continuation.resume()
             }

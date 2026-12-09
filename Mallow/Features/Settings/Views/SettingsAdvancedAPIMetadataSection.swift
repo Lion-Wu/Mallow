@@ -12,10 +12,7 @@ struct SettingsAdvancedAPIMetadataSection: View {
     @ObservedObject var settingsManager: SettingsManager
 
     private var context: SettingsAdvancedAPIContext {
-        SettingsAdvancedAPIContext(
-            viewModel: viewModel,
-            settingsManager: settingsManager
-        )
+        SettingsAdvancedAPIContext(viewModel: viewModel, settingsManager: settingsManager)
     }
 
     var body: some View {
@@ -32,89 +29,43 @@ struct SettingsAdvancedAPIMetadataSection: View {
             }
 
             if let metadata = context.selectedModelMetadata {
-                SettingsAdvancedAPISelectedModelMetadataDisclosure(
-                    metadata: metadata,
-                    context: context
+                SettingsModelMetadataDisclosure(
+                    title: Text("MODEL_SELECTED_METADATA"),
+                    model: metadata,
+                    context: context,
+                    isDetailed: true
                 )
             }
 
             if !viewModel.lastFetchedModelMetadata.isEmpty {
-                SettingsAdvancedAPIFetchedModelsMetadataDisclosure(
-                    models: viewModel.lastFetchedModelMetadata,
-                    context: context
-                )
+                DisclosureGroup("MODEL_FETCHED_METADATA") {
+                    ForEach(Array(viewModel.lastFetchedModelMetadata.enumerated()), id: \.offset) { _, model in
+                        SettingsModelMetadataDisclosure(
+                            title: Text(verbatim: model.id),
+                            model: model,
+                            context: context,
+                            isDetailed: false
+                        )
+                    }
+                }
             }
         } header: {
-            SettingsAdvancedAPISectionHeader(title: "MODEL_LIST_METADATA")
+            SettingsSectionHeader("MODEL_LIST_METADATA")
         }
     }
 }
 
-private struct SettingsAdvancedAPISelectedModelMetadataDisclosure: View {
-    let metadata: ModelInfo
-    let context: SettingsAdvancedAPIContext
-
-    var body: some View {
-        DisclosureGroup("MODEL_SELECTED_METADATA") {
-            SettingsAdvancedAPIMetadataRow("COMMON_ID", metadata.id)
-            SettingsAdvancedAPIMetadataRow("DATA_OBJECT", metadata.object ?? context.localizedUnknown)
-            SettingsAdvancedAPIMetadataRow("DATA_OWNER", metadata.owned_by ?? context.localizedUnknown)
-            SettingsAdvancedAPIMetadataRow("COMMON_TYPE", metadata.type ?? metadata.arch ?? context.localizedUnknown)
-            SettingsAdvancedAPIMetadataRow(
-                "MODEL_INPUT_MODALITIES",
-                context.joined(
-                    metadata.architecture?.input_modalities ??
-                        metadata.input_modalities ??
-                        metadata.capabilities?.input_modalities
-                )
-            )
-            SettingsAdvancedAPIMetadataRow("MODEL_MODALITIES", context.joined(metadata.modalities ?? metadata.capabilities?.modalities))
-            SettingsAdvancedAPIMetadataRow("MODEL_SUPPORTED_PARAMETERS", context.joined(metadata.supported_parameters ?? metadata.capabilities?.supported_parameters))
-            SettingsAdvancedAPIMetadataRow("MODEL_IMAGE_INPUT", context.optionalBool(metadata.supportsImageInputHint))
-            if let thinking = metadata.thinkingCapabilityHint(
-                provider: context.currentProvider,
-                requestStyle: context.currentRequestStyle
-            ) {
-                SettingsAdvancedAPIMetadataRow(
-                    "THINKING_OPTIONS",
-                    thinking.hasKnownOptions
-                        ? context.joined(thinking.options.filter { $0 != .serverDefault }.map(\.rawValue))
-                        : String(localized: "COMMON_NOT_DETECTED", defaultValue: "Not detected")
-                )
-                SettingsAdvancedAPIMetadataRow("THINKING_PARAMETER", thinking.requestParameter?.rawValue ?? String(localized: "SETTINGS_PROVIDER_DEFAULT", defaultValue: "Provider default"))
-            } else {
-                SettingsAdvancedAPIMetadataRow("THINKING_OPTIONS", String(localized: "COMMON_NOT_DETECTED", defaultValue: "Not detected"))
-            }
-            SettingsAdvancedAPIRawJSONBlock(
-                title: "MODEL_RAW_JSON",
-                value: metadata.rawMetadata
-            )
-        }
-    }
-}
-
-private struct SettingsAdvancedAPIFetchedModelsMetadataDisclosure: View {
-    let models: [ModelInfo]
-    let context: SettingsAdvancedAPIContext
-
-    var body: some View {
-        DisclosureGroup("MODEL_FETCHED_METADATA") {
-            ForEach(Array(models.enumerated()), id: \.offset) { _, model in
-                SettingsAdvancedAPIFetchedModelMetadataDisclosure(
-                    model: model,
-                    context: context
-                )
-            }
-        }
-    }
-}
-
-private struct SettingsAdvancedAPIFetchedModelMetadataDisclosure: View {
+private struct SettingsModelMetadataDisclosure: View {
+    let title: Text
     let model: ModelInfo
     let context: SettingsAdvancedAPIContext
+    let isDetailed: Bool
 
     var body: some View {
-        DisclosureGroup(model.id) {
+        DisclosureGroup {
+            if isDetailed {
+                SettingsAdvancedAPIMetadataRow("COMMON_ID", model.id)
+            }
             SettingsAdvancedAPIMetadataRow("DATA_OBJECT", model.object ?? context.localizedUnknown)
             SettingsAdvancedAPIMetadataRow("DATA_OWNER", model.owned_by ?? context.localizedUnknown)
             SettingsAdvancedAPIMetadataRow("COMMON_TYPE", model.type ?? model.arch ?? context.localizedUnknown)
@@ -126,25 +77,78 @@ private struct SettingsAdvancedAPIFetchedModelMetadataDisclosure: View {
                         model.capabilities?.input_modalities
                 )
             )
+            if isDetailed {
+                SettingsAdvancedAPIMetadataRow("MODEL_MODALITIES", context.joined(model.modalities ?? model.capabilities?.modalities))
+            }
             SettingsAdvancedAPIMetadataRow("MODEL_SUPPORTED_PARAMETERS", context.joined(model.supported_parameters ?? model.capabilities?.supported_parameters))
             SettingsAdvancedAPIMetadataRow("MODEL_IMAGE_INPUT", context.optionalBool(model.supportsImageInputHint))
-            SettingsAdvancedAPIRawJSONBlock(
-                title: "METADATA_RAW_JSON",
+            if isDetailed {
+                if let thinking = model.thinkingCapabilityHint(
+                    provider: context.currentProvider,
+                    requestStyle: context.currentRequestStyle
+                ) {
+                    SettingsAdvancedAPIMetadataRow(
+                        "THINKING_OPTIONS",
+                        thinking.hasKnownOptions
+                            ? context.joined(thinking.options.filter { $0 != .serverDefault }.map(\.rawValue))
+                            : String(localized: "COMMON_NOT_DETECTED", defaultValue: "Not detected")
+                    )
+                    SettingsAdvancedAPIMetadataRow("THINKING_PARAMETER", thinking.requestParameter?.rawValue ?? String(localized: "SETTINGS_PROVIDER_DEFAULT", defaultValue: "Provider default"))
+                } else {
+                    SettingsAdvancedAPIMetadataRow("THINKING_OPTIONS", String(localized: "COMMON_NOT_DETECTED", defaultValue: "Not detected"))
+                }
+            }
+            SettingsRawJSONPreviewBlock(
+                title: isDetailed ? "MODEL_RAW_JSON" : "METADATA_RAW_JSON",
                 value: model.rawMetadata
             )
+        } label: {
+            title
         }
     }
 }
 
-private struct SettingsAdvancedAPIRawJSONBlock: View {
+private struct SettingsRawJSONPreviewBlock: View {
     let title: LocalizedStringKey
     let value: JSONValue?
+    @State private var previewText: String?
+
+    private var missingText: String {
+        String(localized: "METADATA_NOT_CAPTURED", defaultValue: "Raw metadata was not captured.")
+    }
 
     var body: some View {
-        RawJSONPreviewBlock(
-            title: title,
-            value: value,
-            missingText: String(localized: "METADATA_NOT_CAPTURED", defaultValue: "Raw metadata was not captured.")
-        )
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if let previewText {
+                ScrollView(.horizontal) {
+                    Text(previewText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if value == nil {
+                Text(missingText)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("COMMON_LOADING")
+                        .foregroundStyle(.secondary)
+                }
+                .task {
+                    if previewText == nil {
+                        previewText = value?.debugPreviewJSONString() ?? missingText
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
     }
 }

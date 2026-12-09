@@ -30259,7 +30259,7 @@
       }
     },
     "COMMON_STATUS_CANCELLED" : {
-      "comment" : "Shown when an active assistant response is cancelled before output starts\nShown when an assistant response is cancelled before output starts\nShown when the user cancels a request before output starts",
+      "comment" : "Shown when an active assistant response is cancelled before output starts",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -31400,7 +31400,7 @@
       }
     },
     "COMMON_STATUS_STOPPED" : {
-      "comment" : "Shown when an assistant response is stopped after output starts\nShown when the user stops an in-progress assistant response",
+      "comment" : "Shown when an assistant response is stopped after output starts",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -40903,6 +40903,7 @@
       }
     },
     "DATA_DATABASE_CHECK_ERROR" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -41473,6 +41474,7 @@
       }
     },
     "DATA_DATABASE_STRUCTURE" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -62765,6 +62767,7 @@
       }
     },
     "MESSAGE_REASONING_PREVIEW" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -95701,6 +95704,7 @@
       }
     },
     "SETTINGS_ACTION_RESTORE_DEFAULTS" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -98933,6 +98937,7 @@
       }
     },
     "SETTINGS_DEFAULTS" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -106000,6 +106005,7 @@
       }
     },
     "SETTINGS_RESET_DEFAULTS_DESCRIPTION" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -106380,6 +106386,7 @@
       }
     },
     "SETTINGS_RESTORE_DEFAULTS_CONFIRMATION" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -147910,6 +147917,7 @@
     },
     "VOICE_INPUT_UNSUPPORTED" : {
       "comment" : "Shown when speech input is unavailable",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

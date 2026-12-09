@@ -91,7 +91,6 @@ public enum VoiceMotionError: Error, LocalizedError {
     case shaderLibraryUnavailable
     case shaderFunctionMissing(String)
     case commandQueueUnavailable
-    case microphoneFormatUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -103,8 +102,6 @@ public enum VoiceMotionError: Error, LocalizedError {
             return "The Metal shader function “\(name)” is missing."
         case .commandQueueUnavailable:
             return "A Metal command queue could not be created."
-        case .microphoneFormatUnavailable:
-            return "A valid microphone input format is unavailable."
         }
     }
 }

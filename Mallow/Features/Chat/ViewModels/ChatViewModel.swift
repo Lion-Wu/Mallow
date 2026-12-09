@@ -5,12 +5,36 @@
 //  Created by Lion Wu on 2024/1/18.
 //
 
-import Foundation
 import Combine
+import Foundation
 
 enum ChatRequestFailure: Sendable {
     case validation(String)
     case stream(String)
+}
+
+enum ChatBranchRestartIntent: Equatable, Sendable {
+    case regenerate(messageID: UUID)
+    case retry(errorMessageID: UUID)
+
+    var messageID: UUID {
+        switch self {
+        case .regenerate(let messageID): messageID
+        case .retry(let errorMessageID): errorMessageID
+        }
+    }
+}
+
+struct ChatBranchRestartConfirmation: Equatable, Sendable {
+    let intent: ChatBranchRestartIntent
+    let userMessageID: UUID
+    let canContinueTextOnly: Bool
+}
+
+enum ChatBranchRestartRequestResult: Equatable, Sendable {
+    case started
+    case requiresUnsupportedImageConfirmation(ChatBranchRestartConfirmation)
+    case unavailable
 }
 
 @MainActor
@@ -27,18 +51,12 @@ final class ChatComposerTextState: ObservableObject {
 
     func updateFromEditor(_ text: String) {
         guard snapshot.text != text else { return }
-        snapshot = Snapshot(
-            text: text,
-            externalRevision: snapshot.externalRevision
-        )
+        snapshot = Snapshot(text: text, externalRevision: snapshot.externalRevision)
     }
 
     func replaceText(_ text: String) {
         guard snapshot.text != text else { return }
-        snapshot = Snapshot(
-            text: text,
-            externalRevision: snapshot.externalRevision &+ 1
-        )
+        snapshot = Snapshot(text: text, externalRevision: snapshot.externalRevision &+ 1)
     }
 }
 
@@ -57,7 +75,6 @@ final class ChatViewModel: ObservableObject {
         let toolActivityPlacements: [ChatToolActivityPlacement]
         let characterCount: Int
         let activeToolActivities: [ChatToolActivity]
-        let messageToolActivities: [ChatToolActivity]
         let messageToolActivityPlacements: [ChatToolActivityPlacement]
         let telemetry: ChatAssistantStreamTelemetryRetryCheckpoint
     }
@@ -67,6 +84,11 @@ final class ChatViewModel: ObservableObject {
         let targetUserMessage: ChatMessage
         let requestMessages: [ChatMessage]
         let reason: String
+    }
+
+    private enum AssistantStreamUpdate {
+        case delta(String)
+        case segment(AssistantStreamSegment)
     }
 
     // MARK: - Published State
@@ -85,9 +107,12 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var longWaitNotice: ChatStreamLongWaitNotice?
     @Published private(set) var isToolContinuationLoading: Bool = false
     @Published private(set) var toolActivities: [ChatToolActivity] = []
-    @Published private(set) var messageToolActivities: [UUID: [ChatToolActivity]] = [:]
     @Published private(set) var messageToolActivityPlacements: [UUID: [ChatToolActivityPlacement]] = [:]
     @Published var chatSession: ChatSession
+
+    var messageToolActivities: [UUID: [ChatToolActivity]] {
+        messageToolActivityPlacements.mapValues { $0.map(\.activity) }
+    }
 
     @Published var editingBaseMessageID: UUID? = nil
     var isEditing: Bool { editingBaseMessageID != nil }
@@ -96,32 +121,25 @@ final class ChatViewModel: ObservableObject {
     var queuedDrafts: [QueuedChatDraft] { queuedDraftCoordinator.drafts }
     var pendingUnsupportedImageQueuedDraftID: UUID? { queuedDraftCoordinator.pendingUnsupportedImageDraftID }
 
-    // MARK: - Dependencies
-    private let textRequestRuntime: ChatTextRequestRuntime
+    // MARK: - Dependencies & State
+    let textRequestRuntime: ChatTextRequestRuntime
     private var chatConfiguration: ChatServiceConfiguration { textRequestRuntime.configuration }
     private let runtimeConfigurationResolver: ChatRuntimeConfigurationResolver
     private let settingsManager: SettingsManager
     private var modelCatalogSubscription: AnyCancellable?
     private let reachability: ServerReachabilityMonitor
-    private let audioManager: GlobalAudioManager
-    private let sessionMutationController: ChatSessionMutationController
+    let audioManager: GlobalAudioManager
+    private weak var sessionPersistence: (any ChatSessionPersisting)?
 
-    private var sending: Bool { textRequestRuntime.sending }
+    private var branchMessagesCache: [ChatMessage] = []
+    private var branchMessagesCacheCount = -1
+    private var messageLookupCache: [UUID: ChatMessage] = [:]
+    private var messageLookupCacheCount = -1
+
+    var sending: Bool { textRequestRuntime.sending }
     var hasActiveTextRequest: Bool { textRequestRuntime.hasActiveTextRequest }
-    private var currentAssistantMessageID: UUID? {
-        get { textRequestRuntime.currentAssistantMessageID }
-        set { textRequestRuntime.currentAssistantMessageID = newValue }
-    }
-    private var interruptedAssistantMessageID: UUID? {
-        get { textRequestRuntime.interruptedAssistantMessageID }
-        set { textRequestRuntime.interruptedAssistantMessageID = newValue }
-    }
-    private var pendingAssistantParentMessageID: UUID? {
-        get { textRequestRuntime.pendingAssistantParentMessageID }
-        set { textRequestRuntime.pendingAssistantParentMessageID = newValue }
-    }
 
-    private let realtimeNarrationCoordinator: ChatRealtimeNarrationCoordinator
+    let realtimeNarrationCoordinator: ChatRealtimeNarrationCoordinator
     private(set) var streamingAssistantMessageID: UUID? {
         get { textRequestRuntime.streamingAssistantMessageID }
         set {
@@ -130,12 +148,7 @@ final class ChatViewModel: ObservableObject {
             textRequestRuntime.streamingAssistantMessageID = newValue
         }
     }
-    private var streamingAssistantFingerprint: ContentFingerprint? {
-        get { textRequestRuntime.streamingAssistantFingerprint }
-        set { textRequestRuntime.streamingAssistantFingerprint = newValue }
-    }
-    private let branchRestartCoordinator = ChatBranchRestartCoordinator()
-    let queuedDraftAutostartController = ChatQueuedDraftAutostartController()
+    var queuedDraftAutostartTask: Task<Void, Never>?
     private var streamAttemptRetryCheckpoint: StreamAttemptRetryCheckpoint?
 
     // Emits content fingerprint updates (e.g., streaming deltas) to drive targeted UI refreshes.
@@ -155,7 +168,7 @@ final class ChatViewModel: ObservableObject {
         reachability: ServerReachabilityMonitor,
         audioManager: GlobalAudioManager,
         chatService: ChatStreamingService? = nil,
-        chatServiceFactory: ((ChatServiceConfiguring) -> ChatStreamingService)? = nil,
+        chatServiceFactory: ((ChatServiceConfiguration) -> ChatStreamingService)? = nil,
         sessionPersistence: (any ChatSessionPersisting)? = nil
     ) {
         self.chatSession = chatSession
@@ -178,14 +191,19 @@ final class ChatViewModel: ObservableObject {
         self.reachability = reachability
         self.audioManager = audioManager
         self.realtimeNarrationCoordinator = ChatRealtimeNarrationCoordinator(audioManager: audioManager)
-        self.sessionMutationController = ChatSessionMutationController(
-            sessionPersistence: sessionPersistence,
-            branchDidChange: branchDidChange,
-            messageStructureDidChange: messageStructureDidChange
-        )
+        self.sessionPersistence = sessionPersistence
 
-        bindRequestActivityController()
-        bindStreamRetryStatusController()
+        textRequestRuntime.bindActivityState { [weak self] isLoading, isPriming in
+            guard let self else { return }
+            if self.isLoading != isLoading { self.isLoading = isLoading }
+            if self.isPriming != isPriming { self.isPriming = isPriming }
+        }
+        textRequestRuntime.bindRetryState { [weak self] state in
+            guard let self else { return }
+            if self.isRetrying != state.isRetrying { self.isRetrying = state.isRetrying }
+            if self.retryAttempt != state.retryAttempt { self.retryAttempt = state.retryAttempt }
+            if self.retryLastError != state.retryLastError { self.retryLastError = state.retryLastError }
+        }
         ensureMessageTreeInitializedIfNeeded()
         bindStreamingSession()
         modelCatalogSubscription = settingsManager.$readyChatModelCatalog
@@ -196,13 +214,16 @@ final class ChatViewModel: ObservableObject {
             }
     }
 
+    deinit {
+        queuedDraftAutostartTask?.cancel()
+    }
+
     func didApplyStoredMessageChanges() {
-        invalidateCachesAfterMessageMutation()
+        invalidateAllCaches()
         let messageIDs = Set(chatSession.messages.map(\.id))
-        messageToolActivities = messageToolActivities.filter { messageIDs.contains($0.key) }
         messageToolActivityPlacements = messageToolActivityPlacements.filter { messageIDs.contains($0.key) }
-        publishMessageStructureChange()
-        publishBranchChange()
+        messageStructureDidChange.send(())
+        branchDidChange.send(())
     }
 
     // MARK: - Public API for the realtime overlay
@@ -211,7 +232,6 @@ final class ChatViewModel: ObservableObject {
     }
 
     var hasPendingImageAttachments: Bool { !pendingImageAttachments.isEmpty }
-
     var isModelReady: Bool { settingsManager.isChatModelReady }
 
     @discardableResult
@@ -241,30 +261,27 @@ final class ChatViewModel: ObservableObject {
     }
 
     func activeBranchContainsImageInputs(includePending: Bool = true) -> Bool {
-        if includePending && !pendingImageAttachments.isEmpty {
-            return true
-        }
+        if includePending && !pendingImageAttachments.isEmpty { return true }
         return activeBranchMessages().contains(where: \.hasImageAttachments)
     }
 
     func shouldWarnAboutUnsupportedImageInputBeforeSending() -> Bool {
         guard !currentModelSupportsImageInput() else { return false }
         let hasDraft = !userMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageAttachments.isEmpty
-        guard hasDraft else { return false }
-        return activeBranchContainsImageInputs(includePending: true)
+        return hasDraft && activeBranchContainsImageInputs(includePending: true)
     }
 
     // MARK: - Chat service wiring
 
     private func bindStreamingSession() {
-        textRequestRuntime.bindStreamingHandlers(
+        textRequestRuntime.bindStreamingHandlers(ChatStreamingHandlers(
             onDelta: { [weak self] piece in
-                guard let self = self else { return }
-                self.handleAssistantDelta(piece)
+                guard let self else { return }
+                self.handleAssistantStreamUpdate(.delta(piece))
                 self.realtimeNarrationCoordinator.appendDelta(piece)
             },
             onSegment: { [weak self] segment in
-                self?.handleAssistantStreamSegment(segment)
+                self?.handleAssistantStreamUpdate(.segment(segment))
             },
             onOpenAIResponsesConversationItems: { [weak self] items in
                 self?.handleOpenAIResponsesConversationItems(items)
@@ -284,76 +301,18 @@ final class ChatViewModel: ObservableObject {
             onStreamFinished: { [weak self] in
                 self?.handleChatStreamFinished()
             }
-        )
+        ))
     }
 
     private func handleResponseMetadata(_ metadata: ChatResponseMetadata) {
-        applyRequestTransportMetadataToLatestUserMessage(metadata)
-        if let id = currentAssistantMessageID, let message = messageLookup()[id] {
-            textRequestRuntime.applyGenerationRounds(to: message)
+        if metadata.requestUsedPreviousResponseID != nil,
+           let userMessage = activeBranchMessages().last(where: \.isUser),
+           ChatAssistantStreamTelemetryCoordinator.applyRequestTransportMetadata(metadata, to: userMessage) {
             persistSession(reason: .throttled)
         }
-    }
-
-    private func applyRequestTransportMetadataToLatestUserMessage(_ metadata: ChatResponseMetadata) {
-        guard metadata.requestUsedPreviousResponseID != nil else {
-            return
-        }
-        guard let message = activeBranchMessages().last(where: \.isUser) else {
-            return
-        }
-
-        var didChange = false
-        if let usedPreviousResponseID = metadata.requestUsedPreviousResponseID,
-           message.requestUsedPreviousResponseID != usedPreviousResponseID {
-            message.requestUsedPreviousResponseID = usedPreviousResponseID
-            didChange = true
-        }
-        if metadata.requestUsedPreviousResponseID == false,
-           message.requestPreviousResponseID != nil {
-            message.requestPreviousResponseID = nil
-            didChange = true
-        }
-        if metadata.requestUsedPreviousResponseID != false,
-           let previousResponseID = metadata.requestPreviousResponseID?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !previousResponseID.isEmpty,
-           message.requestPreviousResponseID != previousResponseID {
-            message.requestPreviousResponseID = previousResponseID
-            if message.requestUsedPreviousResponseID == nil {
-                message.requestUsedPreviousResponseID = true
-            }
-            didChange = true
-        }
-
-        if didChange {
+        if let id = textRequestRuntime.currentAssistantMessageID, let message = messageLookup()[id] {
+            textRequestRuntime.telemetry.applyGenerationRounds(to: message)
             persistSession(reason: .throttled)
-        }
-    }
-
-    private func bindRequestActivityController() {
-        textRequestRuntime.bindActivityState { [weak self] state in
-            guard let self else { return }
-            if isLoading != state.isLoading {
-                isLoading = state.isLoading
-            }
-            if isPriming != state.isPriming {
-                isPriming = state.isPriming
-            }
-        }
-    }
-
-    private func bindStreamRetryStatusController() {
-        textRequestRuntime.bindRetryState { [weak self] state in
-            guard let self else { return }
-            if isRetrying != state.isRetrying {
-                isRetrying = state.isRetrying
-            }
-            if retryAttempt != state.retryAttempt {
-                retryAttempt = state.retryAttempt
-            }
-            if retryLastError != state.retryLastError {
-                retryLastError = state.retryLastError
-            }
         }
     }
 
@@ -370,7 +329,7 @@ final class ChatViewModel: ObservableObject {
             return
         }
 
-        if textRequestRuntime.shouldAutoRetry(after: error) {
+        if textRequestRuntime.retry.shouldAutoRetry(after: error) {
             scheduleAutoRetry(after: error, errorText: errorText)
             return
         }
@@ -381,11 +340,11 @@ final class ChatViewModel: ObservableObject {
     private func restoreIncompleteResponse(_ error: ChatIncompleteResponseError) {
         rollbackStreamAttemptRetryCheckpointIfNeeded()
         if error.metadata.hasAnyValue {
-            textRequestRuntime.mergeRecoveredResponseMetadata(error.metadata)
+            textRequestRuntime.telemetry.mergeServerMetadata(error.metadata)
             handleResponseMetadata(error.metadata)
         }
         for segment in error.segments {
-            handleAssistantStreamSegment(segment)
+            handleAssistantStreamUpdate(.segment(segment))
         }
     }
 
@@ -398,7 +357,15 @@ final class ChatViewModel: ObservableObject {
         }
         clearProcessingToolActivitiesFromMessages()
         clearTerminalToolActivitiesAfterDelay()
+        attachTerminalErrorMessage(from: completion)
 
+        // A failed text attempt does not complete the narration. Keep its segmenter,
+        // playback cursor, and play/pause intent until retry, completion, or cancellation.
+        applyDeferredChatConfigurationIfNeeded()
+        scheduleQueuedDraftAutostartIfNeeded()
+    }
+
+    private func attachTerminalErrorMessage(from completion: ChatTextRequestTerminalCompletion) {
         let err = completion.errorMessage
         if let interrupted = completion.interruptedMessage {
             err.parentMessage = interrupted
@@ -409,29 +376,21 @@ final class ChatViewModel: ObservableObject {
             parent.activeChildMessageID = err.id
         }
         chatSession.messages.append(err)
-        markSessionMessageActivity(for: err)
-        invalidateCachesAfterMessageMutation()
-        publishMessageStructureChange()
+        chatSession.registerMessageActivity(err)
+        invalidateAllCaches()
+        messageStructureDidChange.send(())
         persistSession(reason: .immediate)
-
-        // A failed text attempt does not complete the narration. Keep its segmenter,
-        // playback cursor, and play/pause intent until retry, completion, or cancellation.
-
-        applyDeferredChatConfigurationIfNeeded()
-        scheduleQueuedDraftAutostartIfNeeded()
     }
 
     private func handleChatStreamFinished() {
         longWaitNotice = nil
-        let finishedAt = Date()
         isToolContinuationLoading = false
         streamAttemptRetryCheckpoint = nil
-        textRequestRuntime.completeSuccessfully(in: chatSession, finishedAt: finishedAt)
+        textRequestRuntime.completeSuccessfully(in: chatSession, finishedAt: Date())
         clearProcessingToolActivitiesFromMessages()
         clearToolActivities()
 
         persistSession(reason: .immediate)
-
         realtimeNarrationCoordinator.finishActiveStream(flushingBufferedText: true)
 
         applyDeferredChatConfigurationIfNeeded()
@@ -441,9 +400,9 @@ final class ChatViewModel: ObservableObject {
     private func handleToolActivity(_ activity: ChatToolActivity) {
         longWaitNotice = nil
         if activity.phase == .generating {
-            markRetryProgressIfNeeded()
+            textRequestRuntime.retry.clearStateAfterProgressIfNeeded()
         } else if activity.phase == .requested {
-            textRequestRuntime.beginRequestRetryScope()
+            textRequestRuntime.retry.reset()
         }
         if activity.phase == .processing {
             isToolContinuationLoading = true
@@ -451,19 +410,9 @@ final class ChatViewModel: ObservableObject {
         }
 
         let message = ensureAssistantMessageForToolActivity()
-        if let index = toolActivities.firstIndex(where: { $0.id == activity.id }) {
-            toolActivities[index] = activity
-        } else {
-            toolActivities.append(activity)
-        }
+        toolActivities.upsert(activity)
         guard let message else { return }
-        var activities = messageToolActivities[message.id] ?? []
-        if let index = activities.firstIndex(where: { $0.id == activity.id }) {
-            activities[index] = activity
-        } else {
-            activities.append(activity)
-        }
-        messageToolActivities[message.id] = activities
+
         var placements = messageToolActivityPlacements[message.id] ?? []
         if let index = placements.firstIndex(where: { $0.id == activity.id }) {
             placements[index].activity = activity
@@ -471,13 +420,18 @@ final class ChatViewModel: ObservableObject {
             placements.append(makeToolActivityPlacement(activity, in: message))
         }
         messageToolActivityPlacements[message.id] = placements
-        persistToolActivityPlacementsIfNeeded(placements, to: message)
+
+        let persistentPlacements = placements.filter { $0.activity.phase.isPersistentToolTracePhase }
+        if message.toolActivityPlacements != persistentPlacements {
+            message.toolActivityPlacements = persistentPlacements
+            persistSession(reason: .throttled)
+        }
         if activity.phase.isPersistentToolTracePhase {
             captureStreamAttemptRetryCheckpoint()
         }
         let fingerprint = ContentFingerprint.make(message.renderFingerprintSource)
         chatSession.refreshSidebarPreviewIfLatest(message)
-        publishMessageContentChange(for: message, fingerprint: fingerprint)
+        messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
     }
 
     private func handleOpenAIResponsesConversationItems(_ items: [JSONValue]) {
@@ -492,16 +446,16 @@ final class ChatViewModel: ObservableObject {
     }
 
     func resolveToolAuthorization(requestID: String, allowed: Bool) {
-        textRequestRuntime.resolveToolAuthorization(requestID: requestID, allowed: allowed)
+        textRequestRuntime.streamingSession.resolveToolAuthorization(requestID: requestID, allowed: allowed)
     }
 
-    private func clearToolActivities() {
+    func clearToolActivities() {
         isToolContinuationLoading = false
         toolActivities.removeAll()
     }
 
     private func captureStreamAttemptRetryCheckpoint() {
-        let messageID = currentAssistantMessageID ?? streamingAssistantMessageID
+        let messageID = textRequestRuntime.currentAssistantMessageID ?? streamingAssistantMessageID
         let message = messageID.flatMap { messageLookup()[$0] }
         streamAttemptRetryCheckpoint = StreamAttemptRetryCheckpoint(
             messageID: message?.id,
@@ -511,29 +465,20 @@ final class ChatViewModel: ObservableObject {
             toolActivityPlacements: message?.toolActivityPlacements ?? [],
             characterCount: message?.characterCount ?? 0,
             activeToolActivities: toolActivities,
-            messageToolActivities: message.flatMap { messageToolActivities[$0.id] } ?? [],
             messageToolActivityPlacements: message.flatMap { messageToolActivityPlacements[$0.id] } ?? [],
-            telemetry: textRequestRuntime.makeTelemetryRetryCheckpoint()
+            telemetry: textRequestRuntime.telemetry.makeRetryCheckpoint()
         )
     }
 
     private func rollbackStreamAttemptRetryCheckpointIfNeeded() {
         guard let checkpoint = streamAttemptRetryCheckpoint else { return }
-        textRequestRuntime.restoreTelemetryRetryCheckpoint(checkpoint.telemetry)
-        let messageID = checkpoint.messageID ?? currentAssistantMessageID ?? streamingAssistantMessageID
+        textRequestRuntime.telemetry.restoreRetryCheckpoint(checkpoint.telemetry)
+        let messageID = checkpoint.messageID ?? textRequestRuntime.currentAssistantMessageID ?? streamingAssistantMessageID
         var didChange = toolActivities != checkpoint.activeToolActivities
         toolActivities = checkpoint.activeToolActivities
 
-        guard let messageID, let message = messageLookup()[messageID] else {
-            return
-        }
+        guard let messageID, let message = messageLookup()[messageID] else { return }
 
-        if messageToolActivities[messageID] != checkpoint.messageToolActivities {
-            messageToolActivities[messageID] = checkpoint.messageToolActivities.isEmpty
-                ? nil
-                : checkpoint.messageToolActivities
-            didChange = true
-        }
         if messageToolActivityPlacements[messageID] != checkpoint.messageToolActivityPlacements {
             messageToolActivityPlacements[messageID] = checkpoint.messageToolActivityPlacements.isEmpty
                 ? nil
@@ -555,10 +500,10 @@ final class ChatViewModel: ObservableObject {
         message.toolActivityPlacements = checkpoint.toolActivityPlacements
         let fingerprint = ContentFingerprint.make(message.renderFingerprintSource)
         if streamingAssistantMessageID == message.id {
-            streamingAssistantFingerprint = fingerprint
+            textRequestRuntime.streamingAssistantFingerprint = fingerprint
         }
         chatSession.refreshSidebarPreviewIfLatest(message)
-        publishMessageContentChange(for: message, fingerprint: fingerprint)
+        messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
         persistSession(reason: .immediate)
     }
 
@@ -568,14 +513,6 @@ final class ChatViewModel: ObservableObject {
 
         if toolActivities.contains(where: { !$0.phase.isPersistentToolTracePhase }) {
             toolActivities.removeAll { !$0.phase.isPersistentToolTracePhase }
-        }
-
-        for messageID in Array(messageToolActivities.keys) {
-            let activities = messageToolActivities[messageID] ?? []
-            let filtered = activities.filter { $0.phase.isPersistentToolTracePhase }
-            guard filtered.count != activities.count else { continue }
-            messageToolActivities[messageID] = filtered.isEmpty ? nil : filtered
-            changedMessageIDs.insert(messageID)
         }
 
         for messageID in Array(messageToolActivityPlacements.keys) {
@@ -592,40 +529,18 @@ final class ChatViewModel: ObservableObject {
             guard let message = lookup[messageID] else { continue }
             let fingerprint = ContentFingerprint.make(message.renderFingerprintSource)
             chatSession.refreshSidebarPreviewIfLatest(message)
-            publishMessageContentChange(for: message, fingerprint: fingerprint)
+            messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
         }
         return true
     }
 
-    private func makeToolActivityPlacement(
-        _ activity: ChatToolActivity,
-        in message: ChatMessage
-    ) -> ChatToolActivityPlacement {
+    private func makeToolActivityPlacement(_ activity: ChatToolActivity, in message: ChatMessage) -> ChatToolActivityPlacement {
         let assistantSegments = message.assistantSegments
         if !assistantSegments.isEmpty {
-            return ChatToolActivityPlacementResolver.placement(
-                for: activity,
-                assistantSegments: assistantSegments
-            )
+            return ChatToolActivityPlacementResolver.placement(for: activity, assistantSegments: assistantSegments)
         }
-
         let parts = message.content.extractThinkParts()
-        return ChatToolActivityPlacementResolver.placement(
-            for: activity,
-            bodyText: parts.body,
-            reasoningText: parts.think
-        )
-    }
-
-    private func persistToolActivityPlacementsIfNeeded(
-        _ placements: [ChatToolActivityPlacement],
-        to message: ChatMessage
-    ) {
-        let persistentPlacements = placements.filter { $0.activity.phase.isPersistentToolTracePhase }
-        let placementsChanged = message.toolActivityPlacements != persistentPlacements
-        guard placementsChanged else { return }
-        message.toolActivityPlacements = persistentPlacements
-        persistSession(reason: .throttled)
+        return ChatToolActivityPlacementResolver.placement(for: activity, bodyText: parts.body, reasoningText: parts.think)
     }
 
     private func clearTerminalToolActivitiesAfterDelay() {
@@ -638,181 +553,224 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    private func ensureStreamingAssistantMessage(
+        initialContent: String,
+        now: Date
+    ) -> (message: ChatMessage, didCreate: Bool) {
+        if let id = textRequestRuntime.currentAssistantMessageID, let existing = messageLookup()[id] {
+            return (existing, false)
+        }
+
+        let message = ChatMessage(
+            content: initialContent,
+            isUser: false,
+            isActive: true,
+            createdAt: now,
+            session: chatSession
+        )
+        let parent: ChatMessage?
+        if let parentID = textRequestRuntime.pendingAssistantParentMessageID,
+           let resolved = messageLookup()[parentID] {
+            parent = resolved
+            textRequestRuntime.pendingAssistantParentMessageID = nil
+        } else {
+            parent = activeBranchMessages().last
+        }
+
+        if let parent {
+            message.parentMessage = parent
+            parent.activeChildMessageID = message.id
+        } else {
+            chatSession.activeRootMessageID = message.id
+        }
+        chatSession.messages.append(message)
+        chatSession.registerMessageActivity(message)
+        invalidateAllCaches()
+        messageStructureDidChange.send(())
+        textRequestRuntime.currentAssistantMessageID = message.id
+        return (message, true)
+    }
+
     private func ensureAssistantMessageForToolActivity() -> ChatMessage? {
-        if let id = currentAssistantMessageID, let existing = messageLookup()[id] {
+        if let id = textRequestRuntime.currentAssistantMessageID, let existing = messageLookup()[id] {
             return existing
         }
+        guard isPriming || isLoading || sending else { return nil }
 
-        guard isPriming || isLoading || sending else {
-            return nil
-        }
-
-        let now = Date()
-        let appendResult = ChatAssistantDeltaAppender.append(
-            piece: "",
-            to: chatSession,
-            currentAssistantMessageID: currentAssistantMessageID,
-            pendingAssistantParentMessageID: pendingAssistantParentMessageID,
-            streamingAssistantMessageID: streamingAssistantMessageID,
-            streamingAssistantFingerprint: streamingAssistantFingerprint,
-            messageLookup: messageLookup(),
-            fallbackParent: { activeBranchMessages().last },
-            now: now
-        )
-        if appendResult.didResolvePendingAssistantParent {
-            pendingAssistantParentMessageID = nil
-        }
-        if appendResult.didCreateMessage {
-            markSessionMessageActivity(for: appendResult.message)
-            invalidateCachesAfterMessageMutation()
-            publishMessageStructureChange()
-            currentAssistantMessageID = appendResult.message.id
-            streamingAssistantMessageID = appendResult.message.id
-            streamingAssistantFingerprint = appendResult.fingerprint
-            applyStreamMetadata(to: appendResult.message)
-            resetStreamingPersistenceState()
+        let (message, didCreate) = ensureStreamingAssistantMessage(initialContent: "", now: Date())
+        if didCreate {
+            streamingAssistantMessageID = message.id
+            textRequestRuntime.streamingAssistantFingerprint = ContentFingerprint.make("")
+            textRequestRuntime.applyStreamMetadata(to: message)
+            textRequestRuntime.telemetry.resetStreamingPersistenceState()
             persistSession(reason: .immediate)
         }
-        return appendResult.message
+        return message
+    }
+
+    private func handleAssistantStreamUpdate(_ update: AssistantStreamUpdate) {
+        guard canAcceptAssistantDelta else { return }
+        if longWaitNotice != nil { longWaitNotice = nil }
+        if isToolContinuationLoading { isToolContinuationLoading = false }
+        clearProcessingToolActivitiesFromMessages()
+        textRequestRuntime.retry.clearStateAfterProgressIfNeeded()
+
+        let initialContent: String
+        switch update {
+        case let .delta(piece): initialContent = piece
+        case .segment: initialContent = ""
+        }
+
+        let (message, didCreate) = ensureStreamingAssistantMessage(initialContent: initialContent, now: Date())
+        let previousFingerprint = (streamingAssistantMessageID == message.id)
+            ? textRequestRuntime.streamingAssistantFingerprint
+            : nil
+
+        let fingerprint: ContentFingerprint
+        let addedCharacterCount: Int
+
+        switch update {
+        case let .delta(piece):
+            if !didCreate, !piece.isEmpty {
+                message.content += piece
+            }
+            fingerprint = didCreate
+                ? ContentFingerprint.make(piece)
+                : (previousFingerprint?.appending(piece) ?? ContentFingerprint.make(message.content))
+            addedCharacterCount = piece.count
+
+        case let .segment(segment):
+            message.appendAssistantSegment(segment)
+            let baseFingerprint = didCreate
+                ? ContentFingerprint.make("")
+                : (previousFingerprint ?? ContentFingerprint.make(message.content))
+            let segmentComponent: String
+            switch segment {
+            case let .reasoning(id, text):
+                segmentComponent = "\u{1D}reasoning:\(id ?? ""):\(text)"
+                addedCharacterCount = text.count
+            case let .text(id, text):
+                segmentComponent = "\u{1D}text:\(id ?? ""):\(text)"
+                addedCharacterCount = text.count
+                if !text.isEmpty {
+                    realtimeNarrationCoordinator.appendDelta(text)
+                }
+            case .tool:
+                segmentComponent = ""
+                addedCharacterCount = 0
+            }
+            fingerprint = baseFingerprint.appending(segmentComponent)
+        }
+
+        streamingAssistantMessageID = message.id
+        textRequestRuntime.streamingAssistantFingerprint = fingerprint
+        textRequestRuntime.applyStreamMetadata(to: message)
+        textRequestRuntime.activity.markAssistantDeltaStarted()
+
+        // Keep the persisted sidebar projection in the same transaction as the
+        // streamed message content. The UI event remains after persistence.
+        chatSession.refreshSidebarPreviewIfLatest(message)
+        if didCreate {
+            textRequestRuntime.telemetry.resetStreamingPersistenceState()
+            persistSession(reason: .immediate)
+        } else if textRequestRuntime.telemetry.shouldForceImmediatePersist(afterAppending: addedCharacterCount) {
+            persistSession(reason: .immediate)
+        } else {
+            // Preserve streamed content durability across app suspends/crashes without
+            // reintroducing per-token synchronous writes.
+            persistSession(reason: .throttled)
+        }
+        messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
+    }
+
+    private var canAcceptAssistantDelta: Bool {
+        isPriming ||
+        isLoading ||
+        sending ||
+        isToolContinuationLoading ||
+        textRequestRuntime.currentAssistantMessageID != nil ||
+        streamingAssistantMessageID != nil
     }
 
     /// Updates the configuration used by future requests.
     /// Active streams keep the snapshot they started with; settings edits are applied after they finish.
     func updateChatConfiguration(_ configuration: ChatServiceConfiguration) {
-        let update = textRequestRuntime.updateConfiguration(configuration)
+        let update = textRequestRuntime.streamingSession.updateConfiguration(
+            configuration,
+            isActiveTextRequest: hasActiveTextRequest
+        )
         guard update.didApply else { return }
 
         objectWillChange.send()
         scheduleQueuedDraftAutostartIfNeeded()
     }
 
-    private func syncChatConfigurationFromSettingsIfNeeded() {
+    func syncChatConfigurationFromSettingsIfNeeded() {
         updateChatConfiguration(runtimeConfigurationResolver.currentConfiguration())
     }
 
     private func applyDeferredChatConfigurationIfNeeded() {
-        let update = textRequestRuntime.applyDeferredConfigurationIfIdle()
+        let update = textRequestRuntime.streamingSession.applyDeferredConfigurationIfIdle(
+            isActiveTextRequest: hasActiveTextRequest
+        )
         if update.didApply {
             objectWillChange.send()
         }
     }
 
-    // MARK: - Helpers (stable ordering & safe trimming)
+    // MARK: - Persistence & Branch Cache
 
-    private func persistSession(reason: SessionPersistReason = .throttled) {
-        sessionMutationController.persistSession(chatSession, reason: reason)
+    func persistSession(reason: SessionPersistReason = .throttled) {
+        sessionPersistence?.ensureSessionTracked(chatSession)
+        sessionPersistence?.persist(session: chatSession, reason: reason)
     }
 
-    private func resetStreamingPersistenceState() { textRequestRuntime.resetStreamingPersistenceState() }
-
-    private func markSessionMessageActivity(for message: ChatMessage) {
-        sessionMutationController.markMessageActivity(in: chatSession, message: message)
+    func invalidateBranchMessagesCache() {
+        branchMessagesCache = []
+        branchMessagesCacheCount = -1
     }
 
-    private func publishMessageContentChange(
-        for message: ChatMessage,
-        fingerprint: ContentFingerprint
-    ) {
-        messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
-    }
-    private func invalidateBranchMessagesCache() { sessionMutationController.invalidateBranchMessagesCache() }
-    private func invalidateMessageLookupCache() { sessionMutationController.invalidateMessageLookupCache() }
-    private func invalidateCachesAfterMessageMutation() { sessionMutationController.invalidateAllCaches() }
-    private func publishBranchChange() { sessionMutationController.publishBranchChange() }
-    private func publishMessageStructureChange() {
-        sessionMutationController.publishMessageStructureChange()
-    }
-
-    private func markRequestActive(pendingParentMessageID: UUID?) {
-        textRequestRuntime.markActive(pendingParentMessageID: pendingParentMessageID)
-    }
-
-    private func markRequestInactive() {
-        textRequestRuntime.markInactive()
-    }
-
-    private func prepareBranchRestart(from parent: ChatMessage) {
-        _ = branchRestartCoordinator.prepareRestart(from: parent)
+    func invalidateAllCaches() {
         invalidateBranchMessagesCache()
-        publishBranchChange()
-        markRequestActive(pendingParentMessageID: parent.id)
+        messageLookupCache = [:]
+        messageLookupCacheCount = -1
     }
 
-    @discardableResult
-    private func createPendingAssistantBranchPlaceholder(
-        parent: ChatMessage,
-        continuing assistant: ChatMessage? = nil
-    ) -> ChatMessage {
-        let placeholder = ChatMessage(
-            content: assistant?.content ?? "",
-            assistantSegments: assistant?.assistantSegments ?? [],
-            openAIResponsesConversationItems: assistant?.openAIResponsesConversationItems ?? [],
-            isUser: false,
-            isActive: true,
-            createdAt: Date(),
-            toolActivityPlacements: assistant?.toolActivityPlacements ?? [],
-            session: chatSession
-        )
-        placeholder.parentMessage = parent
-        if !placeholder.toolActivityPlacements.isEmpty {
-            messageToolActivityPlacements[placeholder.id] = placeholder.toolActivityPlacements
-            messageToolActivities[placeholder.id] = placeholder.toolActivityPlacements.map(\.activity)
+    func messageLookup() -> [UUID: ChatMessage] {
+        let count = chatSession.messages.count
+        if count == messageLookupCacheCount && !messageLookupCache.isEmpty {
+            return messageLookupCache
         }
-        parent.activeChildMessageID = placeholder.id
-        chatSession.messages.append(placeholder)
-        currentAssistantMessageID = placeholder.id
-        streamingAssistantMessageID = placeholder.id
-        streamingAssistantFingerprint = ContentFingerprint.make(placeholder.renderFingerprintSource)
-        pendingAssistantParentMessageID = nil
-        markSessionMessageActivity(for: placeholder)
-        invalidateCachesAfterMessageMutation()
-        publishMessageStructureChange()
-        persistSession(reason: .immediate)
-        return placeholder
+        let lookup = ChatMessageBranchResolver.messageLookup(in: chatSession)
+        messageLookupCache = lookup
+        messageLookupCacheCount = count
+        return lookup
     }
 
-    // MARK: - Telemetry
-
-    private func recordStreamStart(
-        using messages: [ChatMessage],
-        developerPrompt: String?,
-        includeImagesInUserContent: Bool
-    ) {
-        textRequestRuntime.recordStreamStart(
-            using: messages,
-            developerPrompt: developerPrompt,
-            includeImagesInUserContent: includeImagesInUserContent
-        )
-    }
-
-    private func applyStreamMetadata(to message: ChatMessage) {
-        textRequestRuntime.applyStreamMetadata(
-            to: message
-        )
-    }
-
-    private func shouldForceImmediatePersist(afterAppending addedChars: Int) -> Bool { textRequestRuntime.shouldForceImmediatePersist(afterAppending: addedChars) }
-
-    @discardableResult
-    private func finalizeActiveAssistantMessage(reason: String, finishedAt: Date = Date(), errorDescription: String? = nil) -> ChatMessage? {
-        return textRequestRuntime.finalizeActiveAssistantMessage(
+    func activeBranchMessages() -> [ChatMessage] {
+        let count = chatSession.messages.count
+        if count == branchMessagesCacheCount && !branchMessagesCache.isEmpty {
+            return branchMessagesCache
+        }
+        let resolution = ChatMessageBranchResolver.activeBranchMessages(
             in: chatSession,
-            reason: reason,
-            finishedAt: finishedAt,
-            errorDescription: errorDescription
+            repairRootSelection: true
         )
-    }
-
-    private func messageLookup() -> [UUID: ChatMessage] {
-        sessionMutationController.messageLookup(in: chatSession)
-    }
-
-    private func activeBranchMessages() -> [ChatMessage] {
-        sessionMutationController.activeBranchMessages(in: chatSession)
+        branchMessagesCache = resolution.messages
+        branchMessagesCacheCount = count
+        if resolution.didMutate {
+            messageLookupCache = [:]
+            messageLookupCacheCount = -1
+            if resolution.didMutateBranch {
+                invalidateBranchMessagesCache()
+            }
+            persistSession(reason: .immediate)
+        }
+        return resolution.messages
     }
 
     private func requestMessages(through message: ChatMessage) -> [ChatMessage]? {
-        guard let messages = sessionMutationController.messagesThrough(message, in: chatSession),
+        guard let messages = ChatMessageBranchResolver.messagesThrough(message, in: chatSession),
               messages.last?.id == message.id else {
             return nil
         }
@@ -822,12 +780,23 @@ final class ChatViewModel: ObservableObject {
     /// Exposes the cached active branch chain for UI rendering.
     func orderedMessagesCached() -> [ChatMessage] { activeBranchMessages() }
 
-    private func ensureMessageTreeInitializedIfNeeded() {
-        sessionMutationController.repairMessageTreeIfNeeded(
-            in: chatSession,
-            isSending: sending,
-            finalizeDanglingActiveAssistantMessages: { self.finalizeDanglingActiveAssistantMessagesIfNeeded() }
-        )
+    func ensureMessageTreeInitializedIfNeeded() {
+        guard !chatSession.messages.isEmpty, !sending else { return }
+
+        let repair = ChatMessageBranchResolver.repairMessageTree(in: chatSession)
+        var didMutate = repair.didMutate
+        if finalizeDanglingActiveAssistantMessagesIfNeeded() {
+            didMutate = true
+        }
+        guard didMutate else { return }
+
+        if repair.didMutateBranch {
+            invalidateBranchMessagesCache()
+            branchDidChange.send(())
+        }
+        messageLookupCache = [:]
+        messageLookupCacheCount = -1
+        persistSession(reason: .immediate)
     }
 
     @discardableResult
@@ -836,16 +805,16 @@ final class ChatViewModel: ObservableObject {
         var finalizedMessages: [ChatMessage] = []
 
         for message in chatSession.messages where !message.isUser && message.isActive {
-            if textRequestRuntime.finalizeDanglingActiveAssistantMessage(message, now: now) {
+            if textRequestRuntime.telemetry.finalizeDanglingActiveAssistantMessage(message, now: now) {
                 finalizedMessages.append(message)
             }
         }
 
         if !finalizedMessages.isEmpty {
             appendInterruptionErrors(for: finalizedMessages, now: now)
-            markRequestInactive()
-            invalidateCachesAfterMessageMutation()
-            publishMessageStructureChange()
+            textRequestRuntime.activity.markInactive()
+            invalidateAllCaches()
+            messageStructureDidChange.send(())
             persistSession(reason: .immediate)
         }
         return !finalizedMessages.isEmpty
@@ -854,11 +823,7 @@ final class ChatViewModel: ObservableObject {
     private func appendInterruptionErrors(for messages: [ChatMessage], now: Date) {
         for message in messages where message.finishReason == "cancelled" || message.finishReason == "stopped" {
             guard message.activeChildMessageID == nil, message.childMessages.isEmpty else { continue }
-            let alreadyHasErrorChild = message.childMessages.contains {
-                $0.isError
-            }
-            guard !alreadyHasErrorChild else { continue }
-            let errorText = interruptionErrorText(for: message.finishReason)
+            let errorText = ChatAssistantStreamTelemetryCoordinator.interruptionDisplayText(for: message.finishReason)
             let error = ChatMessage(
                 content: errorText,
                 isUser: false,
@@ -886,88 +851,9 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    private func interruptionErrorText(for finishReason: String?) -> String {
-        if finishReason == "stopped" {
-            return NSLocalizedString(
-                "COMMON_STATUS_STOPPED", value: "Stopped.",
-                comment: "Shown when an assistant response is stopped after output starts"
-            )
-        }
-        return NSLocalizedString(
-            "COMMON_STATUS_CANCELLED", value: "Cancelled.",
-            comment: "Shown when an assistant response is cancelled before output starts"
-        )
-    }
+    // MARK: - Streaming & Branch Control
 
-    @discardableResult
-    func send(
-        draft: QueuedChatDraft,
-        ignoringUnsupportedImageInputs: Bool,
-        clearComposerAfterSend: Bool
-    ) -> Bool {
-        guard ensureModelReadyForSending() else { return false }
-        syncChatConfigurationFromSettingsIfNeeded()
-
-        let supportsImageInputs = currentModelSupportsImageInput()
-        let hasImageContext = activeBranchContainsImageInputs(includePending: !draft.imageAttachments.isEmpty)
-        let turnResult = ChatConversationTurnController.startTurn(
-            draft: draft,
-            session: chatSession,
-            hasActiveTextRequest: sending,
-            supportsImageInputs: supportsImageInputs,
-            hasImageInputContext: hasImageContext,
-            ignoringUnsupportedImageInputs: ignoringUnsupportedImageInputs,
-            clearComposerAfterSend: clearComposerAfterSend,
-            prepareForAppend: {
-                cancelQueuedDraftAutostart()
-                resetRetryState()
-                ensureMessageTreeInitializedIfNeeded()
-            },
-            fallbackParent: { activeBranchMessages().last }
-        )
-        guard case let .accepted(turnStart) = turnResult else {
-            return false
-        }
-
-        let userMsg = turnStart.userMessage
-        clearToolActivities()
-        if turnStart.shouldClearEditingBaseMessageID {
-            editingBaseMessageID = nil
-        }
-        markSessionMessageActivity(for: userMsg)
-        invalidateCachesAfterMessageMutation()
-        publishMessageStructureChange()
-        persistSession(reason: .immediate)
-
-        finalizeActiveAssistantMessage(reason: "superseded", finishedAt: Date())
-        markRequestActive(pendingParentMessageID: userMsg.id)
-        if turnStart.shouldClearComposerAfterSend {
-            clearQueuedDraftEditingState()
-            clearComposerDraft()
-        }
-
-        let realtimeTTSActive = realtimeNarrationCoordinator.startPreparedStreamIfNeeded()
-
-        startStreamingCurrentBranch(
-            isVoiceMode: realtimeTTSActive || audioManager.isRealtimeMode,
-            includeImagesInUserContent: supportsImageInputs
-        )
-        return true
-    }
-
-    private func startStreamingCurrentBranch(
-        isVoiceMode: Bool,
-        includeImagesInUserContent: Bool
-    ) {
-        let currentMessages = activeBranchMessages()
-        startStreaming(
-            messages: currentMessages,
-            isVoiceMode: isVoiceMode,
-            includeImagesInUserContent: includeImagesInUserContent
-        )
-    }
-
-    private func startStreaming(
+    func startStreaming(
         messages currentMessages: [ChatMessage],
         isVoiceMode: Bool,
         includeImagesInUserContent: Bool
@@ -975,13 +861,12 @@ final class ChatViewModel: ObservableObject {
         longWaitNotice = nil
         prepareAssistantStreamDestination(for: currentMessages)
         let developerPrompt = runtimeConfigurationResolver.developerPrompt(isVoiceMode: isVoiceMode)
-        recordStreamStart(
+        textRequestRuntime.recordStreamStart(
             using: currentMessages,
-            developerPrompt: developerPrompt,
             includeImagesInUserContent: includeImagesInUserContent
         )
         captureStreamAttemptRetryCheckpoint()
-        textRequestRuntime.fetchStreamedData(
+        textRequestRuntime.streamingSession.fetchStreamedData(
             messages: currentMessages,
             developerPrompt: developerPrompt,
             includeImagesInUserContent: includeImagesInUserContent
@@ -991,75 +876,23 @@ final class ChatViewModel: ObservableObject {
     /// A request ending in an assistant message continues that same message.
     /// Requests ending in a user message keep the existing new-assistant path.
     private func prepareAssistantStreamDestination(for messages: [ChatMessage]) {
-        guard let assistant = messages.last(where: { !$0.isError }),
-              !assistant.isUser else {
-            return
-        }
-
-        currentAssistantMessageID = assistant.id
-        interruptedAssistantMessageID = nil
-        pendingAssistantParentMessageID = nil
+        guard let assistant = messages.last(where: { !$0.isError }), !assistant.isUser else { return }
+        textRequestRuntime.currentAssistantMessageID = assistant.id
+        textRequestRuntime.interruptedAssistantMessageID = nil
+        textRequestRuntime.pendingAssistantParentMessageID = nil
         streamingAssistantMessageID = assistant.id
-        streamingAssistantFingerprint = ContentFingerprint.make(assistant.renderFingerprintSource)
-    }
-
-    // MARK: - Intent
-
-    @discardableResult
-    func sendRealtimeVoiceMessage(_ text: String, imageAttachments: [ChatImageAttachment] = []) -> Bool {
-        guard ensureModelReadyForSending() else { return false }
-        let supportsImageInputs = currentModelSupportsImageInput()
-        let hasExistingImageContext = activeBranchContainsImageInputs(includePending: false)
-
-        let draftPlan = ChatRealtimeVoiceDraftPlanner.plan(
-            text: text,
-            imageAttachments: imageAttachments,
-            supportsImageInputs: supportsImageInputs,
-            hasExistingImageContext: hasExistingImageContext
-        )
-        guard case let .accepted(draft) = draftPlan else {
-            if case let .rejected(userFacingError?) = draftPlan {
-                requestDidFail.send(.validation(userFacingError))
-            }
-            return false
-        }
-
-        prepareRealtimeTTSForNextAssistant()
-        let didSend = send(
-            draft: draft,
-            ignoringUnsupportedImageInputs: false,
-            clearComposerAfterSend: false
-        )
-        if !didSend {
-            realtimeNarrationCoordinator.cancelPreparedAssistant()
-        }
-        return didSend
+        textRequestRuntime.streamingAssistantFingerprint = ContentFingerprint.make(assistant.renderFingerprintSource)
     }
 
     func cancelCurrentRequest(autostartQueuedDraft: Bool = true) {
         guard sending || isLoading || isPriming || isToolContinuationLoading else { return }
         longWaitNotice = nil
-        let finishedAt = Date()
         isToolContinuationLoading = false
         streamAttemptRetryCheckpoint = nil
         cancelQueuedDraftAutostart()
-        let completion = textRequestRuntime.cancelCurrentRequest(in: chatSession, finishedAt: finishedAt)
+        let completion = textRequestRuntime.cancelCurrentRequest(in: chatSession, finishedAt: Date())
 
-        let err = completion.errorMessage
-        if let interrupted = completion.interruptedMessage {
-            err.parentMessage = interrupted
-            interrupted.activeChildMessageID = err.id
-        } else if let parentID = completion.pendingParentMessageID,
-                  let parent = messageLookup()[parentID] {
-            err.parentMessage = parent
-            parent.activeChildMessageID = err.id
-        }
-        chatSession.messages.append(err)
-
-        markSessionMessageActivity(for: err)
-        invalidateCachesAfterMessageMutation()
-        publishMessageStructureChange()
-        persistSession(reason: .immediate)
+        attachTerminalErrorMessage(from: completion)
         clearProcessingToolActivitiesFromMessages()
         clearToolActivities()
 
@@ -1071,161 +904,12 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    private func handleAssistantDelta(_ piece: String) {
-        guard canAcceptAssistantDelta else { return }
-        if longWaitNotice != nil {
-            longWaitNotice = nil
-        }
-        if isToolContinuationLoading {
-            isToolContinuationLoading = false
-        }
-        clearProcessingToolActivitiesFromMessages()
-        markRetryProgressIfNeeded()
-
-        if isPriming {
-            textRequestRuntime.markAssistantDeltaStarted()
-        }
-        let now = Date()
-
-        let appendResult = ChatAssistantDeltaAppender.append(
-            piece: piece,
-            to: chatSession,
-            currentAssistantMessageID: currentAssistantMessageID,
-            pendingAssistantParentMessageID: pendingAssistantParentMessageID,
-            streamingAssistantMessageID: streamingAssistantMessageID,
-            streamingAssistantFingerprint: streamingAssistantFingerprint,
-            messageLookup: messageLookup(),
-            fallbackParent: { activeBranchMessages().last },
-            now: now
-        )
-        if appendResult.didResolvePendingAssistantParent {
-            pendingAssistantParentMessageID = nil
-        }
-        if appendResult.didCreateMessage {
-            markSessionMessageActivity(for: appendResult.message)
-            invalidateCachesAfterMessageMutation()
-            publishMessageStructureChange()
-            currentAssistantMessageID = appendResult.message.id
-        }
-        let message = appendResult.message
-        let fingerprint = appendResult.fingerprint
-        streamingAssistantMessageID = message.id
-        streamingAssistantFingerprint = fingerprint
-
-        applyStreamMetadata(to: message)
-        textRequestRuntime.markAssistantDeltaStarted()
-        // Keep the persisted sidebar projection in the same transaction as the
-        // streamed message content. The UI event remains after persistence.
-        chatSession.refreshSidebarPreviewIfLatest(message)
-        if appendResult.didCreateMessage {
-            resetStreamingPersistenceState()
-            persistSession(reason: .immediate)
-        } else if shouldForceImmediatePersist(afterAppending: piece.count) {
-            persistSession(reason: .immediate)
-        } else {
-            // Preserve streamed content durability across app suspends/crashes without
-            // reintroducing per-token synchronous writes.
-            persistSession(reason: .throttled)
-        }
-        publishMessageContentChange(for: message, fingerprint: fingerprint)
-    }
-
-    private func handleAssistantStreamSegment(_ segment: AssistantStreamSegment) {
-        guard canAcceptAssistantDelta else { return }
-        if longWaitNotice != nil {
-            longWaitNotice = nil
-        }
-        if isToolContinuationLoading {
-            isToolContinuationLoading = false
-        }
-        clearProcessingToolActivitiesFromMessages()
-        markRetryProgressIfNeeded()
-
-        if isPriming {
-            textRequestRuntime.markAssistantDeltaStarted()
-        }
-        let now = Date()
-        let countedPiece: String
-        switch segment {
-        case let .text(_, text):
-            countedPiece = text
-        case let .reasoning(_, text):
-            countedPiece = text
-        case .tool:
-            countedPiece = ""
-        }
-
-        let appendResult = ChatAssistantDeltaAppender.append(
-            piece: "",
-            to: chatSession,
-            currentAssistantMessageID: currentAssistantMessageID,
-            pendingAssistantParentMessageID: pendingAssistantParentMessageID,
-            streamingAssistantMessageID: streamingAssistantMessageID,
-            streamingAssistantFingerprint: streamingAssistantFingerprint,
-            messageLookup: messageLookup(),
-            fallbackParent: { activeBranchMessages().last },
-            now: now
-        )
-        if appendResult.didResolvePendingAssistantParent {
-            pendingAssistantParentMessageID = nil
-        }
-        if appendResult.didCreateMessage {
-            markSessionMessageActivity(for: appendResult.message)
-            invalidateCachesAfterMessageMutation()
-            publishMessageStructureChange()
-            currentAssistantMessageID = appendResult.message.id
-        }
-
-        let message = appendResult.message
-        message.appendAssistantSegment(segment)
-        let segmentFingerprintComponent: String
-        switch segment {
-        case let .reasoning(id, text):
-            segmentFingerprintComponent = "\u{1D}reasoning:\(id ?? ""):\(text)"
-        case let .text(id, text):
-            segmentFingerprintComponent = "\u{1D}text:\(id ?? ""):\(text)"
-        case .tool:
-            segmentFingerprintComponent = ""
-        }
-        let fingerprint = appendResult.fingerprint.appending(segmentFingerprintComponent)
-        streamingAssistantMessageID = message.id
-        streamingAssistantFingerprint = fingerprint
-
-        applyStreamMetadata(to: message)
-        textRequestRuntime.markAssistantDeltaStarted()
-        if case let .text(_, text) = segment, !text.isEmpty {
-            realtimeNarrationCoordinator.appendDelta(text)
-        }
-        // Keep the persisted sidebar projection in the same transaction as the
-        // streamed message content. The UI event remains after persistence.
-        chatSession.refreshSidebarPreviewIfLatest(message)
-        if appendResult.didCreateMessage {
-            resetStreamingPersistenceState()
-            persistSession(reason: .immediate)
-        } else if shouldForceImmediatePersist(afterAppending: countedPiece.count) {
-            persistSession(reason: .immediate)
-        } else {
-            persistSession(reason: .throttled)
-        }
-        publishMessageContentChange(for: message, fingerprint: fingerprint)
-    }
-
-    private var canAcceptAssistantDelta: Bool {
-        isPriming ||
-        isLoading ||
-        sending ||
-        isToolContinuationLoading ||
-        currentAssistantMessageID != nil ||
-        streamingAssistantMessageID != nil
-    }
-
     @discardableResult
     func regenerateSystemMessage(
         _ message: ChatMessage,
         ignoringUnsupportedImageInputs: Bool = false
     ) -> ChatBranchRestartRequestResult {
-        guard !sending else { return .unavailable }
-        guard ensureModelReadyForSending() else { return .unavailable }
+        guard !sending, ensureModelReadyForSending() else { return .unavailable }
         syncChatConfigurationFromSettingsIfNeeded()
         ensureMessageTreeInitializedIfNeeded()
         guard !message.isUser,
@@ -1250,13 +934,12 @@ final class ChatViewModel: ObservableObject {
         afterErrorMessage errorMessage: ChatMessage,
         ignoringUnsupportedImageInputs: Bool = false
     ) -> ChatBranchRestartRequestResult {
-        guard !sending else { return .unavailable }
-        guard ensureModelReadyForSending() else { return .unavailable }
+        guard !sending, ensureModelReadyForSending() else { return .unavailable }
         syncChatConfigurationFromSettingsIfNeeded()
         ensureMessageTreeInitializedIfNeeded()
         guard !errorMessage.isUser,
               errorMessage.isError,
-              let errorLineage = sessionMutationController.messagesThrough(errorMessage, in: chatSession),
+              let errorLineage = ChatMessageBranchResolver.messagesThrough(errorMessage, in: chatSession),
               let precedingUser = errorLineage.dropLast().last(where: \.isUser),
               let destination = errorMessage.parentMessage,
               let requestMessages = requestMessages(through:
@@ -1279,10 +962,7 @@ final class ChatViewModel: ObservableObject {
 
     @discardableResult
     func continueBranchRestart(_ intent: ChatBranchRestartIntent) -> ChatBranchRestartRequestResult {
-        guard let message = messageLookup()[intent.messageID] else {
-            return .unavailable
-        }
-
+        guard let message = messageLookup()[intent.messageID] else { return .unavailable }
         switch intent {
         case .regenerate:
             return regenerateSystemMessage(message, ignoringUnsupportedImageInputs: true)
@@ -1309,24 +989,20 @@ final class ChatViewModel: ObservableObject {
             imageAttachments: context.targetUserMessage.imageAttachments,
             createdAt: context.targetUserMessage.createdAt
         )
-        let plan = ChatTurnDraftPlanner.plan(
-            draft: restartDraft,
-            hasActiveTextRequest: false,
+        let hasImageContext = context.requestMessages.contains { $0.isUser && $0.hasImageAttachments }
+        switch validateTurnDraft(
+            restartDraft,
             supportsImageInputs: supportsImageInputs,
-            hasImageInputContext: context.requestMessages.contains(where: {
-                $0.isUser && $0.hasImageAttachments
-            }),
-            ignoringUnsupportedImageInputs: ignoringUnsupportedImageInputs,
-            clearComposerAfterSend: false
-        )
-        switch plan {
-        case .rejected(.unsupportedImageInputContext):
+            hasImageInputContext: hasImageContext,
+            ignoringUnsupportedImageInputs: ignoringUnsupportedImageInputs
+        ) {
+        case .unsupportedImageInputContext:
             return .requiresUnsupportedImageConfirmation(ChatBranchRestartConfirmation(
                 intent: context.intent,
                 userMessageID: context.targetUserMessage.id,
                 canContinueTextOnly: !restartDraft.trimmedText.isEmpty
             ))
-        case .rejected:
+        case .empty:
             return .unavailable
         case .accepted:
             break
@@ -1335,7 +1011,11 @@ final class ChatViewModel: ObservableObject {
         textRequestRuntime.prepareForBranchRestart(in: chatSession, reason: context.reason)
         persistSession(reason: .immediate)
 
-        prepareBranchRestart(from: context.targetUserMessage)
+        context.targetUserMessage.activeChildMessageID = nil
+        invalidateBranchMessagesCache()
+        branchDidChange.send(())
+        textRequestRuntime.markActive(pendingParentMessageID: context.targetUserMessage.id)
+
         // Preserve the failed branch while continuing its received content in the selected version.
         let assistant = context.requestMessages.last.flatMap { $0.isUser ? nil : $0 }
         let destination = createPendingAssistantBranchPlaceholder(
@@ -1354,28 +1034,67 @@ final class ChatViewModel: ObservableObject {
         return .started
     }
 
+    @discardableResult
+    private func createPendingAssistantBranchPlaceholder(
+        parent: ChatMessage,
+        continuing assistant: ChatMessage? = nil
+    ) -> ChatMessage {
+        let placeholder = ChatMessage(
+            content: assistant?.content ?? "",
+            assistantSegments: assistant?.assistantSegments ?? [],
+            openAIResponsesConversationItems: assistant?.openAIResponsesConversationItems ?? [],
+            isUser: false,
+            isActive: true,
+            createdAt: Date(),
+            toolActivityPlacements: assistant?.toolActivityPlacements ?? [],
+            session: chatSession
+        )
+        placeholder.parentMessage = parent
+        if !placeholder.toolActivityPlacements.isEmpty {
+            messageToolActivityPlacements[placeholder.id] = placeholder.toolActivityPlacements
+        }
+        parent.activeChildMessageID = placeholder.id
+        chatSession.messages.append(placeholder)
+        textRequestRuntime.currentAssistantMessageID = placeholder.id
+        streamingAssistantMessageID = placeholder.id
+        textRequestRuntime.streamingAssistantFingerprint = ContentFingerprint.make(placeholder.renderFingerprintSource)
+        textRequestRuntime.pendingAssistantParentMessageID = nil
+        chatSession.registerMessageActivity(placeholder)
+        invalidateAllCaches()
+        messageStructureDidChange.send(())
+        persistSession(reason: .immediate)
+        return placeholder
+    }
+
     func switchToMessageVersion(_ message: ChatMessage) {
         guard !sending else { return }
         ensureMessageTreeInitializedIfNeeded()
-        sessionMutationController.switchToMessageVersion(message, in: chatSession, isSending: sending)
+        if let parent = message.parentMessage {
+            parent.activeChildMessageID = message.id
+        } else {
+            chatSession.activeRootMessageID = message.id
+        }
+        invalidateBranchMessagesCache()
+        branchDidChange.send(())
+        persistSession(reason: .immediate)
     }
 
     // MARK: - Auto Retry (Text Streaming)
 
     @discardableResult
     func retryLongWaitingStream() -> Bool {
-        guard ensureModelReadyForSending() else { return false }
-        guard longWaitNotice != nil,
+        guard ensureModelReadyForSending(),
+              longWaitNotice != nil,
               hasActiveTextRequest || isToolContinuationLoading else {
             return false
         }
 
         longWaitNotice = nil
-        guard textRequestRuntime.cancelActiveStreamForManualRetry() else {
+        guard textRequestRuntime.streamingSession.cancelActiveStreamForManualRetry() else {
             return false
         }
 
-        resetRetryState()
+        textRequestRuntime.retry.reset()
         isToolContinuationLoading = false
         do {
             try restartCurrentTextRequestUsingLatestConfiguration()
@@ -1387,39 +1106,27 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func scheduleAutoRetry(after error: Error, errorText: String) {
-        textRequestRuntime.cancelScheduledRetry()
-
+        textRequestRuntime.retry.cancelScheduledRetry()
         // Keep the request "active" so the Stop button remains visible.
-        textRequestRuntime.keepActiveForRetry()
+        textRequestRuntime.activity.keepActiveForRetry()
 
-        let plan = textRequestRuntime.planRetry(
-            after: error,
-            errorText: errorText,
-            hasAssistantMessage: currentAssistantMessageID != nil
-        )
-
-        let delay = plan.delay
-
-        textRequestRuntime.scheduleRetry(after: delay) { [weak self] in
+        let plan = textRequestRuntime.retry.planRetry(after: error, errorText: errorText)
+        textRequestRuntime.retry.scheduleRetry(after: plan.delay) { [weak self] in
             self?.performScheduledAutoRetry()
         }
     }
 
     @discardableResult
     func retryInterruptedAssistantStreamAfterFailure() -> Bool {
-        guard let failure = activeBranchMessages().last,
-              failure.isError else {
-            return false
-        }
+        guard let failure = activeBranchMessages().last, failure.isError else { return false }
         return retry(afterErrorMessage: failure) == .started
     }
 
     private func performScheduledAutoRetry() {
         guard isLoading || isPriming || sending || isToolContinuationLoading else {
-            resetRetryState()
+            textRequestRuntime.retry.reset()
             return
         }
-
         do {
             try restartCurrentTextRequestUsingLatestConfiguration()
         } catch {
@@ -1439,7 +1146,7 @@ final class ChatViewModel: ObservableObject {
         let supportsImageInputs = currentModelSupportsImageInput()
         // A retry may use new settings, but cannot silently remove inputs that
         // were included in the failed attempt. Explicit text-only sends stay valid.
-        if textRequestRuntime.activeIncludeImagesInUserContent,
+        if textRequestRuntime.telemetry.activeIncludeImagesInUserContent,
            !supportsImageInputs,
            requestMessages.contains(where: { $0.isUser && $0.hasImageAttachments }) {
             throw ChatNetworkError.unsupportedImageInput
@@ -1455,7 +1162,7 @@ final class ChatViewModel: ObservableObject {
             }
         }
 
-        textRequestRuntime.prepareConfigurationForRetry(runtimeConfigurationResolver.currentConfiguration())
+        textRequestRuntime.streamingSession.prepareConfigurationForRetry(runtimeConfigurationResolver.currentConfiguration())
         startStreaming(
             messages: requestMessages,
             isVoiceMode: audioManager.isRealtimeMode,
@@ -1464,24 +1171,23 @@ final class ChatViewModel: ObservableObject {
         persistSession(reason: .immediate)
     }
 
-    private func markRetryProgressIfNeeded() {
-        textRequestRuntime.clearRetryStateAfterProgressIfNeeded()
-    }
-
-    private func resetRetryState() {
-        textRequestRuntime.resetRetryState()
-    }
-
     // MARK: - Session Management
     func attach(session newSession: ChatSession) {
-        guard chatSession.id == newSession.id else { return }
-        if chatSession !== newSession {
-            chatSession = newSession
-            invalidateCachesAfterMessageMutation()
-            ensureMessageTreeInitializedIfNeeded()
+        guard chatSession.id == newSession.id, chatSession !== newSession else { return }
+        chatSession = newSession
+        invalidateAllCaches()
+        ensureMessageTreeInitializedIfNeeded()
+    }
+}
+
+extension Array where Element: Identifiable {
+    mutating func upsert(_ element: Element) {
+        if let index = firstIndex(where: { $0.id == element.id }) {
+            self[index] = element
+        } else {
+            append(element)
         }
     }
-
 }
 
 enum ChatToolActivityPlacementResolver {

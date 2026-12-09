@@ -42,7 +42,7 @@ struct DataManagementView: View {
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
         }
-        .modifier(DataExportPresentation(model: model, source: .backup))
+        .dataExportPresentation(model: model, source: .backup)
         .sheet(item: $model.preview) { preview in
             DataImportPreviewView(preview: preview, progressMessage: model.progressMessage(for: .mergeImport), errorMessage: model.errorMessage) {
                 model.preview = nil
@@ -51,12 +51,7 @@ struct DataManagementView: View {
             }
             .interactiveDismissDisabled(model.isBusy)
         }
-        .alert("DATA_MANAGEMENT", isPresented: Binding(
-            get: { model.errorMessage != nil && model.preview == nil },
-            set: { if !$0 { model.errorMessage = nil } }
-        )) {
-            Button("COMMON_ACTION_OK", role: .cancel) { model.errorMessage = nil }
-        } message: { Text(model.errorMessage ?? "") }
+        .errorAlert("DATA_MANAGEMENT", message: $model.errorMessage, when: model.preview == nil)
     }
 
     @ViewBuilder
@@ -216,7 +211,7 @@ struct DataStorageChart: View {
                         ProgressView().controlSize(.small).accessibilityLabel("COMMON_LOADING_ELLIPSIS")
                     }
                 }
-                Text(usage.map { bytes($0.total) } ?? "—").font(.system(.title, design: .rounded).weight(.semibold))
+                Text(usage.map { formattedStorageSize($0.total) } ?? "—").font(.system(.title, design: .rounded).weight(.semibold))
                     .contentTransition(.numericText())
             }
             GeometryReader { geometry in
@@ -242,7 +237,7 @@ struct DataStorageChart: View {
                             Circle().fill(category.color).frame(width: 8, height: 8).accessibilityHidden(true)
                             Text(category.title)
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        Text(usage == nil ? "—" : bytes(category.bytes)).monospacedDigit().foregroundStyle(.secondary)
+                        Text(usage == nil ? "—" : formattedStorageSize(category.bytes)).monospacedDigit().foregroundStyle(.secondary)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .accessibilityElement(children: .combine)
@@ -252,10 +247,6 @@ struct DataStorageChart: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
-    }
-
-    private func bytes(_ count: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 }
 
@@ -268,18 +259,18 @@ private struct DataCleanupView: View {
         Form {
             if let usage = model.usage {
                 Section {
-                    LabeledContent("STORAGE_RECLAIMABLE", value: bytes(usage.reclaimable + (model.unusedFiles?.reduce(0) { $0 + $1.bytes } ?? 0)))
+                    LabeledContent("STORAGE_RECLAIMABLE", value: formattedStorageSize(usage.reclaimable + (model.unusedFiles?.reduce(0) { $0 + $1.bytes } ?? 0)))
                         .font(.headline)
                 }
                 Section("STORAGE_NETWORK_CACHE") {
-                    LabeledContent("STORAGE_USED", value: bytes(usage.networkCache))
+                    LabeledContent("STORAGE_USED", value: formattedStorageSize(usage.networkCache))
                     Button { selectedCleanup = .networkCache } label: {
                         DataOperationButtonLabel(title: LocalizedStringResource("STORAGE_ACTION_CLEAR_NETWORK_CACHE", defaultValue: "Clear Network Cache"), progressMessage: model.progressMessage(for: .cleanNetworkCache))
                     }
                     .disabled(usage.networkCache == 0)
                 }
                 Section("STORAGE_TEMPORARY_FILES") {
-                    LabeledContent("STORAGE_RECLAIMABLE", value: bytes(usage.reclaimableTemporaryFiles))
+                    LabeledContent("STORAGE_RECLAIMABLE", value: formattedStorageSize(usage.reclaimableTemporaryFiles))
                     Button { selectedCleanup = .temporaryFiles } label: {
                         DataOperationButtonLabel(title: LocalizedStringResource("STORAGE_ACTION_REMOVE_TEMPORARY_FILES", defaultValue: "Remove Temporary Files"), progressMessage: model.progressMessage(for: .cleanTemporaryFiles))
                     }
@@ -308,19 +299,11 @@ private struct DataCleanupView: View {
         } message: {
             Text(LocalizedStringResource("COMMON_IRREVERSIBLE_WARNING", defaultValue: "This action cannot be undone."))
         }
-        .alert("STORAGE_CACHE_AND_CLEANUP", isPresented: Binding(
-            get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
-        )) {
-            Button("COMMON_ACTION_OK", role: .cancel) { model.errorMessage = nil }
-        } message: { Text(model.errorMessage ?? "") }
+        .errorAlert("STORAGE_CACHE_AND_CLEANUP", message: $model.errorMessage)
     }
 
     private var cleanupTitle: String {
         selectedCleanup == .networkCache ? String(localized: "STORAGE_ACTION_CLEAR_NETWORK_CACHE", defaultValue: "Clear Network Cache") : String(localized: "STORAGE_ACTION_REMOVE_TEMPORARY_FILES", defaultValue: "Remove Temporary Files")
-    }
-
-    private func bytes(_ count: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 }
 
@@ -377,6 +360,10 @@ struct DataImportPreviewView: View {
         }
     }
 
+    private var skippedIssueCount: Int? {
+        skippedCategories.contains { $0.hasUnknownLoss } ? nil : skippedCategories.reduce(0) { $0 + max($1.skipped, $1.issues.count) }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -386,10 +373,7 @@ struct DataImportPreviewView: View {
                     Section { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
                 }
             }
-            .formStyle(.grouped)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .inlineGroupedForm()
             .navigationTitle("DATA_IMPORT_PREVIEW")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("COMMON_ACTION_CANCEL", action: cancel).disabled(isBusy) }
@@ -427,7 +411,7 @@ struct DataImportPreviewView: View {
     private var statistics: some View {
         statistic("DATA_NEW_MESSAGES", count: messageChanges.filter { $0.kind == .added || $0.kind == .branch }.count)
         statistic("DATA_UPDATED_MESSAGES", count: messageChanges.filter { $0.kind == .updated }.count)
-        statistic(LocalizedStringResource("DATA_ISSUES_FOUND", defaultValue: "Issues Found"), count: skippedCategories.contains { $0.hasUnknownLoss } ? nil : skippedCategories.reduce(0) { $0 + max($1.skipped, $1.issues.count) })
+        statistic(LocalizedStringResource("DATA_ISSUES_FOUND", defaultValue: "Issues Found"), count: skippedIssueCount)
     }
 
     @ViewBuilder
@@ -469,7 +453,7 @@ struct DataImportPreviewView: View {
         if !skippedCategories.isEmpty {
             NavigationLink {
                 skippedItems.navigationTitle(LocalizedStringResource("DATA_ISSUES_FOUND", defaultValue: "Issues Found"))
-            } label: { previewRow(LocalizedStringResource("DATA_ISSUES_FOUND", defaultValue: "Issues Found"), count: skippedCategories.contains { $0.hasUnknownLoss } ? nil : skippedCategories.reduce(0) { $0 + max($1.skipped, $1.issues.count) }) }
+            } label: { previewRow(LocalizedStringResource("DATA_ISSUES_FOUND", defaultValue: "Issues Found"), count: skippedIssueCount) }
         }
     }
 
@@ -546,10 +530,7 @@ struct DataImportPreviewView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .inlineGroupedForm()
     }
 
     private func messageChange(_ change: DataImportChange, message: ChatMessageBackup) -> some View {
@@ -594,10 +575,7 @@ struct DataImportPreviewView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .inlineGroupedForm()
     }
 
     private struct RecoverySection: Identifiable {
@@ -614,10 +592,7 @@ struct DataImportPreviewView: View {
                 skippedSection(section.category, isLocal: section.isLocal)
             }
         }
-        .formStyle(.grouped)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .inlineGroupedForm()
     }
 
     private func selectedMessage(in session: ChatSessionBackup, messages: [UUID: ChatMessageBackup]) -> ChatMessageBackup? {
@@ -641,27 +616,10 @@ struct DataImportPreviewView: View {
             ForEach(category.issues) { issue in
                 NavigationLink {
                     Form {
-                        Section(issue.reason.title) {
-                            Text(issue.explanation)
-                            ForEach(issue.fields, id: \.self) { field in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(DataRecoveryIssue.fieldTitle(field)).font(.headline)
-                                    if let explanation = issue.fieldProblems[field] {
-                                        Text(explanation).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                        Section(LocalizedStringResource("MESSAGE_TITLE", defaultValue: "Message")) {
-                            if let date = issue.date { Text(date, format: .dateTime).font(.caption).foregroundStyle(.secondary) }
-                            Text(issue.name).textSelection(.enabled)
-                        }
+                        DataRecoveryIssueSections(issue: issue)
                     }
-                    .formStyle(.grouped)
+                    .inlineGroupedForm()
                     .navigationTitle("DATA_ISSUE_DETAILS")
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(issue.name).lineLimit(2)
@@ -759,31 +717,95 @@ struct DataOperationButtonLabel: View {
     }
 }
 
-struct DataExportPresentation: ViewModifier {
-    @ObservedObject var model: DataManagementModel
-    let source: DataPreparedExport.Source
+func formattedStorageSize(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
 
-    private var export: DataPreparedExport? {
-        model.preparedExport?.source == source ? model.preparedExport : nil
+struct DataRecoveryIssueSections: View {
+    let issue: DataRecoveryIssue
+    var showRawFieldNames = false
+    var content: String? = nil
+    var error: String? = nil
+
+    var body: some View {
+        Section(issue.reason.title) {
+            Text(issue.explanation)
+            ForEach(issue.fields, id: \.self) { field in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(DataRecoveryIssue.fieldTitle(field)).font(.headline)
+                    if let explanation = issue.fieldProblems[field] {
+                        Text(explanation).foregroundStyle(.secondary)
+                    }
+                    if showRawFieldNames {
+                        Text(field).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        Section(LocalizedStringResource("MESSAGE_TITLE", defaultValue: "Message")) {
+            if let date = issue.date {
+                Text(date, format: .dateTime).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(content ?? issue.name).textSelection(.enabled)
+            if let error { Text(error).foregroundStyle(.red) }
+        }
     }
+}
+
+struct DataExportPresentation: ViewModifier {
+    let export: DataPreparedExport?
+    let onFinish: (Error?) -> Void
 
     func body(content: Content) -> some View {
         #if os(macOS)
         content.fileExporter(
-            isPresented: Binding(get: { export != nil }, set: { if !$0 { model.finishExport(source: source) } }),
+            isPresented: Binding(get: { export != nil }, set: { if !$0 { onFinish(nil) } }),
             document: export?.document, contentType: .zip,
             defaultFilename: export?.archive.url.deletingPathExtension().lastPathComponent
         ) { result in
-            if case .failure(let error) = result { model.finishExport(source: source, error: error) }
-            else { model.finishExport(source: source) }
+            if case .failure(let error) = result { finish(error) } else { onFinish(nil) }
         }
         #else
         content.background {
             DataExportSharePresenter(url: export?.archive.url) { _, error in
-                model.finishExport(source: source, error: error)
+                finish(error)
             }
             .frame(width: 1, height: 1)
         }
         #endif
+    }
+
+    private func finish(_ error: Error?) {
+        onFinish((error as? CocoaError)?.code == .userCancelled ? nil : error)
+    }
+}
+
+extension View {
+    func errorAlert(_ title: LocalizedStringKey, message: Binding<String?>, when condition: Bool = true) -> some View {
+        alert(title, isPresented: Binding(
+            get: { message.wrappedValue != nil && condition },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("COMMON_ACTION_OK", role: .cancel) { message.wrappedValue = nil }
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
+    }
+
+    func inlineGroupedForm() -> some View {
+        formStyle(.grouped)
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    func dataExportPresentation(export: DataPreparedExport?, onFinish: @escaping (Error?) -> Void) -> some View {
+        modifier(DataExportPresentation(export: export, onFinish: onFinish))
+    }
+
+    func dataExportPresentation(model: DataManagementModel, source: DataPreparedExport.Source) -> some View {
+        dataExportPresentation(export: model.preparedExport?.source == source ? model.preparedExport : nil) { error in
+            model.finishExport(source: source, error: error)
+        }
     }
 }

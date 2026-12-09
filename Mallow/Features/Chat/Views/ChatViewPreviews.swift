@@ -9,48 +9,26 @@ import SwiftUI
 import SwiftData
 import Foundation
 
-@MainActor
-private func makePreviewChatSessions(
-    settingsManager: SettingsManager = .shared,
-    reachability: ServerReachabilityMonitor = .shared,
-    audioManager: GlobalAudioManager = .shared
-) -> ChatSessionsViewModel {
-    ChatSessionsViewModel(
-        settingsManager: settingsManager,
-        reachability: reachability,
-        audioManager: audioManager
-    )
-}
-
-@MainActor
-private func makePreviewChatViewModel(
-    session: ChatSession,
-    settingsManager: SettingsManager = .shared,
-    reachability: ServerReachabilityMonitor = .shared,
-    audioManager: GlobalAudioManager = .shared
-) -> ChatViewModel {
-    ChatViewModel(
-        chatSession: session,
-        settingsManager: settingsManager,
-        reachability: reachability,
-        audioManager: audioManager
-    )
-}
-
-private struct ChatViewAttachmentPreviewScene: View {
+private struct ChatPreviewHost: View {
     private let settingsManager: SettingsManager
     private let speechManager: SpeechInputManager
     private let overlayVM: MallowOverlayViewModel
-    private let session: ChatSession
+    private let sessionsVM: ChatSessionsViewModel
+    private let viewModel: ChatViewModel
 
-    init() {
+    @MainActor
+    init(
+        selectedModel: String? = nil,
+        configure: (ChatViewModel) -> Void = { _ in }
+    ) {
         let settingsManager = SettingsManager.shared
-        settingsManager.updateChatSettings(apiURL: settingsManager.chatSettings.apiURL, selectedModel: "gpt-5")
+        if let selectedModel {
+            settingsManager.updateChatSettings(apiURL: settingsManager.chatSettings.apiURL, selectedModel: selectedModel)
+        }
         self.settingsManager = settingsManager
 
         let speechManager = SpeechInputManager()
         self.speechManager = speechManager
-
         self.overlayVM = MallowOverlayViewModel(
             speechInputManager: speechManager,
             audioManager: GlobalAudioManager.shared,
@@ -58,45 +36,43 @@ private struct ChatViewAttachmentPreviewScene: View {
             settingsManager: settingsManager,
             reachabilityMonitor: ServerReachabilityMonitor.shared
         )
-        self.session = ChatSession()
+        self.sessionsVM = ChatSessionsViewModel(
+            settingsManager: settingsManager,
+            reachability: ServerReachabilityMonitor.shared,
+            audioManager: GlobalAudioManager.shared
+        )
+        let viewModel = ChatViewModel(
+            chatSession: ChatSession(),
+            settingsManager: settingsManager,
+            reachability: ServerReachabilityMonitor.shared,
+            audioManager: GlobalAudioManager.shared
+        )
+        configure(viewModel)
+        self.viewModel = viewModel
     }
 
     var body: some View {
-        ChatView(viewModel: makePreviewChatViewModel(session: session, settingsManager: settingsManager))
+        ChatView(viewModel: viewModel)
             .modelContainer(for: [ChatSession.self, ChatMessage.self, AppSettings.self], inMemory: true)
             .environmentObject(GlobalAudioManager.shared)
             .environmentObject(settingsManager)
-            .environmentObject(makePreviewChatSessions(settingsManager: settingsManager))
+            .environmentObject(sessionsVM)
             .environmentObject(speechManager)
             .environmentObject(overlayVM)
             .environmentObject(AppErrorCenter.shared)
     }
 }
 
-private struct ChatViewSupportingContentPreviewScene: View {
-    private let settingsManager: SettingsManager
-    private let speechManager: SpeechInputManager
-    private let overlayVM: MallowOverlayViewModel
-    private let viewModel: ChatViewModel
+#Preview {
+    ChatPreviewHost()
+}
 
-    init() {
-        let settingsManager = SettingsManager.shared
-        settingsManager.updateChatSettings(apiURL: settingsManager.chatSettings.apiURL, selectedModel: "gpt-5")
-        self.settingsManager = settingsManager
+#Preview("Composer With Attachment", traits: .fixedLayout(width: 900, height: 240)) {
+    ChatPreviewHost(selectedModel: "gpt-5")
+}
 
-        let speechManager = SpeechInputManager()
-        self.speechManager = speechManager
-
-        self.overlayVM = MallowOverlayViewModel(
-            speechInputManager: speechManager,
-            audioManager: GlobalAudioManager.shared,
-            errorCenter: AppErrorCenter.shared,
-            settingsManager: settingsManager,
-            reachabilityMonitor: ServerReachabilityMonitor.shared
-        )
-
-        let session = ChatSession()
-        let viewModel = makePreviewChatViewModel(session: session, settingsManager: settingsManager)
+#Preview("Composer With Supporting Content", traits: .fixedLayout(width: 900, height: 340)) {
+    ChatPreviewHost(selectedModel: "gpt-5") { viewModel in
         viewModel.userMessage = "待发送的草稿"
         _ = viewModel.enqueueCurrentDraft()
         viewModel.pendingImageAttachments = [
@@ -107,46 +83,5 @@ private struct ChatViewSupportingContentPreviewScene: View {
         ]
         viewModel.userMessage = "正在编辑的消息"
         viewModel.editingBaseMessageID = UUID()
-        self.viewModel = viewModel
     }
-
-    var body: some View {
-        ChatView(viewModel: viewModel)
-            .modelContainer(for: [ChatSession.self, ChatMessage.self, AppSettings.self], inMemory: true)
-            .environmentObject(GlobalAudioManager.shared)
-            .environmentObject(settingsManager)
-            .environmentObject(makePreviewChatSessions(settingsManager: settingsManager))
-            .environmentObject(speechManager)
-            .environmentObject(overlayVM)
-            .environmentObject(AppErrorCenter.shared)
-    }
-}
-
-#Preview {
-    let session = ChatSession()
-    let speechManager = SpeechInputManager()
-    let overlayVM = MallowOverlayViewModel(
-        speechInputManager: speechManager,
-        audioManager: GlobalAudioManager.shared,
-        errorCenter: AppErrorCenter.shared,
-        settingsManager: SettingsManager.shared,
-        reachabilityMonitor: ServerReachabilityMonitor.shared
-    )
-
-    ChatView(viewModel: makePreviewChatViewModel(session: session))
-        .modelContainer(for: [ChatSession.self, ChatMessage.self, AppSettings.self], inMemory: true)
-        .environmentObject(GlobalAudioManager.shared)
-        .environmentObject(SettingsManager.shared)
-        .environmentObject(makePreviewChatSessions())
-        .environmentObject(speechManager)
-        .environmentObject(overlayVM)
-        .environmentObject(AppErrorCenter.shared)
-}
-
-#Preview("Composer With Attachment", traits: .fixedLayout(width: 900, height: 240)) {
-    ChatViewAttachmentPreviewScene()
-}
-
-#Preview("Composer With Supporting Content", traits: .fixedLayout(width: 900, height: 340)) {
-    ChatViewSupportingContentPreviewScene()
 }

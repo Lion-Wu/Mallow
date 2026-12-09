@@ -7,16 +7,7 @@
 
 import Foundation
 
-protocol ChatEndpointResolving: Sendable {
-    func endpointCandidates(for base: String, preferredProvider: ChatProvider?) -> [ChatAPIEndpointCandidate]
-    func streamingCandidates(
-        for base: String,
-        providerHint: ChatProvider?,
-        styleHint: ChatRequestStyle?
-    ) -> [ChatAPIEndpointCandidate]
-}
-
-struct DefaultChatEndpointResolver: ChatEndpointResolving {
+struct DefaultChatEndpointResolver: Sendable {
     func endpointCandidates(for base: String, preferredProvider: ChatProvider?) -> [ChatAPIEndpointCandidate] {
         ChatAPIEndpointResolver.endpointCandidates(for: base, preferredProvider: preferredProvider)
     }
@@ -42,28 +33,8 @@ struct DefaultChatEndpointResolver: ChatEndpointResolving {
             }
         }
 
-        return prioritized(candidates, preferredStyle: styleHint ?? defaultStyleHint(for: base))
-    }
-
-    private func prioritized(
-        _ candidates: [ChatAPIEndpointCandidate],
-        preferredStyle: ChatRequestStyle?
-    ) -> [ChatAPIEndpointCandidate] {
-        guard let preferredStyle else { return candidates }
-        return candidates.enumerated().sorted { lhs, rhs in
-            let lhsPreferred = lhs.element.style == preferredStyle
-            let rhsPreferred = rhs.element.style == preferredStyle
-            if lhsPreferred != rhsPreferred {
-                return lhsPreferred && !rhsPreferred
-            }
-            return lhs.offset < rhs.offset
-        }.map(\.element)
-    }
-
-    private func defaultStyleHint(for base: String) -> ChatRequestStyle? {
-        guard let comps = ChatEndpointBaseURL.normalizedComponents(from: base) else { return nil }
-        return ChatEndpointCandidateFactory.explicitStyleHint(from: comps)
-            ?? ChatEndpointOfficialProviderDetector.preferredRequestStyle(for: comps)
+        let preferredStyle = styleHint ?? ChatAPIEndpointResolver.defaultStyleHint(for: base)
+        return ChatAPIEndpointResolver.prioritized(candidates, preferredStyle: preferredStyle)
     }
 }
 
@@ -90,11 +61,14 @@ enum ChatAPIEndpointResolver {
         preferredStyle: ChatRequestStyle? = nil
     ) -> ChatAPIEndpointCandidate? {
         guard let comps = ChatEndpointBaseURL.normalizedComponents(from: base) else { return nil }
-        return ChatEndpointCandidateFactory.candidate(
-            for: provider,
-            base: comps,
-            preferredStyle: preferredStyle
-        )
+        var candidates: [ChatAPIEndpointCandidate] = []
+        appendCandidates(for: provider, base: comps, to: &candidates)
+        guard !candidates.isEmpty else { return nil }
+
+        let effectiveStyle = preferredStyle
+            ?? explicitStyleHint(from: comps)
+            ?? ChatEndpointOfficialProviderDetector.preferredRequestStyle(for: comps)
+        return effectiveStyle.flatMap { style in candidates.first { $0.style == style } } ?? candidates.first
     }
 
     static func autoDetectionCandidates(
@@ -102,15 +76,8 @@ enum ChatAPIEndpointResolver {
         preferredProvider: ChatProvider? = nil
     ) -> [ChatAPIEndpointCandidate] {
         guard let comps = ChatEndpointBaseURL.normalizedComponents(from: base) else { return [] }
-
-        var candidates = endpointCandidates(for: base, preferredProvider: preferredProvider)
-        candidates = uniqueCandidates(candidates)
-
-        if candidates.isEmpty {
-            return fallbackCandidates(for: base, preferredProvider: preferredProvider)
-        }
-
-        let preferredStyle = ChatEndpointCandidateFactory.explicitStyleHint(from: comps)
+        let candidates = endpointCandidates(for: base, preferredProvider: preferredProvider)
+        let preferredStyle = explicitStyleHint(from: comps)
             ?? ChatEndpointOfficialProviderDetector.preferredRequestStyle(for: comps)
         return prioritized(candidates, preferredStyle: preferredStyle)
     }
@@ -123,10 +90,15 @@ enum ChatAPIEndpointResolver {
         guard let comps = ChatEndpointBaseURL.normalizedComponents(from: base) else { return [] }
         let path = ChatEndpointBaseURL.canonicalPath(comps.path).lowercased()
         let host = (comps.host ?? "").lowercased()
-        let port = comps.port
 
-        var order = providerOrder(path: path, host: host, port: port, preferred: preferredProvider)
-        switch ChatEndpointCandidateFactory.explicitStyleHint(from: comps) {
+        var order = providerOrder(
+            path: path,
+            host: host,
+            port: comps.port,
+            isLocal: ChatEndpointBaseURL.isLocalHost(host),
+            preferred: preferredProvider
+        )
+        switch explicitStyleHint(from: comps) {
         case .anthropicMessages:
             order.insert(.anthropic, at: 0)
         case .lmStudioRESTV1:
@@ -137,28 +109,19 @@ enum ChatAPIEndpointResolver {
 
         var candidates: [ChatAPIEndpointCandidate] = []
         candidates.reserveCapacity(order.count + 2)
-
         for provider in order {
-            ChatEndpointCandidateFactory.appendCandidates(for: provider, base: comps, to: &candidates)
+            appendCandidates(for: provider, base: comps, to: &candidates)
         }
         return candidates
     }
 
-    private static func fallbackCandidates(
-        for base: String,
-        preferredProvider: ChatProvider?
-    ) -> [ChatAPIEndpointCandidate] {
-        var fallback = endpointCandidates(for: base, preferredProvider: preferredProvider)
-        if let preferredProvider {
-            let preferredOnly = fallback.filter { $0.provider == preferredProvider }
-            if !preferredOnly.isEmpty {
-                fallback = preferredOnly
-            }
-        }
-        return fallback
+    static func defaultStyleHint(for base: String) -> ChatRequestStyle? {
+        guard let comps = ChatEndpointBaseURL.normalizedComponents(from: base) else { return nil }
+        return explicitStyleHint(from: comps)
+            ?? ChatEndpointOfficialProviderDetector.preferredRequestStyle(for: comps)
     }
 
-    private static func prioritized(
+    static func prioritized(
         _ candidates: [ChatAPIEndpointCandidate],
         preferredStyle: ChatRequestStyle?
     ) -> [ChatAPIEndpointCandidate] {
@@ -173,35 +136,112 @@ enum ChatAPIEndpointResolver {
         }.map(\.element)
     }
 
-    private static func uniqueCandidates(_ candidates: [ChatAPIEndpointCandidate]) -> [ChatAPIEndpointCandidate] {
-        var unique: [ChatAPIEndpointCandidate] = []
-        unique.reserveCapacity(candidates.count)
-        for candidate in candidates {
-            appendUnique(candidate, to: &unique)
+    private static func explicitStyleHint(from base: URLComponents) -> ChatRequestStyle? {
+        let path = ChatEndpointBaseURL.canonicalPath(base.path)
+        if path.hasSuffix("/chat/completions") || path.hasSuffix("/v1beta/openai") {
+            return .openAIChatCompletions
         }
-        return unique
+        if path.hasSuffix("/responses") {
+            return .openAIResponses
+        }
+        if path.hasSuffix("/messages") {
+            return .anthropicMessages
+        }
+        if ChatEndpointOfficialProviderDetector.preferredRequestStyle(for: base) == nil,
+           path.hasSuffix("/api/v1/chat") || path.hasSuffix("/api/v1/models") || path.hasSuffix("/api/v1") {
+            return .lmStudioRESTV1
+        }
+        return nil
     }
 
-    private static func providerOrder(path: String, host: String, port: Int?, preferred: ChatProvider?) -> [ChatProvider] {
-        ChatEndpointProviderOrder.providers(
-            for: ChatEndpointProviderOrderContext(
-                path: path,
-                host: host,
-                port: port,
-                isLocal: ChatEndpointBaseURL.isLocalHost(host)
-            ),
-            preferred: preferred
-        )
+    private static func providerOrder(
+        path: String,
+        host: String,
+        port: Int?,
+        isLocal: Bool,
+        preferred: ChatProvider?
+    ) -> [ChatProvider] {
+        var heuristics: [ChatProvider] = []
+        func append(_ provider: ChatProvider, to list: inout [ChatProvider]) {
+            guard !list.contains(provider) else { return }
+            list.append(provider)
+        }
+
+        if ChatEndpointBaseURL.hostMatchesOfficialDomain(host, domain: "anthropic.com") {
+            append(.anthropic, to: &heuristics)
+        }
+        if ChatEndpointOfficialProviderDetector.isKnownOpenAICompatibleHost(host) || path.contains("/v1beta/openai") {
+            append(.openAI, to: &heuristics)
+        }
+        if host.contains("lmstudio") || (isLocal && port == 1234) {
+            append(.lmStudio, to: &heuristics)
+        }
+
+        var order: [ChatProvider] = []
+        if !heuristics.isEmpty {
+            heuristics.forEach { append($0, to: &order) }
+            if let preferred, preferred != .unknown {
+                append(preferred, to: &order)
+            }
+        } else {
+            if let preferred, preferred != .unknown {
+                append(preferred, to: &order)
+            }
+            append(.unknown, to: &order)
+            append(.openAI, to: &order)
+        }
+
+        append(.unknown, to: &order)
+        if isLocal || preferred == .lmStudio || heuristics.contains(.lmStudio) {
+            append(.lmStudio, to: &order)
+        }
+        append(.openAI, to: &order)
+        if preferred == .anthropic || heuristics.contains(.anthropic) {
+            append(.anthropic, to: &order)
+        }
+        return order
     }
 
-    private static func appendUnique(
-        _ candidate: ChatAPIEndpointCandidate?,
+    private static func appendCandidates(
+        for provider: ChatProvider,
+        base: URLComponents,
         to list: inout [ChatAPIEndpointCandidate]
     ) {
-        guard let candidate else { return }
-        if list.contains(where: { $0.style == candidate.style && $0.chatURL == candidate.chatURL }) {
-            return
+        switch provider {
+        case .lmStudio:
+            append(provider: .lmStudio, style: .lmStudioRESTV1, urls: ChatEndpointProviderURLFactory.lmStudioURLs(from: base), to: &list)
+            let openAIBase = ChatEndpointProviderURLFactory.lmStudioOpenAICompatibleBase(from: base)
+            appendOpenAICompatibleCandidates(provider: .lmStudio, base: openAIBase, to: &list)
+        case .anthropic:
+            append(provider: .anthropic, style: .anthropicMessages, urls: ChatEndpointProviderURLFactory.anthropicURLs(from: base), to: &list)
+        case .openAI, .unknown:
+            appendOpenAICompatibleCandidates(provider: provider, base: base, to: &list)
         }
+    }
+
+    private static func appendOpenAICompatibleCandidates(
+        provider: ChatProvider,
+        base: URLComponents,
+        to list: inout [ChatAPIEndpointCandidate]
+    ) {
+        append(provider: provider, style: .openAIResponses, urls: ChatEndpointProviderURLFactory.openAICompatibleURLs(from: base), to: &list)
+        append(provider: provider, style: .openAIChatCompletions, urls: ChatEndpointProviderURLFactory.chatCompletionsCompatibleURLs(from: base), to: &list)
+    }
+
+    private static func append(
+        provider: ChatProvider,
+        style: ChatRequestStyle,
+        urls: (chat: URL, models: URL)?,
+        to list: inout [ChatAPIEndpointCandidate]
+    ) {
+        guard let urls else { return }
+        let candidate = ChatAPIEndpointCandidate(
+            provider: provider,
+            style: style,
+            chatURL: urls.chat,
+            modelsURL: urls.models
+        )
+        guard !list.contains(where: { $0.style == candidate.style && $0.chatURL == candidate.chatURL }) else { return }
         list.append(candidate)
     }
 }

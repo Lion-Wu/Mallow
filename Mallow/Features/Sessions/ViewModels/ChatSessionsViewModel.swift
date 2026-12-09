@@ -9,18 +9,6 @@ import Foundation
 import SwiftData
 import Combine
 
-enum ChatSessionListPublicationPolicy {
-    static func needsPublication(
-        current: [ChatSession],
-        proposed: [ChatSession]
-    ) -> Bool {
-        guard current.count == proposed.count else { return true }
-        return zip(current, proposed).contains { currentSession, proposedSession in
-            currentSession.id != proposedSession.id || currentSession !== proposedSession
-        }
-    }
-}
-
 struct ChatSearchNavigationTarget: Equatable, Sendable {
     let id: UUID
     let sessionID: UUID
@@ -35,11 +23,6 @@ struct ChatSearchNavigationTarget: Equatable, Sendable {
         self.query = query
         self.anchorY = anchorY
     }
-}
-
-struct ChatSessionPersistenceWriteFailure: Identifiable {
-    let id = UUID()
-    let message: String
 }
 
 @MainActor
@@ -66,7 +49,6 @@ final class ChatSessionsViewModel: ObservableObject {
     @Published private(set) var isRealtimeVoiceLocked: Bool = false
     @Published private(set) var hasActiveTextRequests: Bool = false
     @Published private(set) var isPersistentStoreAttached: Bool = false
-    @Published private(set) var persistenceWriteFailure: ChatSessionPersistenceWriteFailure?
     /// Content-only mutations do not need to replace the session array, but
     /// sidebar search and time grouping still need to recompute their derived
     /// membership.
@@ -115,10 +97,6 @@ final class ChatSessionsViewModel: ObservableObject {
         self.selectedSessionID = draftSession.id
     }
 
-    private func currentChatConfiguration() -> ChatServiceConfiguration {
-        runtimeConfigurationResolver.currentConfiguration()
-    }
-
     // MARK: - Derived
     var selectedSession: ChatSession? {
         get {
@@ -141,14 +119,6 @@ final class ChatSessionsViewModel: ObservableObject {
 
     var canStartNewSession: Bool {
         isPersistentStoreAttached && !isRealtimeVoiceLocked
-    }
-
-    func clearPersistenceWriteFailure() {
-        persistenceWriteFailure = nil
-    }
-
-    func sessions(matchingSidebarQuery rawQuery: String) -> [ChatSession] {
-        sidebarPresentation.sessions(matching: rawQuery, in: chatSessions)
     }
 
     func normalizedSidebarSearchQuery(_ rawQuery: String) -> String {
@@ -177,11 +147,7 @@ final class ChatSessionsViewModel: ObservableObject {
 
     // MARK: - Chat service configuration
     func refreshChatConfigurationIfNeeded() {
-        ensureChatConfigurationCurrent()
-    }
-
-    private func ensureChatConfigurationCurrent() {
-        let latest = currentChatConfiguration()
+        let latest = runtimeConfigurationResolver.currentConfiguration()
         guard latest != cachedChatConfiguration else { return }
         cachedChatConfiguration = latest
         configurationUpdateTask?.cancel()
@@ -194,7 +160,7 @@ final class ChatSessionsViewModel: ObservableObject {
 
     // MARK: - View Model Access
     func viewModel(for session: ChatSession) -> ChatViewModel {
-        ensureChatConfigurationCurrent()
+        refreshChatConfigurationIfNeeded()
         if let cached = viewModelCache[session.id] {
             if cached.chatSession !== session {
                 repository.hydrateTransientMessageState(in: session)
@@ -256,7 +222,6 @@ final class ChatSessionsViewModel: ObservableObject {
         selectedSessionID = draftSession.id
         searchNavigationTarget = nil
         hasActiveTextRequests = false
-        persistenceWriteFailure = nil
     }
 
     // MARK: - Session Ops
@@ -266,37 +231,10 @@ final class ChatSessionsViewModel: ObservableObject {
         selectedSessionID = draftSession.id
     }
 
-    private func cacheViewModel(for session: ChatSession) {
-        ensureChatConfigurationCurrent()
-        if let existing = viewModelCache[session.id] {
-            if existing.chatSession !== session {
-                repository.hydrateTransientMessageState(in: session)
-            }
-            existing.attach(session: session)
-            viewModelCache[session.id] = existing
-            bindActivity(for: existing, sessionID: session.id)
-            return
-        }
-
-        repository.hydrateTransientMessageState(in: session)
-        let vm = ChatViewModel(
-            chatSession: session,
-            settingsManager: settingsManager,
-            reachability: reachability,
-            audioManager: audioManager,
-            chatService: nil,
-            chatServiceFactory: chatServiceFactory,
-            sessionPersistence: self
-        )
-        viewModelCache[session.id] = vm
-        bindActivity(for: vm, sessionID: session.id)
-    }
-
     private func trackNewSession(_ session: ChatSession) {
-        ensureChatConfigurationCurrent()
         deletedSessionIDs.remove(session.id)
         repository.ensureSessionTracked(session)
-        cacheViewModel(for: session)
+        _ = viewModel(for: session)
         searchNavigationTarget = nil
         selectedSessionID = session.id
     }
@@ -326,7 +264,7 @@ final class ChatSessionsViewModel: ObservableObject {
         }
         guard loadChatSessions() else { return false }
         for session in chatSessions {
-            invalidateSidebarPresentationCache(for: session.id)
+            sidebarPresentation.invalidate(for: session.id)
             viewModelCache[session.id]?.didApplyStoredMessageChanges()
         }
         sidebarContentDidChange.send(())
@@ -337,7 +275,7 @@ final class ChatSessionsViewModel: ObservableObject {
     @discardableResult
     func persist(session: ChatSession, reason: SessionPersistReason = .throttled) -> Bool {
         guard shouldPersist(session) else { return false }
-        invalidateSidebarPresentationCache(for: session.id)
+        sidebarPresentation.invalidate(for: session.id)
         let didPersist = repository.persist(session: session, reason: reason)
 
         if didPersist {
@@ -356,7 +294,7 @@ final class ChatSessionsViewModel: ObservableObject {
             let fetched = try repository.fetchSessions()
             chatSessions = orderedSessions(fetched)
             pruneStaleViewModels(keeping: fetched)
-            ensureChatConfigurationCurrent()
+            refreshChatConfigurationIfNeeded()
             ensureValidSelection()
             return true
         } catch {
@@ -385,10 +323,9 @@ final class ChatSessionsViewModel: ObservableObject {
         }
 
         let reordered = orderedSessions(updated)
-        if ChatSessionListPublicationPolicy.needsPublication(
-            current: chatSessions,
-            proposed: reordered
-        ) {
+        let needsPublication = chatSessions.count != reordered.count ||
+            zip(chatSessions, reordered).contains { $0.id != $1.id || $0 !== $1 }
+        if needsPublication {
             chatSessions = reordered
         } else {
             sidebarContentDidChange.send(())
@@ -398,17 +335,8 @@ final class ChatSessionsViewModel: ObservableObject {
 
     private func scheduleInMemoryOrderingUpdate(with session: ChatSession, shouldPromoteDraft: Bool) {
         guard !deletedSessionIDs.contains(session.id) else { return }
-        if let existing = pendingOrderingUpdates[session.id] {
-            pendingOrderingUpdates[session.id] = PendingOrderingUpdate(
-                session: session,
-                shouldPromoteDraft: existing.shouldPromoteDraft || shouldPromoteDraft
-            )
-        } else {
-            pendingOrderingUpdates[session.id] = PendingOrderingUpdate(
-                session: session,
-                shouldPromoteDraft: shouldPromoteDraft
-            )
-        }
+        let promote = (pendingOrderingUpdates[session.id]?.shouldPromoteDraft ?? false) || shouldPromoteDraft
+        pendingOrderingUpdates[session.id] = PendingOrderingUpdate(session: session, shouldPromoteDraft: promote)
         orderingPublishTask?.cancel()
         orderingPublishTask = Task { @MainActor [weak self] in
             // Publish outside the current update stack to avoid SwiftUI runtime warnings.
@@ -422,8 +350,8 @@ final class ChatSessionsViewModel: ObservableObject {
             for update in pending {
                 guard !self.deletedSessionIDs.contains(update.session.id) else { continue }
                 self.updateInMemoryOrdering(with: update.session)
-                if update.shouldPromoteDraft {
-                    self.promoteDraftIfNeeded(update.session)
+                if update.shouldPromoteDraft, update.session.id == self.draftSession.id {
+                    self.draftSession = ChatSession()
                 }
             }
         }
@@ -448,10 +376,6 @@ final class ChatSessionsViewModel: ObservableObject {
             }
             return lhsActivity > rhsActivity
         }
-    }
-
-    private func invalidateSidebarPresentationCache(for sessionID: UUID) {
-        sidebarPresentation.invalidate(for: sessionID)
     }
 
     private func configureSearchNavigationTarget(for session: ChatSession, rawQuery: String?) {
@@ -486,10 +410,7 @@ final class ChatSessionsViewModel: ObservableObject {
     }
 
     private func shouldPersist(_ session: ChatSession) -> Bool {
-        if session.id == draftSession.id {
-            return !session.messages.isEmpty
-        }
-        return true
+        session.id != draftSession.id || !session.messages.isEmpty
     }
 
     private func handlePersistedSessions(_ sessionIDs: Set<UUID>) {
@@ -504,31 +425,16 @@ final class ChatSessionsViewModel: ObservableObject {
     }
 
     private func sessionForPersistedID(_ sessionID: UUID) -> ChatSession? {
-        if draftSession.id == sessionID {
-            return draftSession
-        }
-        if let session = chatSessions.first(where: { $0.id == sessionID }) {
-            return session
-        }
-        return viewModelCache[sessionID]?.chatSession
-    }
-
-    private func promoteDraftIfNeeded(_ session: ChatSession) {
-        guard session.id == draftSession.id else { return }
-        draftSession = ChatSession()
+        if draftSession.id == sessionID { return draftSession }
+        return chatSessions.first(where: { $0.id == sessionID }) ?? viewModelCache[sessionID]?.chatSession
     }
 
     private func ensureValidSelection() {
-        if let selectedID = selectedSessionID {
-            if selectedID == draftSession.id {
-                return
-            }
-            if !chatSessions.contains(where: { $0.id == selectedID }) {
-                selectedSessionID = chatSessions.first?.id ?? draftSession.id
-            }
-        } else {
-            selectedSessionID = chatSessions.first?.id ?? draftSession.id
+        if let selectedID = selectedSessionID,
+           selectedID == draftSession.id || chatSessions.contains(where: { $0.id == selectedID }) {
+            return
         }
+        selectedSessionID = chatSessions.first?.id ?? draftSession.id
     }
 
     // MARK: - Activity tracking

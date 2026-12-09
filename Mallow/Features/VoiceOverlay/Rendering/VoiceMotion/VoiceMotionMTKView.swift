@@ -11,32 +11,18 @@ public final class VoiceMotionMTKView: MTKView {
     public let controller: VoiceMotionController
     public private(set) var voiceRenderer: VoiceMotionRenderer?
     public private(set) var setupError: Error?
-    private var viewportLayout: VoiceMotionViewportLayout
 
     public init(
         frame: CGRect = .zero,
         controller: VoiceMotionController = VoiceMotionController()
     ) {
         self.controller = controller
-        viewportLayout = .centered
-        super.init(frame: frame, device: MTLCreateSystemDefaultDevice())
-        configure()
-    }
-
-    init(
-        frame: CGRect = .zero,
-        controller: VoiceMotionController,
-        viewportLayout: VoiceMotionViewportLayout
-    ) {
-        self.controller = controller
-        self.viewportLayout = viewportLayout
         super.init(frame: frame, device: MTLCreateSystemDefaultDevice())
         configure()
     }
 
     public required init(coder: NSCoder) {
         controller = VoiceMotionController()
-        viewportLayout = .centered
         super.init(coder: coder)
         device = device ?? MTLCreateSystemDefaultDevice()
         configure()
@@ -71,17 +57,11 @@ public final class VoiceMotionMTKView: MTKView {
 
         do {
             voiceRenderer = try VoiceMotionRenderer(view: self, controller: controller)
-            voiceRenderer?.setViewportLayout(viewportLayout)
             isPaused = window == nil
         } catch {
             setupError = error
             isPaused = true
         }
-    }
-
-    func setViewportLayout(_ layout: VoiceMotionViewportLayout) {
-        viewportLayout = layout
-        voiceRenderer?.setViewportLayout(layout)
     }
 
     #if os(iOS) || os(tvOS) || os(visionOS)

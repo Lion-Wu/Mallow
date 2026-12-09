@@ -74,7 +74,7 @@ private final class SpeechRecognitionAudioSessionController: @unchecked Sendable
 
         if #available(iOS 27.0, visionOS 27.0, *) {
             guard try await session.activate(options: []) else {
-                throw ActivationError.rejected
+                throw AudioSessionActivationError.rejected
             }
         } else {
             try await performConfiguration {
@@ -106,17 +106,6 @@ private final class SpeechRecognitionAudioSessionController: @unchecked Sendable
             configurationQueue.async {
                 continuation.resume(with: Result { try operation() })
             }
-        }
-    }
-
-    private enum ActivationError: LocalizedError {
-        case rejected
-
-        var errorDescription: String? {
-            NSLocalizedString(
-                "AUDIO_SESSION_NOT_ACTIVATED", value: "The system did not activate the audio session.",
-                comment: "Speech recognition audio-session activation error"
-            )
         }
     }
 }
@@ -258,14 +247,7 @@ actor SpeechRecognizerWorker {
         isRestartingRecognitionTask = false
 
         // Important: silence cannot end the session until real speech has been heard.
-        lastSpeechAt = nil
-        sessionHasRecognizedText = false
-        currentTaskHasRecognizedText = false
-        didNotifySpeechActivityStarted = false
-        resetSustainedSpeechActivity()
-        didEndAudioForSilence = false
-        graceUntil = nil
-        firstTextAt = nil
+        resetRecognitionTracking()
 
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
             throw SpeechError.recognizerUnavailable
@@ -329,15 +311,7 @@ actor SpeechRecognizerWorker {
     }
 
     private func stopSession() async {
-        isStopping = true
-        recognitionTaskGeneration &+= 1
-
-        task?.cancel()
-        task = nil
-
-        audioTap?.replaceRecognitionRequest(nil)
-        request?.endAudio()
-        request = nil
+        cancelActiveRecognitionRequest()
 
         if tapInstalled {
             audioEngine.inputNode.removeTap(onBus: 0)
@@ -363,14 +337,7 @@ actor SpeechRecognizerWorker {
         monitorTask?.cancel()
         monitorTask = nil
 
-        didEndAudioForSilence = false
-        sessionHasRecognizedText = false
-        currentTaskHasRecognizedText = false
-        didNotifySpeechActivityStarted = false
-        resetSustainedSpeechActivity()
-        lastSpeechAt = nil
-        graceUntil = nil
-        firstTextAt = nil
+        resetRecognitionTracking()
         isRestartingRecognitionTask = false
     }
 
@@ -400,7 +367,7 @@ actor SpeechRecognizerWorker {
         )
         tap.amplitudeHandler = { [weak self] level in
             guard let self else { return }
-            Task { await self.handleAmplitude(level) }
+            Task { await self.registerVoiceActivity(level) }
         }
         let recordingFormat = inputNode.outputFormat(forBus: 0)
         guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
@@ -451,18 +418,13 @@ actor SpeechRecognizerWorker {
         case .restart:
             if currentTaskHasRecognizedText && holdToSpeakActive {
                 holdToSpeakAccumulatedText = lastNonEmptyText
-                emitPartial(lastNonEmptyText)
+                onPartialHandler?(lastNonEmptyText)
             }
             await restartRecognitionTask()
         case .finish:
             await finishRecognitionSession()
         case .fail:
-            isStopping = true
-            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !message.isEmpty {
-                onErrorHandler?(message)
-            }
-            await stop()
+            await failAndStop(with: error)
         }
     }
 
@@ -471,22 +433,12 @@ actor SpeechRecognizerWorker {
         isRestartingRecognitionTask = true
         defer { isRestartingRecognitionTask = false }
 
-        isStopping = true
-        recognitionTaskGeneration &+= 1
-        task?.cancel()
-        task = nil
-        audioTap?.replaceRecognitionRequest(nil)
-        request?.endAudio()
-        request = nil
+        cancelActiveRecognitionRequest()
 
         currentTaskHasRecognizedText = false
         didEndAudioForSilence = false
         if !sessionHasRecognizedText {
-            lastSpeechAt = nil
-            didNotifySpeechActivityStarted = false
-            resetSustainedSpeechActivity()
-            graceUntil = nil
-            firstTextAt = nil
+            resetSpeechWindow()
         }
 
         do {
@@ -498,21 +450,42 @@ actor SpeechRecognizerWorker {
             isStopping = false
             attachRecognitionTask()
         } catch {
-            isStopping = true
-            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !message.isEmpty {
-                onErrorHandler?(message)
-            }
-            await stop()
+            await failAndStop(with: error)
         }
     }
 
-    private func handleAmplitude(_ level: Float) {
-        registerVoiceActivity(level)
+    private func cancelActiveRecognitionRequest() {
+        isStopping = true
+        recognitionTaskGeneration &+= 1
+        task?.cancel()
+        task = nil
+        audioTap?.replaceRecognitionRequest(nil)
+        request?.endAudio()
+        request = nil
     }
 
-    private func emitPartial(_ text: String) {
-        onPartialHandler?(text)
+    private func failAndStop(with error: Error) async {
+        isStopping = true
+        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !message.isEmpty {
+            onErrorHandler?(message)
+        }
+        await stop()
+    }
+
+    private func resetRecognitionTracking() {
+        sessionHasRecognizedText = false
+        currentTaskHasRecognizedText = false
+        didEndAudioForSilence = false
+        resetSpeechWindow()
+    }
+
+    private func resetSpeechWindow() {
+        lastSpeechAt = nil
+        didNotifySpeechActivityStarted = false
+        resetSustainedSpeechActivity()
+        graceUntil = nil
+        firstTextAt = nil
     }
 
     private func emitFinalIfNeeded(_ text: String) {
@@ -546,14 +519,14 @@ actor SpeechRecognizerWorker {
         if isFinal {
             if holdToSpeakActive {
                 holdToSpeakAccumulatedText = combined
-                emitPartial(combined)
-                await handleNonEmptyFinalAndContinue()
+                onPartialHandler?(combined)
+                await restartRecognitionTask()
             } else {
                 emitFinalIfNeeded(combined)
                 await stop()
             }
         } else {
-            emitPartial(combined)
+            onPartialHandler?(combined)
         }
     }
 
@@ -618,10 +591,6 @@ actor SpeechRecognizerWorker {
             await finishRecognitionSession()
             return
         }
-        await restartRecognitionTask()
-    }
-
-    private func handleNonEmptyFinalAndContinue() async {
         await restartRecognitionTask()
     }
 

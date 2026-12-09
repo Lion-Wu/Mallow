@@ -15,9 +15,7 @@ struct ChatToolTimeRange: Equatable, Sendable {
     let usedDefaultRange: Bool
     let isDateOnlyRange: Bool
 
-    var isValid: Bool {
-        end > start
-    }
+    var isValid: Bool { end > start }
 }
 
 struct ChatToolResolvedTimePoint: Equatable, Sendable {
@@ -28,12 +26,8 @@ struct ChatToolResolvedTimePoint: Equatable, Sendable {
 enum ChatToolTemporalResolver {
     static let absoluteValueSyntax =
         "Accepted formats: an ISO 8601 date-time with timezone; a device-local date-time in YYYY-MM-DDTHH:mm[:ss[.SSS]] or YYYY-MM-DD HH:mm[:ss]; or a device-local date in YYYY-MM-DD."
-    static let relativeTimePointExpressionSyntax = RelativeExpressionSyntax.description(
-        includesWeekRanges: false
-    )
-    static let relativeRangeExpressionSyntax = RelativeExpressionSyntax.description(
-        includesWeekRanges: true
-    )
+    static let relativeTimePointExpressionSyntax = RelativeExpressionSyntax.description(includesWeekRanges: false)
+    static let relativeRangeExpressionSyntax = RelativeExpressionSyntax.description(includesWeekRanges: true)
     static let timePointValueSyntax = "\(absoluteValueSyntax) \(relativeTimePointExpressionSyntax)"
     static let rangeValueSyntax = "\(absoluteValueSyntax) \(relativeRangeExpressionSyntax)"
     static let generalToolRuleReference = "Format this value using the general date/time rules."
@@ -60,23 +54,12 @@ enum ChatToolTemporalResolver {
         calendar: Calendar = .autoupdatingCurrent,
         now: Date = Date()
     ) throws -> ChatToolTimeRange? {
-        let startComponent = try startRaw.map {
-            try component(from: $0, calendar: calendar, now: now, allowsWeekRange: true)
-        }
-        let endComponent = try endRaw.map {
-            try component(from: $0, calendar: calendar, now: now, allowsWeekRange: true)
-        }
+        let startComponent = try startRaw.map { try component(from: $0, calendar: calendar, now: now, allowsWeekRange: true) }
+        let endComponent = try endRaw.map { try component(from: $0, calendar: calendar, now: now, allowsWeekRange: true) }
 
         if let startComponent {
-            let endDate: Date
-            let isDateOnlyRange: Bool
-            if let endComponent {
-                endDate = endComponent.exclusiveUpperBound(defaultingToEndOfDay: false, calendar: calendar)
-                isDateOnlyRange = startComponent.isDateOnly && endComponent.isDateOnly
-            } else {
-                endDate = startComponent.defaultExclusiveUpperBound(calendar: calendar)
-                isDateOnlyRange = startComponent.isDateOnly
-            }
+            let endDate = (endComponent ?? startComponent).exclusiveUpperBound(calendar: calendar)
+            let isDateOnlyRange = endComponent.map { startComponent.isDateOnly && $0.isDateOnly } ?? startComponent.isDateOnly
             return ChatToolTimeRange(
                 start: startComponent.date,
                 end: endDate,
@@ -127,22 +110,13 @@ enum ChatToolTemporalResolver {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
 
-        let iso8601Formatter = ISO8601DateFormatter()
-        iso8601Formatter.formatOptions = [.withInternetDateTime]
-        let fractionalSecondsFormatter = ISO8601DateFormatter()
-        fractionalSecondsFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = iso8601Formatter.date(from: value) ??
-            fractionalSecondsFormatter.date(from: value) {
+        if let date = cachedISO8601Formatter(fractionalSeconds: false).date(from: value)
+            ?? cachedISO8601Formatter(fractionalSeconds: true).date(from: value) {
             return date
         }
 
         for format in dateTimeFormats {
-            let formatter = DateFormatter()
-            formatter.calendar = Calendar(identifier: .gregorian)
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = calendar.timeZone
-            formatter.dateFormat = format
-            formatter.isLenient = false
+            let formatter = cachedDateFormatter(format: format, timeZone: calendar.timeZone)
             if let date = formatter.date(from: value), formatter.string(from: date) == value {
                 return date
             }
@@ -152,20 +126,10 @@ enum ChatToolTemporalResolver {
 
     static func parseDateOnly(_ raw: String, calendar: Calendar = .autoupdatingCurrent) -> Date? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return nil }
-        guard value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else {
-            return nil
-        }
-        var gregorianCalendar = Calendar(identifier: .gregorian)
-        gregorianCalendar.timeZone = calendar.timeZone
-        let formatter = DateFormatter()
-        formatter.calendar = gregorianCalendar
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.isLenient = false
+        guard value.count == 10 else { return nil }
+        let formatter = cachedDateFormatter(format: "yyyy-MM-dd", timeZone: calendar.timeZone)
         guard let date = formatter.date(from: value), formatter.string(from: date) == value else { return nil }
-        return gregorianCalendar.startOfDay(for: date)
+        return formatter.calendar.startOfDay(for: date)
     }
 
     enum DefaultRange: Equatable, Sendable {
@@ -183,29 +147,11 @@ enum ChatToolTemporalResolver {
     private struct Component {
         let date: Date
         let isDateOnly: Bool
-        let defaultEnd: Date?
+        var defaultEnd: Date? = nil
 
-        init(date: Date, isDateOnly: Bool, defaultEnd: Date? = nil) {
-            self.date = date
-            self.isDateOnly = isDateOnly
-            self.defaultEnd = defaultEnd
-        }
-
-        func defaultExclusiveUpperBound(calendar: Calendar) -> Date {
-            if let defaultEnd {
-                return defaultEnd
-            }
+        func exclusiveUpperBound(calendar: Calendar) -> Date {
+            if let defaultEnd { return defaultEnd }
             if isDateOnly {
-                return calendar.date(byAdding: .day, value: 1, to: date) ?? date
-            }
-            return date
-        }
-
-        func exclusiveUpperBound(defaultingToEndOfDay: Bool, calendar: Calendar) -> Date {
-            if let defaultEnd {
-                return defaultEnd
-            }
-            if isDateOnly || defaultingToEndOfDay {
                 return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date
             }
             return date
@@ -213,7 +159,7 @@ enum ChatToolTemporalResolver {
     }
 
     private enum RelativeExpressionSyntax {
-        private struct NamedOffset: Sendable {
+        struct NamedOffset: Sendable {
             let phrase: String
             let offset: Int
         }
@@ -223,19 +169,19 @@ enum ChatToolTemporalResolver {
             let component: Calendar.Component
         }
 
-        private static let dayExpressions = [
+        static let dayExpressions = [
             NamedOffset(phrase: "today", offset: 0),
             NamedOffset(phrase: "tomorrow", offset: 1),
             NamedOffset(phrase: "yesterday", offset: -1),
             NamedOffset(phrase: "day after tomorrow", offset: 2),
             NamedOffset(phrase: "day before yesterday", offset: -2)
         ]
-        private static let weekExpressions = [
+        static let weekExpressions = [
             NamedOffset(phrase: "this week", offset: 0),
             NamedOffset(phrase: "next week", offset: 1),
             NamedOffset(phrase: "last week", offset: -1)
         ]
-        private static let weekdayScopes = [
+        static let weekdayScopes = [
             NamedOffset(phrase: "this", offset: 0),
             NamedOffset(phrase: "next", offset: 1),
             NamedOffset(phrase: "last", offset: -1)
@@ -259,7 +205,7 @@ enum ChatToolTemporalResolver {
                 namedExpressions += weekExpressions.map(\.phrase)
             }
             let named = namedExpressions.map { "\"\($0)\"" }.joined(separator: " / ")
-            let scopes = weekdayScopes.map(\.phrase).map { "\"\($0)\"" }.joined(separator: " / ")
+            let scopes = weekdayScopes.map { "\"\($0.phrase)\"" }.joined(separator: " / ")
             let weekdays = weekdayNames.map { "\"\($0.lowercased())\"" }.joined(separator: " / ")
             let units = offsetUnits.map { "\"\($0.singular)\"" }.joined(separator: " / ")
             let resolution = includesWeekRanges
@@ -279,23 +225,12 @@ enum ChatToolTemporalResolver {
             """
         }
 
-        static func dayOffset(for phrase: String) -> Int? {
-            dayExpressions.first { $0.phrase == phrase }?.offset
-        }
-
-        static func weekOffset(for phrase: String) -> Int? {
-            weekExpressions.first { $0.phrase == phrase }?.offset
-        }
-
-        static func weekOffset(forWeekdayScope phrase: String) -> Int? {
-            weekdayScopes.first { $0.phrase == phrase }?.offset
+        static func offset(for phrase: String, in table: [NamedOffset]) -> Int? {
+            table.first { $0.phrase == phrase }?.offset
         }
 
         static func weekdayNumber(for name: String) -> Int? {
-            guard let index = weekdayNames.firstIndex(where: { $0.lowercased() == name }) else {
-                return nil
-            }
-            return index + 1
+            weekdayNames.firstIndex(where: { $0.lowercased() == name }).map { $0 + 1 }
         }
 
         static func calendarComponent(forUnit name: String) -> Calendar.Component? {
@@ -320,18 +255,11 @@ enum ChatToolTemporalResolver {
         if let date = parseDateOnly(value, calendar: calendar) {
             return Component(date: date, isDateOnly: true)
         }
-        if let component = relativeComponent(
-            from: value,
-            calendar: calendar,
-            now: now,
-            allowsWeekRange: allowsWeekRange
-        ) {
+        if let component = relativeComponent(from: value, calendar: calendar, now: now, allowsWeekRange: allowsWeekRange) {
             return component
         }
         throw ChatToolError.invalidArguments(
-            "\(raw) is not a valid date/time value. " + (allowsWeekRange
-                ? rangeValueSyntax
-                : timePointValueSyntax)
+            "\(raw) is not a valid date/time value. " + (allowsWeekRange ? rangeValueSyntax : timePointValueSyntax)
         )
     }
 
@@ -345,30 +273,21 @@ enum ChatToolTemporalResolver {
         if value == "now" {
             return Component(date: now, isDateOnly: false)
         }
-        if let offset = RelativeExpressionSyntax.dayOffset(for: value) {
+        if let offset = RelativeExpressionSyntax.offset(for: value, in: RelativeExpressionSyntax.dayExpressions) {
             return dayOffset(offset, calendar: calendar, now: now)
         }
         if allowsWeekRange,
-           let offset = RelativeExpressionSyntax.weekOffset(for: value) {
+           let offset = RelativeExpressionSyntax.offset(for: value, in: RelativeExpressionSyntax.weekExpressions) {
             return weekRange(offset: offset, calendar: calendar, now: now)
         }
-
-        if let component = weekdayComponent(from: value, calendar: calendar, now: now) {
-            return component
-        }
-        if let component = relativeOffsetComponent(from: value, calendar: calendar, now: now) {
-            return component
-        }
-        return nil
+        return weekdayComponent(from: value, calendar: calendar, now: now)
+            ?? relativeOffsetComponent(from: value, calendar: calendar, now: now)
     }
 
     private static func dayOffset(_ offset: Int, calendar: Calendar, now: Date) -> Component? {
         let start = calendar.startOfDay(for: now)
         guard let date = calendar.date(byAdding: .day, value: offset, to: start) else { return nil }
-        return Component(
-            date: date,
-            isDateOnly: true
-        )
+        return Component(date: date, isDateOnly: true)
     }
 
     private static func weekRange(offset: Int, calendar: Calendar, now: Date) -> Component? {
@@ -381,16 +300,10 @@ enum ChatToolTemporalResolver {
     private static func weekdayComponent(from value: String, calendar: Calendar, now: Date) -> Component? {
         let parts = value.split(separator: " ").map(String.init)
         guard parts.count == 2,
-              let weekOffset = RelativeExpressionSyntax.weekOffset(forWeekdayScope: parts[0]),
-              let targetWeekday = RelativeExpressionSyntax.weekdayNumber(for: parts[1]) else {
-            return nil
-        }
-        guard let currentWeek = calendar.dateInterval(of: .weekOfYear, for: now),
-              let targetWeekStart = calendar.date(
-                byAdding: .weekOfYear,
-                value: weekOffset,
-                to: currentWeek.start
-              ),
+              let weekOffset = RelativeExpressionSyntax.offset(for: parts[0], in: RelativeExpressionSyntax.weekdayScopes),
+              let targetWeekday = RelativeExpressionSyntax.weekdayNumber(for: parts[1]),
+              let currentWeek = calendar.dateInterval(of: .weekOfYear, for: now),
+              let targetWeekStart = calendar.date(byAdding: .weekOfYear, value: weekOffset, to: currentWeek.start),
               let targetWeekEnd = calendar.date(byAdding: .weekOfYear, value: 1, to: targetWeekStart) else {
             return nil
         }
@@ -417,24 +330,53 @@ enum ChatToolTemporalResolver {
         } else {
             return nil
         }
-        guard parts[0].utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }),
+        guard parts[0].utf8.allSatisfy({ (48...57).contains($0) }),
               let amount = Int(parts[0]),
               (1...10_000).contains(amount),
-              let component = RelativeExpressionSyntax.calendarComponent(forUnit: parts[1]) else {
-            return nil
-        }
-        guard let date = calendar.date(byAdding: component, value: amount * sign, to: now) else {
+              let component = RelativeExpressionSyntax.calendarComponent(forUnit: parts[1]),
+              let date = calendar.date(byAdding: component, value: amount * sign, to: now) else {
             return nil
         }
         return Component(date: date, isDateOnly: false)
     }
 
     private static func normalized(_ raw: String) -> String {
-        raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
+    }
+
+    private static func cachedISO8601Formatter(fractionalSeconds: Bool) -> ISO8601DateFormatter {
+        let key = fractionalSeconds
+            ? "Mallow.ChatToolTemporalResolver.ISO8601.Fractional"
+            : "Mallow.ChatToolTemporalResolver.ISO8601"
+        if let cached = Thread.current.threadDictionary[key] as? ISO8601DateFormatter {
+            return cached
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = fractionalSeconds
+            ? [.withInternetDateTime, .withFractionalSeconds]
+            : [.withInternetDateTime]
+        Thread.current.threadDictionary[key] = formatter
+        return formatter
+    }
+
+    private static func cachedDateFormatter(format: String, timeZone: TimeZone) -> DateFormatter {
+        let key = "Mallow.ChatToolTemporalResolver.DF.\(format).\(timeZone.identifier).\(timeZone.secondsFromGMT())"
+        if let cached = Thread.current.threadDictionary[key] as? DateFormatter {
+            return cached
+        }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = timeZone
+        let formatter = DateFormatter()
+        formatter.calendar = gregorian
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        formatter.isLenient = false
+        Thread.current.threadDictionary[key] = formatter
+        return formatter
     }
 
     private static let dateTimeFormats = [

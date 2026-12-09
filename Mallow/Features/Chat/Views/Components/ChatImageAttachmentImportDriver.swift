@@ -17,6 +17,13 @@ import UIKit
 
 @MainActor
 final class ChatImageAttachmentImportDriver: ObservableObject {
+    private enum ImportSource {
+        case photoPicker
+        case other
+    }
+
+    static let maximumAttachmentCount = ChatImageAttachmentLimits.maximumAttachmentCount
+
     @Published var showPhotoPicker = false
     @Published var showFileImporter = false
     @Published var pickedPhotoItems: [PhotosPickerItem] = []
@@ -26,16 +33,15 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
     @Published var dropSuppressionState: ImageDropSuppressionState?
 
     private var previewTask: Task<Void, Never>?
-    private var coordinator = ChatImageAttachmentImportCoordinator()
+    private var importTasks: [UUID: Task<Void, Never>] = [:]
+    private var activePhotoImportID: UUID?
 
     var acceptedDropTypeIdentifiers: [String] {
         [UTType.image.identifier, UTType.fileURL.identifier]
     }
 
     func remainingSlots(for viewModel: ChatViewModel) -> Int {
-        ChatImageAttachmentImportCoordinator.remainingSlots(
-            currentCount: viewModel.pendingImageAttachments.count
-        )
+        max(0, Self.maximumAttachmentCount - viewModel.pendingImageAttachments.count)
     }
 
     func presentPendingAttachmentPreview(_ attachment: ChatImageAttachment) {
@@ -59,7 +65,11 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
     }
 
     func cancelAll() {
-        coordinator.cancelAll()
+        for task in importTasks.values {
+            task.cancel()
+        }
+        importTasks.removeAll()
+        activePhotoImportID = nil
     }
 
     func presentSystemCameraCapture(errorCenter: AppErrorCenter) {
@@ -79,14 +89,12 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
 
     func importCapturedPhotoData(
         _ data: Data,
-        mimeType: String?,
         viewModel: ChatViewModel,
         errorCenter: AppErrorCenter,
         focusInput: @escaping () -> Void
     ) {
         #if os(visionOS)
         _ = data
-        _ = mimeType
         _ = viewModel
         _ = focusInput
         presentCameraUnavailableNotice(errorCenter: errorCenter)
@@ -96,21 +104,14 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
             presentCameraCaptureFailureNotice(errorCenter: errorCenter)
             return
         }
-        guard case .accepted = ChatImageAttachmentImportCoordinator.limitDecision(
-            requestedCount: 1,
-            currentCount: viewModel.pendingImageAttachments.count
-        ) else {
-            presentImageAttachmentLimitNotice(errorCenter: errorCenter)
-            return
-        }
+        guard acceptedLimit(for: 1, viewModel: viewModel, errorCenter: errorCenter) != nil else { return }
 
-        let payload = ChatImageImportPayload(data: data, mimeType: mimeType)
         startImageImport(
             viewModel: viewModel,
             errorCenter: errorCenter,
             focusInput: focusInput
         ) { limit in
-            try await ChatImageAttachmentImporter.loadImageAttachments(from: [payload], limit: limit)
+            try await ChatImageAttachmentImporter.loadImageAttachments(from: [data], limit: limit)
         }
         #endif
     }
@@ -121,28 +122,23 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
         errorCenter: AppErrorCenter,
         focusInput: @escaping () -> Void
     ) {
-        guard !items.isEmpty else { return }
-        switch ChatImageAttachmentImportCoordinator.limitDecision(
-            requestedCount: items.count,
-            currentCount: viewModel.pendingImageAttachments.count
-        ) {
-        case .rejected:
-            pickedPhotoItems.removeAll()
-            presentImageAttachmentLimitNotice(errorCenter: errorCenter)
-        case let .accepted(limit, didOverflow):
-            if didOverflow {
-                presentImageAttachmentOverflowNotice(remainingSlots: limit, errorCenter: errorCenter)
-            }
-            let snapshot = Array(items.prefix(limit))
-            startImageImport(
-                source: .photoPicker,
-                cancelsEarlierPhotoImports: true,
-                viewModel: viewModel,
-                errorCenter: errorCenter,
-                focusInput: focusInput
-            ) { limit in
-                try await ChatImageAttachmentImporter.loadImageAttachments(from: snapshot, limit: limit)
-            }
+        guard !items.isEmpty,
+              let limit = acceptedLimit(
+                  for: items.count,
+                  viewModel: viewModel,
+                  errorCenter: errorCenter,
+                  onRejected: { self.pickedPhotoItems.removeAll() }
+              ) else { return }
+
+        let snapshot = Array(items.prefix(limit))
+        startImageImport(
+            source: .photoPicker,
+            cancelsEarlierPhotoImports: true,
+            viewModel: viewModel,
+            errorCenter: errorCenter,
+            focusInput: focusInput
+        ) { limit in
+            try await ChatImageAttachmentImporter.loadImageAttachments(from: snapshot, limit: limit)
         }
     }
 
@@ -154,26 +150,15 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
     ) {
         switch result {
         case .success(let urls):
-            guard viewModel.currentModelSupportsImageInput() else { return }
-            guard !urls.isEmpty else { return }
-            switch ChatImageAttachmentImportCoordinator.limitDecision(
-                requestedCount: urls.count,
-                currentCount: viewModel.pendingImageAttachments.count
-            ) {
-            case .rejected:
-                presentImageAttachmentLimitNotice(errorCenter: errorCenter)
-            case let .accepted(limit, didOverflow):
-                if didOverflow {
-                    presentImageAttachmentOverflowNotice(remainingSlots: limit, errorCenter: errorCenter)
-                }
-                let limitedURLs = Array(urls.prefix(limit))
-                startImageImport(
-                    viewModel: viewModel,
-                    errorCenter: errorCenter,
-                    focusInput: focusInput
-                ) { limit in
-                    try await ChatImageAttachmentImporter.loadImageAttachments(fromFileURLs: limitedURLs, limit: limit)
-                }
+            guard viewModel.currentModelSupportsImageInput(), !urls.isEmpty,
+                  let limit = acceptedLimit(for: urls.count, viewModel: viewModel, errorCenter: errorCenter) else { return }
+            let limitedURLs = Array(urls.prefix(limit))
+            startImageImport(
+                viewModel: viewModel,
+                errorCenter: errorCenter,
+                focusInput: focusInput
+            ) { limit in
+                try await ChatImageAttachmentImporter.loadImageAttachments(fromFileURLs: limitedURLs, limit: limit)
             }
         case .failure(let error):
             guard !ChatImageAttachmentImporter.isUserCancelledImageImport(error) else { return }
@@ -191,56 +176,33 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
         errorCenter: AppErrorCenter,
         focusInput: @escaping () -> Void
     ) {
-        guard viewModel.currentModelSupportsImageInput() else { return }
-        guard !providers.isEmpty else { return }
-        switch ChatImageAttachmentImportCoordinator.limitDecision(
-            requestedCount: providers.count,
-            currentCount: viewModel.pendingImageAttachments.count
-        ) {
-        case .rejected:
-            presentImageAttachmentLimitNotice(errorCenter: errorCenter)
-        case let .accepted(limit, didOverflow):
-            if didOverflow {
-                presentImageAttachmentOverflowNotice(remainingSlots: limit, errorCenter: errorCenter)
-            }
-            let limitedProviders = Array(providers.prefix(limit))
-            startImageImport(
-                viewModel: viewModel,
-                errorCenter: errorCenter,
-                focusInput: focusInput
-            ) { limit in
-                try await ChatImageAttachmentImporter.loadImageAttachments(fromItemProviders: limitedProviders, limit: limit)
-            }
+        guard viewModel.currentModelSupportsImageInput(), !providers.isEmpty,
+              let limit = acceptedLimit(for: providers.count, viewModel: viewModel, errorCenter: errorCenter) else { return }
+        let limitedProviders = Array(providers.prefix(limit))
+        startImageImport(
+            viewModel: viewModel,
+            errorCenter: errorCenter,
+            focusInput: focusInput
+        ) { limit in
+            try await ChatImageAttachmentImporter.loadImageAttachments(fromItemProviders: limitedProviders, limit: limit)
         }
     }
 
     func importPastedImages(
-        _ payloads: [(data: Data, mimeType: String?)],
+        _ payloads: [Data],
         viewModel: ChatViewModel,
         errorCenter: AppErrorCenter,
         focusInput: @escaping () -> Void
     ) {
-        guard viewModel.currentModelSupportsImageInput() else { return }
-        switch ChatImageAttachmentImportCoordinator.limitDecision(
-            requestedCount: payloads.count,
-            currentCount: viewModel.pendingImageAttachments.count
-        ) {
-        case .rejected:
-            presentImageAttachmentLimitNotice(errorCenter: errorCenter)
-        case let .accepted(limit, didOverflow):
-            if didOverflow {
-                presentImageAttachmentOverflowNotice(remainingSlots: limit, errorCenter: errorCenter)
-            }
-            let importPayloads = payloads.prefix(limit).map { payload in
-                ChatImageImportPayload(data: payload.data, mimeType: payload.mimeType)
-            }
-            startImageImport(
-                viewModel: viewModel,
-                errorCenter: errorCenter,
-                focusInput: focusInput
-            ) { limit in
-                try await ChatImageAttachmentImporter.loadImageAttachments(from: importPayloads, limit: limit)
-            }
+        guard viewModel.currentModelSupportsImageInput(),
+              let limit = acceptedLimit(for: payloads.count, viewModel: viewModel, errorCenter: errorCenter) else { return }
+        let limitedPayloads = Array(payloads.prefix(limit))
+        startImageImport(
+            viewModel: viewModel,
+            errorCenter: errorCenter,
+            focusInput: focusInput
+        ) { limit in
+            try await ChatImageAttachmentImporter.loadImageAttachments(from: limitedPayloads, limit: limit)
         }
     }
 
@@ -250,24 +212,12 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
         errorCenter: AppErrorCenter,
         focusInput: () -> Void
     ) {
-        guard !attachments.isEmpty else { return }
-        switch ChatImageAttachmentImportCoordinator.limitDecision(
-            requestedCount: attachments.count,
-            currentCount: viewModel.pendingImageAttachments.count
-        ) {
-        case .rejected:
-            presentImageAttachmentLimitNotice(errorCenter: errorCenter)
-        case let .accepted(limit, didOverflow):
-            if didOverflow {
-                presentImageAttachmentOverflowNotice(remainingSlots: limit, errorCenter: errorCenter)
-            }
-
-            let limitedAttachments = Array(attachments.prefix(limit))
-            guard !limitedAttachments.isEmpty else { return }
-
-            viewModel.pendingImageAttachments.append(contentsOf: limitedAttachments)
-            focusInput()
-        }
+        guard !attachments.isEmpty,
+              let limit = acceptedLimit(for: attachments.count, viewModel: viewModel, errorCenter: errorCenter) else { return }
+        let limitedAttachments = Array(attachments.prefix(limit))
+        guard !limitedAttachments.isEmpty else { return }
+        viewModel.pendingImageAttachments.append(contentsOf: limitedAttachments)
+        focusInput()
     }
 
     func presentImageAttachmentLimitNotice(errorCenter: AppErrorCenter) {
@@ -278,7 +228,7 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
                     "CHAT_IMAGE_LIMIT", value: "A message can include up to %lld image attachments.",
                     comment: "Shown when the user reaches the per-message image attachment cap"
                 ),
-                Int64(ChatImageAttachmentImportCoordinator.maximumAttachmentCount)
+                Int64(Self.maximumAttachmentCount)
             ),
             category: .textModel
         )
@@ -319,8 +269,27 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
         )
     }
 
+    private func acceptedLimit(
+        for requestedCount: Int,
+        viewModel: ChatViewModel,
+        errorCenter: AppErrorCenter,
+        onRejected: (() -> Void)? = nil
+    ) -> Int? {
+        let remaining = remainingSlots(for: viewModel)
+        guard remaining > 0 else {
+            onRejected?()
+            presentImageAttachmentLimitNotice(errorCenter: errorCenter)
+            return nil
+        }
+        let limit = min(max(0, requestedCount), remaining)
+        if requestedCount > remaining {
+            presentImageAttachmentOverflowNotice(remainingSlots: limit, errorCenter: errorCenter)
+        }
+        return limit
+    }
+
     private func startImageImport(
-        source: ChatImageAttachmentImportSource = .other,
+        source: ImportSource = .other,
         cancelsEarlierPhotoImports: Bool = false,
         viewModel: ChatViewModel,
         errorCenter: AppErrorCenter,
@@ -331,22 +300,26 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
         guard importLimit > 0 else {
             if source == .photoPicker {
                 pickedPhotoItems.removeAll()
-                coordinator.clearActivePhotoImport()
+                activePhotoImportID = nil
             }
             return
         }
 
-        let importID = coordinator.beginImport(
-            source: source,
-            cancelsEarlierPhotoImports: cancelsEarlierPhotoImports
-        )
+        let importID = UUID()
+        if cancelsEarlierPhotoImports, let activePhotoImportID {
+            importTasks[activePhotoImportID]?.cancel()
+            importTasks[activePhotoImportID] = nil
+        }
+        if source == .photoPicker {
+            activePhotoImportID = importID
+        }
 
         let task = Task(priority: .utility) { @MainActor [weak self, viewModel, errorCenter] in
             let imported: [ChatImageAttachment]
             do { imported = try await loader(importLimit) }
             catch {
                 guard let self else { return }
-                self.coordinator.finishCancelledImport(id: importID)
+                self.finishImportTask(id: importID)
                 guard !Task.isCancelled else { return }
                 errorCenter.publish(title: String(localized: "CHAT_IMAGE_IMPORT_FAILED", defaultValue: "Image Import Failed"),
                     message: error.localizedDescription, category: .textModel)
@@ -354,17 +327,20 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
             }
             guard let self else { return }
             guard !Task.isCancelled else {
-                self.coordinator.finishCancelledImport(id: importID)
+                self.finishImportTask(id: importID)
                 return
             }
 
-            let completion = self.coordinator.completeImport(
-                id: importID,
-                source: source
-            )
-            guard case let .apply(clearPhotoSelection) = completion else {
-                return
+            self.importTasks[importID] = nil
+            let clearPhotoSelection: Bool
+            if source == .photoPicker {
+                guard self.activePhotoImportID == importID else { return }
+                self.activePhotoImportID = nil
+                clearPhotoSelection = true
+            } else {
+                clearPhotoSelection = false
             }
+
             guard viewModel.currentModelSupportsImageInput() else {
                 if clearPhotoSelection {
                     self.pickedPhotoItems.removeAll()
@@ -382,7 +358,14 @@ final class ChatImageAttachmentImportDriver: ObservableObject {
                 self.pickedPhotoItems.removeAll()
             }
         }
-        coordinator.registerTask(task, id: importID)
+        importTasks[importID] = task
+    }
+
+    private func finishImportTask(id: UUID) {
+        if activePhotoImportID == id {
+            activePhotoImportID = nil
+        }
+        importTasks[id] = nil
     }
 }
 #endif

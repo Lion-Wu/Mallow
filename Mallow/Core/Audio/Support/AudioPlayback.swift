@@ -10,43 +10,52 @@ import AVFoundation
 
 @MainActor
 extension GlobalAudioManager {
-    private func playbackStateSnapshot() -> TTSPlaybackState {
-        TTSPlaybackState(
-            textSegmentCount: textSegments.count,
-            audioChunkIsLoaded: audioChunks.map { $0 != nil },
-            chunkDurations: chunkDurations,
-            currentChunkIndex: currentChunkIndex,
-            currentTime: currentTime,
-            totalDuration: totalDuration,
-            endEpsilon: endEpsilon,
-            isRealtimeMode: isRealtimeMode,
-            realtimeFinalized: realtimeFinalized
-        )
-    }
-
     // MARK: - Segment Time Helpers
     func findSegmentIndex(for time: TimeInterval) -> Int {
-        playbackStateSnapshot().findSegmentIndex(for: time)
+        TTSPlaybackState.findSegmentIndex(for: time, in: chunkDurations)
     }
 
     func startTime(forSegment idx: Int) -> TimeInterval {
-        playbackStateSnapshot().startTime(forSegment: idx)
-    }
-
-    func allChunksLoaded() -> Bool {
-        playbackStateSnapshot().allChunksLoaded
+        TTSPlaybackState.startTime(forSegment: idx, in: chunkDurations)
     }
 
     func playbackFinished() -> Bool {
-        playbackStateSnapshot().playbackFinished
+        playbackFinished(at: currentTime)
     }
 
     func playbackFinished(at playbackTime: TimeInterval) -> Bool {
-        playbackStateSnapshot().playbackFinished(at: playbackTime)
+        guard !isRealtimeMode || realtimeFinalized else { return false }
+        let allLoaded = audioChunks.allSatisfy { $0 != nil }
+        if !isRealtimeMode,
+           !audioChunks.isEmpty,
+           allLoaded,
+           totalDuration <= endEpsilon,
+           currentChunkIndex >= textSegments.count {
+            return true
+        }
+        return totalDuration > 0 &&
+            allLoaded &&
+            playbackTime >= max(0, totalDuration - endEpsilon)
     }
 
     func recalcTotalDuration() {
-        totalDuration = playbackStateSnapshot().calculatedTotalDuration
+        totalDuration = chunkDurations.reduce(0) { $0 + max(0, $1) }
+    }
+
+    func enterBufferingState(
+        playbackRequested: Bool,
+        stopTimer: Bool = true,
+        updateAudioPlaying: Bool = true,
+        updateLoadingAlways: Bool = false
+    ) {
+        isPlaybackRequested = playbackRequested
+        isBuffering = playbackRequested
+        if updateAudioPlaying { isAudioPlaying = false }
+        if stopTimer { stopAudioTimer() }
+        startStallWatchdog()
+        if updateLoadingAlways || isRealtimeMode {
+            isLoading = playbackRequested
+        }
     }
 
     // MARK: - Finish
@@ -82,7 +91,7 @@ extension GlobalAudioManager {
         nextPlaybackPreparationTask?.cancel()
         nextPlaybackPreparationTask = nil
         guard index == currentPlayingIndex + 1,
-              let chunkOpt = audioChunks[safe: index], let data = chunkOpt else { return }
+              let data = audioChunk(at: index) else { return }
         let generationID = currentGenerationID
         let activation = playbackSessionTask
         nextPlaybackPreparationTask = Task { [weak self] in
@@ -112,13 +121,8 @@ extension GlobalAudioManager {
             isBuffering = false
             return
         }
-        guard let chunkOpt = audioChunks[safe: index], let data = chunkOpt else {
-            isBuffering = shouldPlay
-            stopAudioTimer()
-            startStallWatchdog()
-            isPlaybackRequested = shouldPlay
-            isAudioPlaying = false
-            if isRealtimeMode { isLoading = shouldPlay }
+        guard let data = audioChunk(at: index) else {
+            enterBufferingState(playbackRequested: shouldPlay)
             return
         }
         guard !playbackFinished() else {
@@ -129,12 +133,7 @@ extension GlobalAudioManager {
         audioPlayer?.stop()
         audioPlayer = nil
         currentPlayingIndex = index
-        isPlaybackRequested = shouldPlay
-        isAudioPlaying = false
-        isBuffering = shouldPlay
-        isLoading = shouldPlay
-        stopAudioTimer()
-        startStallWatchdog()
+        enterBufferingState(playbackRequested: shouldPlay, updateLoadingAlways: true)
 
         let generationID = currentGenerationID
         let activation = activateSystemPlaybackSession()
@@ -211,7 +210,7 @@ actor AudioPlaybackWorker {
         }
         if #available(iOS 27.0, visionOS 27.0, *) {
             guard try await session.activate(options: []) else {
-                throw ActivationError.rejected
+                throw AudioSessionActivationError.rejected
             }
         } else {
             try session.setActive(true, options: [])
@@ -230,15 +229,17 @@ actor AudioPlaybackWorker {
         #endif
         return true
     }
+}
 
-    private enum ActivationError: LocalizedError {
-        case rejected
+#if os(iOS) || os(visionOS)
+enum AudioSessionActivationError: LocalizedError {
+    case rejected
 
-        var errorDescription: String? {
-            NSLocalizedString(
-                "AUDIO_SESSION_NOT_ACTIVATED", value: "The system did not activate the audio session.",
-                comment: "Speech recognition audio-session activation error"
-            )
-        }
+    var errorDescription: String? {
+        NSLocalizedString(
+            "AUDIO_SESSION_NOT_ACTIVATED", value: "The system did not activate the audio session.",
+            comment: "Speech recognition audio-session activation error"
+        )
     }
 }
+#endif

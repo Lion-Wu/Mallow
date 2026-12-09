@@ -33,10 +33,6 @@ struct RealtimeVoiceOverlayView: View {
 
     private let stateAnimation = Animation.spring(response: 0.34, dampingFraction: 0.92, blendDuration: 0.16)
 
-    private var circleBaseColor: Color {
-        colorScheme == .dark ? .white : .black
-    }
-
     private var overlayErrorText: String? {
         guard viewModel.serviceStatuses.isEmpty else { return nil }
         if case let .error(message) = viewModel.state {
@@ -54,20 +50,8 @@ struct RealtimeVoiceOverlayView: View {
         #endif
     }
 
-    private var closeButtonTopPadding: CGFloat {
+    private var closeButtonPadding: CGFloat {
         isVisionSceneStyle ? 34 : 8
-    }
-
-    private var closeButtonHorizontalPadding: CGFloat {
-        isVisionSceneStyle ? 34 : 8
-    }
-
-    private var ornamentBottomPadding: CGFloat {
-        isVisionSceneStyle ? 24 : 12
-    }
-
-    private var visionContentBottomInset: CGFloat {
-        isVisionSceneStyle ? 104 : 0
     }
 
 #if os(iOS)
@@ -79,20 +63,6 @@ struct RealtimeVoiceOverlayView: View {
         false
     }
 #endif
-
-    private var overlayControlHorizontalPadding: CGFloat {
-        if isVisionSceneStyle { return 20 }
-        return usesCompactVisionCaptureControls ? 10 : 16
-    }
-
-    private var overlayControlVerticalPadding: CGFloat {
-        if isVisionSceneStyle { return 14 }
-        return usesCompactVisionCaptureControls ? 7 : 12
-    }
-
-    private var overlayControlCornerRadius: CGFloat {
-        usesCompactVisionCaptureControls ? 18 : 22
-    }
 
     private var shouldShowRealtimeAssistantPanel: Bool {
         guard let snapshot = viewModel.realtimeAssistantSnapshot else { return false }
@@ -107,7 +77,8 @@ struct RealtimeVoiceOverlayView: View {
 
     var body: some View {
         ZStack {
-            VoiceOverlayBackground()
+            (colorScheme == .dark ? Color.black : Color.white)
+                .ignoresSafeArea()
             contentLayout
                 // Layout supplies a destination, never a second animation's
                 // intermediate frames or the outgoing branch's old anchor.
@@ -136,7 +107,7 @@ struct RealtimeVoiceOverlayView: View {
 #if os(visionOS)
         .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .center) {
             overlayControlStrip
-                .padding(.bottom, ornamentBottomPadding)
+                .padding(.bottom, isVisionSceneStyle ? 24 : 12)
         }
 #else
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -191,8 +162,8 @@ struct RealtimeVoiceOverlayView: View {
         ZStack {
             #if !os(macOS)
             closeButton
-                .padding(.top, closeButtonTopPadding)
-                .padding(.horizontal, closeButtonHorizontalPadding)
+                .padding(.top, closeButtonPadding)
+                .padding(.horizontal, closeButtonPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .zIndex(3)
             #endif
@@ -213,36 +184,26 @@ struct RealtimeVoiceOverlayView: View {
         GeometryReader { proxy in
             let availableWidth = max(0, proxy.size.width - 32)
             let availableHeight = max(0, proxy.size.height - 24)
-            let showsAssistantStatus = hasAssistantStatusContent
-            let usesSideBySideLayout = showsAssistantStatus
+            let usesSideBySideLayout = hasAssistantStatusContent
                 && availableWidth >= 700
                 && availableWidth > availableHeight * 1.22
-            let sideColumnWidth = min(440, max(300, availableWidth * 0.38))
-            let sideColumnHeight = min(360, availableHeight)
-            let sideSpacing = min(36, max(24, availableWidth * 0.03))
 
             Group {
                 if usesSideBySideLayout {
-                    HStack(spacing: sideSpacing) {
-                        voiceControl
-
-                        assistantStatusColumn(
-                            maxWidth: sideColumnWidth,
-                            maxHeight: sideColumnHeight
-                        )
-                    }
+                    voiceActivityRegion(
+                        axis: .horizontal,
+                        spacing: min(36, max(24, availableWidth * 0.03)),
+                        statusMaxWidth: min(440, max(300, availableWidth * 0.38)),
+                        statusMaxHeight: min(360, availableHeight)
+                    )
                     .frame(maxWidth: min(900, availableWidth))
                 } else {
-                    VStack(spacing: 18) {
-                        voiceControl
-
-                        if showsAssistantStatus {
-                            assistantStatusColumn(
-                                maxWidth: min(620, availableWidth),
-                                maxHeight: min(280, max(120, availableHeight * 0.38))
-                            )
-                        }
-                    }
+                    voiceActivityRegion(
+                        axis: .vertical,
+                        spacing: 18,
+                        statusMaxWidth: min(620, availableWidth),
+                        statusMaxHeight: min(280, max(120, availableHeight * 0.38))
+                    )
                 }
             }
             .padding(.horizontal, 16)
@@ -258,28 +219,37 @@ struct RealtimeVoiceOverlayView: View {
             let horizontalLayout = proxy.size.width >= 700 || proxy.size.width > proxy.size.height * 1.12
             let outerPadding: CGFloat = isCompactControls ? 8 : 18
             let regionSpacing: CGFloat = isCompactControls ? 10 : 16
+            let camera = VoiceVisionCameraView(viewModel: viewModel, isCompactLayout: isCompactControls)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Group {
                 if horizontalLayout {
+                    let columnWidth = min(360, max(250, proxy.size.width * 0.34))
+                    let columnHeight = max(120, proxy.size.height - outerPadding * 2)
                     HStack(spacing: regionSpacing) {
-                        VoiceVisionCameraView(viewModel: viewModel, isCompactLayout: isCompactControls)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        inlineVisionActivityColumn(
-                            maxWidth: min(360, max(250, proxy.size.width * 0.34)),
-                            maxHeight: max(120, proxy.size.height - outerPadding * 2)
+                        camera
+                        voiceActivityRegion(
+                            axis: .vertical,
+                            spacing: 12,
+                            statusMaxWidth: columnWidth,
+                            statusMaxHeight: min(300, max(100, columnHeight - 132))
                         )
-                        .frame(width: min(360, max(250, proxy.size.width * 0.34)))
+                        .frame(maxWidth: columnWidth, maxHeight: columnHeight, alignment: .center)
+                        .frame(width: columnWidth)
                     }
                 } else {
+                    let rowWidth = max(0, proxy.size.width - outerPadding * 2)
+                    let rowHeight: CGFloat = shouldShowRealtimeAssistantPanel ? 190 : 116
                     VStack(spacing: regionSpacing) {
-                        VoiceVisionCameraView(viewModel: viewModel, isCompactLayout: isCompactControls)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        inlineVisionActivityRow(
-                            maxWidth: max(0, proxy.size.width - outerPadding * 2),
-                            maxHeight: shouldShowRealtimeAssistantPanel ? 190 : 116
+                        camera
+                        voiceActivityRegion(
+                            axis: .horizontal,
+                            spacing: 12,
+                            statusMaxWidth: max(0, rowWidth - 120),
+                            statusMaxHeight: rowHeight,
+                            expandsStatusHorizontally: true
                         )
+                        .frame(maxWidth: rowWidth, maxHeight: rowHeight, alignment: .center)
                     }
                 }
             }
@@ -287,65 +257,56 @@ struct RealtimeVoiceOverlayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
-
-    private func inlineVisionActivityColumn(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        VStack(spacing: 12) {
-            voiceControl
-
-            if hasAssistantStatusContent {
-                assistantStatusColumn(
-                    maxWidth: maxWidth,
-                    maxHeight: min(300, max(100, maxHeight - 132))
-                )
-            }
-        }
-        .frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .center)
-    }
-
-    private func inlineVisionActivityRow(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
-        HStack(spacing: 12) {
-            voiceControl
-
-            if hasAssistantStatusContent {
-                assistantStatusColumn(
-                    maxWidth: max(0, maxWidth - 120),
-                    maxHeight: maxHeight
-                )
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .frame(maxWidth: maxWidth, maxHeight: maxHeight, alignment: .center)
-    }
 #endif
 
     @ViewBuilder
     private var visionSceneLayout: some View {
         #if os(visionOS)
         ZStack {
-            VStack(spacing: 28) {
-                HStack {
-                    Spacer()
-                    closeButton
-                }
-                .padding(.top, closeButtonTopPadding)
-                .padding(.horizontal, closeButtonHorizontalPadding)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            closeButton
+                .padding(.top, closeButtonPadding)
+                .padding(.horizontal, closeButtonPadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
 
-            VStack(spacing: 18) {
-                voiceControl
-
-                if hasAssistantStatusContent {
-                    assistantStatusColumn(maxWidth: 620, maxHeight: 280)
-                }
-            }
+            voiceActivityRegion(
+                axis: .vertical,
+                spacing: 18,
+                statusMaxWidth: 620,
+                statusMaxHeight: 280
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .padding(.bottom, visionContentBottomInset)
+            .padding(.bottom, isVisionSceneStyle ? 104 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #else
         standardLayout
         #endif
+    }
+
+    @ViewBuilder
+    private func voiceActivityRegion(
+        axis: Axis,
+        spacing: CGFloat,
+        statusMaxWidth: CGFloat,
+        statusMaxHeight: CGFloat,
+        expandsStatusHorizontally: Bool = false
+    ) -> some View {
+        if axis == .horizontal {
+            HStack(spacing: spacing) {
+                voiceControl
+                if hasAssistantStatusContent {
+                    assistantStatusColumn(maxWidth: statusMaxWidth, maxHeight: statusMaxHeight)
+                        .frame(maxWidth: expandsStatusHorizontally ? CGFloat.infinity : nil)
+                }
+            }
+        } else {
+            VStack(spacing: spacing) {
+                voiceControl
+                if hasAssistantStatusContent {
+                    assistantStatusColumn(maxWidth: statusMaxWidth, maxHeight: statusMaxHeight)
+                }
+            }
+        }
     }
 
     private var voiceControl: some View {
@@ -371,24 +332,18 @@ struct RealtimeVoiceOverlayView: View {
     }
 
     private func updateMotionState(immediate: Bool = false) {
-        let state: VoiceMotionState
-        switch viewModel.state {
-        case .connecting: state = .connecting
-        case .listening: state = .listening
-        case .loading: state = .thinking
-        case .speaking: state = .speaking
-        case .error: state = .error
+        let (state, audioSource): (VoiceMotionState, (any VoiceMotionAudioSource)?) = switch viewModel.state {
+        case .connecting: (.connecting, nil)
+        case .listening: (.listening, viewModel.inputMotionAudioSource)
+        case .loading: (.thinking, nil)
+        case .speaking: (.speaking, viewModel.outputMotionAudioSource)
+        case .error: (.error, nil)
         }
         motionController.setAudioSource(nil)
         motionController.setAudioLevels(.silent)
         motionController.setState(state, immediate: immediate)
-        switch viewModel.state {
-        case .listening:
-            motionController.setAudioSource(viewModel.inputMotionAudioSource)
-        case .speaking:
-            motionController.setAudioSource(viewModel.outputMotionAudioSource)
-        case .connecting, .loading, .error:
-            break
+        if let audioSource {
+            motionController.setAudioSource(audioSource)
         }
     }
 
@@ -534,10 +489,7 @@ struct RealtimeVoiceOverlayView: View {
         if !notices.isEmpty {
             ErrorNoticeStack(
                 notices: notices,
-                onDismiss: { notice in
-                    errorCenter.dismiss(notice)
-                    viewModel.dismissErrorMessage()
-                }
+                onDismiss: { errorCenter.dismiss($0) }
             )
         }
     }
@@ -588,12 +540,12 @@ struct RealtimeVoiceOverlayView: View {
             }
 #endif
         }
-        .padding(.horizontal, overlayControlHorizontalPadding)
-        .padding(.vertical, overlayControlVerticalPadding)
+        .padding(.horizontal, isVisionSceneStyle ? 20 : (usesCompactVisionCaptureControls ? 10 : 16))
+        .padding(.vertical, isVisionSceneStyle ? 14 : (usesCompactVisionCaptureControls ? 7 : 12))
 #if os(visionOS)
         .glassBackgroundEffect(in: Capsule(style: .continuous), displayMode: .always)
 #else
-        .appChromedContainer(cornerRadius: overlayControlCornerRadius, shadowOpacity: 0.32)
+        .appChromedContainer(cornerRadius: usesCompactVisionCaptureControls ? 18 : 22, shadowOpacity: 0.32)
 #endif
         .frame(maxWidth: .infinity)
     }
@@ -642,17 +594,18 @@ struct RealtimeVoiceOverlayView: View {
     }
 
     private var legacyCloseButton: some View {
-        Button {
+        let size = AppChromeMetrics.floatingCloseButtonSize
+        return Button {
             closeOverlay()
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(circleBaseColor.opacity(0.92))
+                .foregroundStyle((colorScheme == .dark ? Color.white : .black).opacity(0.92))
                 .frame(width: 18, height: 18)
-                .frame(width: closeButtonSize, height: closeButtonSize)
+                .frame(width: size, height: size)
                 .contentShape(Circle())
                 .appChromedContainer(
-                    cornerRadius: closeButtonSize * 0.5,
+                    cornerRadius: size * 0.5,
                     tint: colorScheme == .dark ? .white.opacity(0.08) : .black.opacity(0.04),
                     interactive: true,
                     shadowOpacity: 0.35
@@ -660,10 +613,6 @@ struct RealtimeVoiceOverlayView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("VOICE_ACTION_CLOSE_OVERLAY")
-    }
-
-    private var closeButtonSize: CGFloat {
-        AppChromeMetrics.floatingCloseButtonSize
     }
 
     private func closeOverlay() {
@@ -676,15 +625,6 @@ struct RealtimeVoiceOverlayView: View {
         viewModel.handleCircleTap()
     }
 
-}
-
-struct VoiceOverlayBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        (colorScheme == .dark ? Color.black : Color.white)
-            .ignoresSafeArea()
-    }
 }
 
 private struct VoiceOverlayBottomControlHeightPreferenceKey: PreferenceKey {
@@ -727,25 +667,19 @@ private struct RealtimeVoiceAssistantPanel: View {
     }
 
     private var displayedActivities: [ChatToolActivity] {
-        var activities = snapshot.toolActivityPlacements.map(\.activity)
-        for activity in snapshot.toolActivities {
-            if let index = activities.firstIndex(where: { $0.id == activity.id }) {
-                activities[index] = activity
-            } else {
-                activities.append(activity)
-            }
-        }
+        var activitiesByID: [String: ChatToolActivity] = [:]
         var placementOrder: [String: Int] = [:]
-        for (index, placement) in snapshot.toolActivityPlacements.enumerated() where placementOrder[placement.id] == nil {
-            placementOrder[placement.id] = index
+        for (index, placement) in snapshot.toolActivityPlacements.enumerated() {
+            activitiesByID[placement.activity.id] = placement.activity
+            placementOrder[placement.id] = placementOrder[placement.id] ?? index
         }
-        return activities.sorted {
+        for activity in snapshot.toolActivities {
+            activitiesByID[activity.id] = activity
+        }
+        return activitiesByID.values.sorted {
             let lhs = placementOrder[$0.id] ?? Int.max
             let rhs = placementOrder[$1.id] ?? Int.max
-            if lhs == rhs {
-                return $0.id < $1.id
-            }
-            return lhs < rhs
+            return lhs == rhs ? $0.id < $1.id : lhs < rhs
         }
     }
 }

@@ -130,17 +130,13 @@ struct ErrorNoticeStack: View {
             id: UUID(),
             title: "Text server unreachable",
             message: "Could not connect to http://localhost:1234",
-            category: .textModel,
-            timestamp: Date(),
-            severity: .critical
+            category: .textModel
         ),
         AppErrorNotice(
             id: UUID(),
             title: "Voice server unreachable",
             message: "Could not connect to http://localhost:9880",
-            category: .tts,
-            timestamp: Date(),
-            severity: .banner
+            category: .tts
         )
     ]
 

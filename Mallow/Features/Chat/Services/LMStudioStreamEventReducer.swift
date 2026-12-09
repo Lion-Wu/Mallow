@@ -16,23 +16,7 @@ struct LMStudioStreamEventState: Equatable {
     var pendingStreamErrorMessage: String?
 }
 
-enum LMStudioStreamAction: Equatable {
-    case delta(String, marksPrimaryOutput: Bool)
-    case metadata(ChatResponseMetadata)
-    case finish
-    case fail(String)
-    case retryableFailure(String, statusCode: Int)
-}
-
 struct LMStudioStreamEventReducer {
-    private let metadataExtractor: ChatResponseMetadataExtracting
-    private let thinkOpenLine = "<think>\n"
-    private let thinkCloseLine = "\n</think>\n"
-
-    init(metadataExtractor: ChatResponseMetadataExtracting = ChatResponseMetadataExtractor()) {
-        self.metadataExtractor = metadataExtractor
-    }
-
     func reduce(
         _ event: LMStudioChatStreamEvent,
         fallbackType: String?,
@@ -53,21 +37,15 @@ struct LMStudioStreamEventReducer {
         switch rawType.lowercased() {
         case "reasoning.start":
             state.newFormatActive = true
-            openThinkIfNeeded(state: &state, actions: &actions)
+            ChatThinkFence.openIfNeeded(sentOpen: &state.sentThinkOpen, actions: &actions)
 
         case "reasoning.delta":
             state.newFormatActive = true
-            openThinkIfNeeded(state: &state, actions: &actions)
+            ChatThinkFence.openIfNeeded(sentOpen: &state.sentThinkOpen, actions: &actions)
             if let content = event.content, !content.isEmpty {
                 state.sawAnyReasoningToken = true
                 actions.append(.delta(content, marksPrimaryOutput: false))
             }
-
-        case "reasoning.end":
-            break
-
-        case "tool_call.start", "tool_call.arguments", "tool_call.success":
-            break
 
         case "tool_call.failure":
             let message = toolFailureMessage(from: event)
@@ -87,7 +65,7 @@ struct LMStudioStreamEventReducer {
                 let reasoningText = completedReasoningText(from: event)
                 if !reasoningText.isEmpty {
                     state.newFormatActive = true
-                    openThinkIfNeeded(state: &state, actions: &actions)
+                    ChatThinkFence.openIfNeeded(sentOpen: &state.sentThinkOpen, actions: &actions)
                     state.sawAnyReasoningToken = true
                     actions.append(.delta(reasoningText, marksPrimaryOutput: false))
                 }
@@ -101,8 +79,7 @@ struct LMStudioStreamEventReducer {
                 }
             }
             if !state.sawAnyPrimaryAssistantToken {
-                if let pending = state.pendingStreamErrorMessage?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                if let pending = state.pendingStreamErrorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !pending.isEmpty {
                     actions.append(.fail(pending))
                     return actions
@@ -124,12 +101,6 @@ struct LMStudioStreamEventReducer {
                 actions.append(.fail(resolvedMessage))
             }
 
-        case "chat.start",
-             "model_load.start", "model_load.progress", "model_load.end",
-             "prompt_processing.start", "prompt_processing.progress", "prompt_processing.end",
-             "message.start", "message.end":
-            break
-
         default:
             break
         }
@@ -142,12 +113,6 @@ struct LMStudioStreamEventReducer {
         if let responseID = event.response_id ?? event.result?.response_id ?? event.response?.response_id,
            !responseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             metadata.providerResponseID = responseID
-        }
-        if let stats = event.stats ?? event.result?.stats ?? event.response?.stats {
-            metadata.outputTokenCount = metadataExtractor.normalizedTokenCount(stats.total_output_tokens)
-            metadata.reasoningOutputTokenCount = metadataExtractor.normalizedTokenCount(stats.reasoning_output_tokens)
-            metadata.tokensPerSecond = stats.tokens_per_second
-            metadata.timeToFirstTokenSeconds = stats.time_to_first_token_seconds
         }
         return metadata
     }
@@ -182,22 +147,16 @@ struct LMStudioStreamEventReducer {
     }
 
     private func completedReasoningText(from event: LMStudioChatStreamEvent) -> String {
-        [
-            event.result?.reasoningText,
-            event.response?.reasoningText
-        ]
+        [event.result?.reasoningText, event.response?.reasoningText]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first(where: { !$0.isEmpty }) ?? ""
     }
 
     private func toolFailureMessage(from event: LMStudioChatStreamEvent) -> String {
-        if let reason = event.reason?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !reason.isEmpty {
+        if let reason = event.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
             return reason
         }
-        let toolName = event.metadata?.tool_name?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let toolName, !toolName.isEmpty {
+        if let toolName = event.metadata?.tool_name?.trimmingCharacters(in: .whitespacesAndNewlines), !toolName.isEmpty {
             return String.localizedStringWithFormat(
                 NSLocalizedString("TOOLS_CALL_FAILED_DETAIL", value: "Tool call failed: %@", comment: "LM Studio tool-call failure with tool name"),
                 toolName
@@ -209,25 +168,15 @@ struct LMStudioStreamEventReducer {
         )
     }
 
-    private func openThinkIfNeeded(
-        state: inout LMStudioStreamEventState,
-        actions: inout [LMStudioStreamAction]
-    ) {
-        guard !state.sentThinkOpen else { return }
-        actions.append(.delta(thinkOpenLine, marksPrimaryOutput: false))
-        state.sentThinkOpen = true
-    }
-
     private func closeThinkIfNeeded(
         state: inout LMStudioStreamEventState,
         actions: inout [LMStudioStreamAction]
     ) {
-        guard state.newFormatActive,
-              state.sentThinkOpen,
-              !state.sentThinkClose else {
-            return
-        }
-        actions.append(.delta(thinkCloseLine, marksPrimaryOutput: false))
-        state.sentThinkClose = true
+        _ = ChatThinkFence.closeIfNeeded(
+            isActive: state.newFormatActive,
+            sentOpen: state.sentThinkOpen,
+            sentClose: &state.sentThinkClose,
+            actions: &actions
+        )
     }
 }

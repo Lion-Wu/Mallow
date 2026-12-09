@@ -10,7 +10,6 @@ import Foundation
 struct ChatRequestAdvancedConfigurationApplier: Sendable {
     func apply(
         to requestBody: inout [String: Any],
-        model: String,
         endpoint: ChatAPIEndpointCandidate,
         settings: APIAdvancedSettings
     ) {
@@ -20,16 +19,9 @@ struct ChatRequestAdvancedConfigurationApplier: Sendable {
             applyOpenAIResponsesSamplingConfiguration(settings.openAIResponsesSampling, to: &requestBody)
 
         case .openAIChatCompletions:
-            switch endpoint.provider {
-            case .openAI, .lmStudio, .unknown:
-                applyPositiveInteger(
-                    settings.openAIChatMaxCompletionTokens,
-                    key: "max_completion_tokens",
-                    to: &requestBody
-                )
+            if endpoint.provider != .anthropic {
+                applyPositiveInteger(settings.openAIChatMaxCompletionTokens, key: "max_completion_tokens", to: &requestBody)
                 applyOpenAIChatSamplingConfiguration(settings.openAIChatSampling, to: &requestBody)
-            case .anthropic:
-                break
             }
 
         case .lmStudioRESTV1:
@@ -53,51 +45,26 @@ struct ChatRequestAdvancedConfigurationApplier: Sendable {
 
     private func applyOpenAIChatSamplingConfiguration(
         _ sampling: APIAdvancedSamplingSettings,
-        to requestBody: inout [String: Any],
-        includeSeed: Bool = true,
-        includeJSONMode: Bool = true,
-        includeLogprobs: Bool = true,
-        topLogprobsLimit: Int = 20
+        to requestBody: inout [String: Any]
     ) {
-        if sampling.temperatureEnabled {
-            requestBody["temperature"] = sampling.temperature
-        }
-        if sampling.topPEnabled {
-            requestBody["top_p"] = sampling.topP
-        }
-        if sampling.presencePenaltyEnabled {
-            requestBody["presence_penalty"] = sampling.presencePenalty
-        }
-        if sampling.frequencyPenaltyEnabled {
-            requestBody["frequency_penalty"] = sampling.frequencyPenalty
-        }
-        if includeJSONMode, sampling.jsonModeEnabled {
-            requestBody["response_format"] = ["type": "json_object"]
-        }
-        if includeLogprobs, sampling.logprobsEnabled {
+        if sampling.temperatureEnabled { requestBody["temperature"] = sampling.temperature }
+        if sampling.topPEnabled { requestBody["top_p"] = sampling.topP }
+        if sampling.presencePenaltyEnabled { requestBody["presence_penalty"] = sampling.presencePenalty }
+        if sampling.frequencyPenaltyEnabled { requestBody["frequency_penalty"] = sampling.frequencyPenalty }
+        if sampling.jsonModeEnabled { requestBody["response_format"] = ["type": "json_object"] }
+        if sampling.logprobsEnabled {
             requestBody["logprobs"] = true
-            applyIntegerOverride(
-                sampling.topLogprobsEnabled,
-                min(sampling.topLogprobs, topLogprobsLimit),
-                key: "top_logprobs",
-                to: &requestBody
-            )
+            applyIntegerOverride(sampling.topLogprobsEnabled, min(sampling.topLogprobs, 20), key: "top_logprobs", to: &requestBody)
         }
-        if includeSeed {
-            applyIntegerOverride(sampling.seedEnabled, sampling.seed, key: "seed", to: &requestBody)
-        }
+        applyIntegerOverride(sampling.seedEnabled, sampling.seed, key: "seed", to: &requestBody)
     }
 
     private func applyAnthropicSamplingConfiguration(
         _ sampling: APIAdvancedSamplingSettings,
         to requestBody: inout [String: Any]
     ) {
-        if sampling.temperatureEnabled {
-            requestBody["temperature"] = sampling.temperature
-        }
-        if sampling.topPEnabled {
-            requestBody["top_p"] = sampling.topP
-        }
+        if sampling.temperatureEnabled { requestBody["temperature"] = sampling.temperature }
+        if sampling.topPEnabled { requestBody["top_p"] = sampling.topP }
         if sampling.topKEnabled { requestBody["top_k"] = sampling.topK }
     }
 
@@ -105,17 +72,14 @@ struct ChatRequestAdvancedConfigurationApplier: Sendable {
         _ sampling: APIAdvancedSamplingSettings,
         to requestBody: inout [String: Any]
     ) {
-        if sampling.temperatureEnabled {
-            requestBody["temperature"] = sampling.temperature
-        }
-        if sampling.topPEnabled {
-            requestBody["top_p"] = sampling.topP
-        }
+        if sampling.temperatureEnabled { requestBody["temperature"] = sampling.temperature }
+        if sampling.topPEnabled { requestBody["top_p"] = sampling.topP }
         if sampling.jsonModeEnabled {
             mergeOpenAIResponsesTextOptions(["format": ["type": "json_object"]], into: &requestBody)
         }
         if sampling.verbosityEnabled {
-            mergeOpenAIResponsesTextOptions(["verbosity": openAIResponsesVerbosity(sampling.verbosity)], into: &requestBody)
+            let verbosity = (sampling.verbosity == "low" || sampling.verbosity == "high") ? sampling.verbosity : "medium"
+            mergeOpenAIResponsesTextOptions(["verbosity": verbosity], into: &requestBody)
         }
     }
 
@@ -127,33 +91,15 @@ struct ChatRequestAdvancedConfigurationApplier: Sendable {
         requestBody["text"] = textOptions
     }
 
-    private func openAIResponsesVerbosity(_ verbosity: String) -> String {
-        switch verbosity {
-        case "low", "high":
-            return verbosity
-        default:
-            return "medium"
-        }
-    }
-
     private func applyLMStudioRESTSamplingConfiguration(
         _ sampling: APIAdvancedSamplingSettings,
         to requestBody: inout [String: Any]
     ) {
-        if sampling.temperatureEnabled {
-            requestBody["temperature"] = min(sampling.temperature, 1)
-        }
-        if sampling.topPEnabled {
-            requestBody["top_p"] = sampling.topP
-        }
+        if sampling.temperatureEnabled { requestBody["temperature"] = min(sampling.temperature, 1) }
+        if sampling.topPEnabled { requestBody["top_p"] = sampling.topP }
         applyIntegerOverride(sampling.topKEnabled, sampling.topK, key: "top_k", to: &requestBody)
-        if sampling.minPEnabled {
-            requestBody["min_p"] = sampling.minP
-        }
-        if sampling.repetitionPenaltyEnabled {
-            requestBody["repeat_penalty"] = sampling.repetitionPenalty
-        }
+        if sampling.minPEnabled { requestBody["min_p"] = sampling.minP }
+        if sampling.repetitionPenaltyEnabled { requestBody["repeat_penalty"] = sampling.repetitionPenalty }
         applyIntegerOverride(sampling.contextLengthEnabled, sampling.contextLength, key: "context_length", to: &requestBody)
     }
-
 }

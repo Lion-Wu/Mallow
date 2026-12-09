@@ -78,10 +78,6 @@ struct ChatSSEStreamParser {
         return .frames(frames)
     }
 
-    mutating func append(_ chunk: String) -> ChatSSEStreamParserAppendResult {
-        append(Data(chunk.utf8))
-    }
-
     private mutating func processLine(
         _ rawLine: String,
         frames: inout [ChatSSEStreamFrame]

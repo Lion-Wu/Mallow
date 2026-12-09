@@ -95,16 +95,19 @@ nonisolated struct AppDataBackup: Equatable, Sendable {
         // Compare the saved source, including skipped records, when confirming an
         // import. Recovery defaults and SQLite shared-memory locks are not edits.
         var revision = SHA256()
-        for suffix in ["", "-wal"] {
-            revision.update(data: Data(suffix.utf8))
-            let file = URL(fileURLWithPath: url.path + suffix)
-            guard manager.fileExists(atPath: file.path) else { continue }
+        func hashFile(_ file: URL) throws {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
             while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
                 try Task.checkCancellation()
                 revision.update(data: chunk)
             }
+        }
+        for suffix in ["", "-wal"] {
+            revision.update(data: Data(suffix.utf8))
+            let file = URL(fileURLWithPath: url.path + suffix)
+            guard manager.fileExists(atPath: file.path) else { continue }
+            try hashFile(file)
         }
         let imageDirectory = ChatImageStore.directory(for: url)
         if manager.fileExists(atPath: imageDirectory.path) {
@@ -113,12 +116,7 @@ nonisolated struct AppDataBackup: Equatable, Sendable {
                 let properties = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
                 guard properties.isSymbolicLink != true, properties.isRegularFile == true else { throw CocoaError(.fileReadCorruptFile) }
                 revision.update(data: Data(file.lastPathComponent.utf8))
-                let handle = try FileHandle(forReadingFrom: file)
-                defer { try? handle.close() }
-                while let bytes = try handle.read(upToCount: 1_048_576), !bytes.isEmpty {
-                    try Task.checkCancellation()
-                    revision.update(data: bytes)
-                }
+                try hashFile(file)
             }
         }
         return revision.finalize()
@@ -226,10 +224,7 @@ nonisolated struct AppDataBackup: Equatable, Sendable {
         }
         for record in messages { messageModels[record.id]?.parentMessage = record.parentID.flatMap { messageModels[$0] } }
         for session in sessionModels.values {
-            let latest = session.messages.max(by: ChatMessageBranchResolver.stableMessageOrder)
-            session.lastMessageID = latest?.id
-            session.lastMessageAt = latest?.createdAt
-            session.sidebarPreviewText = ChatSession.sidebarPreviewText(for: latest)
+            session.rebuildSidebarSummary(from: session.messages)
         }
         for record in settings { context.insert(record.makeModel()) }
         for record in chatServers { context.insert(record.makeModel()) }

@@ -8,6 +8,19 @@
 import Foundation
 import AVFoundation
 import Combine
+import Observation
+
+@MainActor
+@Observable
+final class AudioPlaybackProgress {
+    var currentTime: TimeInterval = 0
+    var totalDuration: TimeInterval = 0
+    var isPlaybackFullyLoaded: Bool = true
+    var isBuffering: Bool = false
+    var isRetrying: Bool = false
+    var retryAttempt: Int = 0
+    var retryLastError: String?
+}
 
 struct TTSSynthesisConfiguration: Equatable {
     let provider: TTSProvider
@@ -72,50 +85,76 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
     @Published var isShowingAudioPlayer: Bool = false
     @Published var isAudioPlaying: Bool = false
     @Published var isPlaybackRequested: Bool = false
-    var currentTime: TimeInterval = 0 {
-        didSet {
-            guard abs(currentTime - oldValue) >= 0.0005 else { return }
-            currentTimeSubject.send(currentTime)
-        }
-    }
     @Published var isLoading: Bool = false
-    var isBuffering: Bool = false {
-        didSet {
-            guard isBuffering != oldValue else { return }
-            isBufferingSubject.send(isBuffering)
-        }
-    }
     @Published var errorMessage: String?
     @Published var playbackNoticeMessage: String?
     @Published var ttsRequestIssue: TTSRequestIssue?
-    var isRetrying: Bool = false {
-        didSet {
-            guard isRetrying != oldValue else { return }
-            isRetryingSubject.send(isRetrying)
+
+    /// Observed exclusively by `AudioPlayerView` so 60–120Hz progress ticks never
+    /// invalidate `ChatView`, `VoiceMessageView`, or other `GlobalAudioManager` observers.
+    let playbackProgress = AudioPlaybackProgress()
+
+    var currentTime: TimeInterval {
+        get { playbackProgress.currentTime }
+        set {
+            guard newValue == 0 ? playbackProgress.currentTime != 0 : abs(newValue - playbackProgress.currentTime) >= 0.0005 else {
+                return
+            }
+            playbackProgress.currentTime = newValue
         }
     }
-    var retryAttempt: Int = 0 {
-        didSet {
-            guard retryAttempt != oldValue else { return }
-            retryAttemptSubject.send(retryAttempt)
+
+    var totalDuration: TimeInterval {
+        get { playbackProgress.totalDuration }
+        set {
+            guard newValue == 0 ? playbackProgress.totalDuration != 0 : abs(newValue - playbackProgress.totalDuration) >= 0.0005 else {
+                return
+            }
+            playbackProgress.totalDuration = newValue
         }
     }
-    var retryLastError: String? = nil {
-        didSet {
-            guard retryLastError != oldValue else { return }
-            retryLastErrorSubject.send(retryLastError)
+
+    var isPlaybackFullyLoaded: Bool {
+        get { playbackProgress.isPlaybackFullyLoaded }
+        set {
+            guard newValue != playbackProgress.isPlaybackFullyLoaded else { return }
+            playbackProgress.isPlaybackFullyLoaded = newValue
         }
     }
-    var totalDuration: TimeInterval = 0 {
-        didSet {
-            guard abs(totalDuration - oldValue) >= 0.0005 else { return }
-            totalDurationSubject.send(totalDuration)
+
+    var isBuffering: Bool {
+        get { playbackProgress.isBuffering }
+        set {
+            guard newValue != playbackProgress.isBuffering else { return }
+            playbackProgress.isBuffering = newValue
+            isBufferingSubject.send(newValue)
         }
     }
-    var isPlaybackFullyLoaded: Bool = true {
-        didSet {
-            guard isPlaybackFullyLoaded != oldValue else { return }
-            isPlaybackFullyLoadedSubject.send(isPlaybackFullyLoaded)
+
+    var isRetrying: Bool {
+        get { playbackProgress.isRetrying }
+        set {
+            guard newValue != playbackProgress.isRetrying else { return }
+            playbackProgress.isRetrying = newValue
+            isRetryingSubject.send(newValue)
+        }
+    }
+
+    var retryAttempt: Int {
+        get { playbackProgress.retryAttempt }
+        set {
+            guard newValue != playbackProgress.retryAttempt else { return }
+            playbackProgress.retryAttempt = newValue
+            retryAttemptSubject.send(newValue)
+        }
+    }
+
+    var retryLastError: String? {
+        get { playbackProgress.retryLastError }
+        set {
+            guard newValue != playbackProgress.retryLastError else { return }
+            playbackProgress.retryLastError = newValue
+            retryLastErrorSubject.send(newValue)
         }
     }
 
@@ -126,17 +165,10 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         }
     }
     let outputMotionAudioSource = VoiceAudioLevelStore()
-    private let currentTimeSubject = CurrentValueSubject<TimeInterval, Never>(0)
     private let isBufferingSubject = CurrentValueSubject<Bool, Never>(false)
     private let isRetryingSubject = CurrentValueSubject<Bool, Never>(false)
     private let retryAttemptSubject = CurrentValueSubject<Int, Never>(0)
     private let retryLastErrorSubject = CurrentValueSubject<String?, Never>(nil)
-    private let totalDurationSubject = CurrentValueSubject<TimeInterval, Never>(0)
-    private let isPlaybackFullyLoadedSubject = CurrentValueSubject<Bool, Never>(true)
-
-    var currentTimePublisher: AnyPublisher<TimeInterval, Never> {
-        currentTimeSubject.eraseToAnyPublisher()
-    }
 
     var isBufferingPublisher: AnyPublisher<Bool, Never> {
         isBufferingSubject.eraseToAnyPublisher()
@@ -152,14 +184,6 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
 
     var retryLastErrorPublisher: AnyPublisher<String?, Never> {
         retryLastErrorSubject.eraseToAnyPublisher()
-    }
-
-    var totalDurationPublisher: AnyPublisher<TimeInterval, Never> {
-        totalDurationSubject.eraseToAnyPublisher()
-    }
-
-    var isPlaybackFullyLoadedPublisher: AnyPublisher<Bool, Never> {
-        isPlaybackFullyLoadedSubject.eraseToAnyPublisher()
     }
 
     // MARK: - Players & Timers
@@ -190,7 +214,8 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
     var activeAppleSpeechSessions: [UUID: AppleSpeechSynthesisSession] = [:]
     var inFlightIndexes: Set<Int> = []
     var ttsRetryTasks: [Int: Task<Void, Never>] = [:]
-    var ttsRetryState = TTSRequestRetryState()
+    var ttsRetryCounts: [Int: Int] = [:]
+    var ttsRetryingIndexes: Set<Int> = []
     let ttsRetryPolicy = NetworkRetryPolicy(
         maxAttempts: 4,
         baseDelay: 0.6,
@@ -205,7 +230,7 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
 
     // MARK: - Config
     private let ttsSettingsSnapshotProvider: @MainActor () -> TTSSettingsSnapshot
-    private let noticePublisher: any AppNoticePublishing
+    private let noticePublisher: AppErrorCenter?
     var connectionReporter: @Sendable (ServerConnectionObservation) -> Void = { _ in }
     var playbackNoticeDismissTask: Task<Void, Never>?
     var mediaType: String = "wav"
@@ -226,10 +251,7 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
     var realtimeFinalized: Bool = false
 
     // Queue for realtime mode to ensure only one network request is in-flight at a time.
-    var realtimeRequestQueue = TTSRealtimeRequestQueue()
-    var pendingRealtimeIndexes: [Int] {
-        realtimeRequestQueue.pendingIndexes
-    }
+    var pendingRealtimeIndexes: [Int] = []
 
     // Dedicated URLSession for TTS requests so we can tune timeouts and cancellation without polluting shared state.
     let ttsNetworkQueue = DispatchQueue(label: "Mallow.TTS.network", qos: .userInitiated)
@@ -250,7 +272,7 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         ttsSettingsSnapshotProvider: @escaping @MainActor () -> TTSSettingsSnapshot = {
             TTSSettingsSnapshot.defaults
         },
-        noticePublisher: any AppNoticePublishing = NoopAppNoticePublisher.shared
+        noticePublisher: AppErrorCenter? = nil
     ) {
         self.ttsSettingsSnapshotProvider = ttsSettingsSnapshotProvider
         self.noticePublisher = noticePublisher
@@ -261,40 +283,69 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         ttsSettingsSnapshotProvider()
     }
 
-    func refreshPlaybackLoadState() {
-        isPlaybackFullyLoaded = TTSPlaybackState(
-            textSegmentCount: textSegments.count,
-            audioChunkIsLoaded: audioChunks.map { $0 != nil },
-            chunkDurations: chunkDurations,
-            currentChunkIndex: currentChunkIndex,
-            currentTime: currentTime,
-            totalDuration: totalDuration,
-            endEpsilon: endEpsilon,
-            isLoading: isLoading,
-            isRealtimeMode: isRealtimeMode,
-            realtimeFinalized: realtimeFinalized,
-            inFlightIndexes: inFlightIndexes,
-            retryingIndexes: Set(ttsRetryTasks.keys),
-            pendingRealtimeIndexes: pendingRealtimeIndexes
-        ).isPlaybackFullyLoaded
+    func audioChunk(at index: Int) -> Data? {
+        audioChunks.indices.contains(index) ? audioChunks[index] : nil
     }
 
-    // MARK: - Realtime queue helpers (NEW)
+    func chunkDuration(at index: Int) -> TimeInterval {
+        chunkDurations.indices.contains(index) ? chunkDurations[index] : 0
+    }
+
+    func refreshPlaybackLoadState() {
+        let hasTrackedAudioWork =
+            !textSegments.isEmpty ||
+            !audioChunks.isEmpty ||
+            !inFlightIndexes.isEmpty ||
+            !pendingRealtimeIndexes.isEmpty ||
+            isLoading ||
+            isRealtimeMode
+
+        guard hasTrackedAudioWork else {
+            isPlaybackFullyLoaded = true
+            return
+        }
+
+        let hasMissingAudio = !audioChunks.allSatisfy { $0 != nil }
+        let hasOutstandingRequests = !inFlightIndexes.isEmpty || !ttsRetryTasks.isEmpty
+
+        if isRealtimeMode {
+            isPlaybackFullyLoaded = realtimeFinalized &&
+                !hasMissingAudio &&
+                !hasOutstandingRequests &&
+                pendingRealtimeIndexes.isEmpty
+            return
+        }
+
+        if textSegments.isEmpty && audioChunks.isEmpty {
+            isPlaybackFullyLoaded = !isLoading && !hasOutstandingRequests
+            return
+        }
+
+        isPlaybackFullyLoaded = !hasMissingAudio &&
+            !hasOutstandingRequests &&
+            currentChunkIndex >= textSegments.count
+    }
+
+    // MARK: - Realtime queue helpers
     func queueRealtimeIndex(_ index: Int, atFront: Bool = false) {
         guard !inFlightIndexes.contains(index) else { return }
         guard ttsRetryTasks[index] == nil else { return }
         guard ttsRequestIssue?.segmentIndex != index else { return }
-        realtimeRequestQueue.queue(
-            index: index,
-            segmentCount: textSegments.count,
-            loadedIndexes: loadedAudioChunkIndexes(),
-            atFront: atFront
-        )
+        guard index >= 0, index < textSegments.count, audioChunk(at: index) == nil else {
+            refreshPlaybackLoadState()
+            return
+        }
+        if let existing = pendingRealtimeIndexes.firstIndex(of: index) {
+            if atFront && existing != pendingRealtimeIndexes.startIndex {
+                pendingRealtimeIndexes.remove(at: existing)
+                pendingRealtimeIndexes.insert(index, at: pendingRealtimeIndexes.startIndex)
+            }
+        } else if atFront {
+            pendingRealtimeIndexes.insert(index, at: pendingRealtimeIndexes.startIndex)
+        } else {
+            pendingRealtimeIndexes.append(index)
+        }
         refreshPlaybackLoadState()
-    }
-
-    private func loadedAudioChunkIndexes() -> Set<Int> {
-        Set(audioChunks.indices.filter { audioChunks[$0] != nil })
     }
 
     func hasActiveRealtimeSynthesisWork() -> Bool {
@@ -305,11 +356,8 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
     }
 
     func hasPendingTTSSynthesisWork() -> Bool {
-        playbackStartupTask != nil ||
-            !inFlightIndexes.isEmpty ||
-            !ttsRetryTasks.isEmpty ||
-            ttsRequestIssue != nil ||
-            (isRealtimeMode && !realtimeRequestQueue.isEmpty)
+        hasActiveRealtimeSynthesisWork() ||
+            (isRealtimeMode && !pendingRealtimeIndexes.isEmpty)
     }
 
     func enqueueRealtimeIndex(_ index: Int) {
@@ -320,7 +368,7 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
             return
         }
         let hasActiveWork = hasActiveRealtimeSynthesisWork()
-        if !hasActiveWork && realtimeRequestQueue.isEmpty {
+        if !hasActiveWork && pendingRealtimeIndexes.isEmpty {
             sendTTSRequest(for: textSegments[index], index: index)
         } else {
             queueRealtimeIndex(index)
@@ -331,15 +379,15 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
     }
 
     func processRealtimeQueueIfNeeded() {
-        guard isRealtimeMode, playbackStartupTask == nil else { return }
-        guard ttsRequestIssue == nil else { return }
-        guard inFlightIndexes.isEmpty else { return }
-        guard ttsRetryTasks.isEmpty else { return }
-        guard let next = realtimeRequestQueue.dequeueNextValidIndex(segmentCount: textSegments.count) else {
-            refreshPlaybackLoadState()
-            return
+        guard isRealtimeMode, !hasActiveRealtimeSynthesisWork() else { return }
+        while !pendingRealtimeIndexes.isEmpty {
+            let next = pendingRealtimeIndexes.removeFirst()
+            if next >= 0, next < textSegments.count {
+                sendTTSRequest(for: textSegments[next], index: next)
+                return
+            }
         }
-        sendTTSRequest(for: textSegments[next], index: next)
+        refreshPlaybackLoadState()
     }
 
     /// Ends realtime mode cleanly when no audio was produced or all work finished.
@@ -384,7 +432,7 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         } else {
             title = NSLocalizedString("VOICE_TTS_SERVER_UNAVAILABLE", value: "Voice server unavailable", comment: "Shown when the TTS server cannot be reached or replied with an error")
         }
-        noticePublisher.publish(
+        noticePublisher?.publish(
             title: title,
             message: trimmed,
             category: .tts,
@@ -396,7 +444,7 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         playbackNoticeMessage = trimmed
-        noticePublisher.publish(
+        noticePublisher?.publish(
             title: NSLocalizedString("VOICE_PLAYBACK_ISSUE", value: "Voice Playback Issue", comment: "Fallback title when TTS or audio playback fails"),
             message: trimmed,
             category: isRealtimeMode ? .realtimeVoice : .tts,
@@ -406,11 +454,9 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         playbackNoticeDismissTask?.cancel()
         playbackNoticeDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(autoDismiss))
-            await MainActor.run {
-                guard self?.playbackNoticeMessage == trimmed else { return }
-                self?.playbackNoticeMessage = nil
-                self?.playbackNoticeDismissTask = nil
-            }
+            guard !Task.isCancelled, self?.playbackNoticeMessage == trimmed else { return }
+            self?.playbackNoticeMessage = nil
+            self?.playbackNoticeDismissTask = nil
         }
     }
 
@@ -430,11 +476,5 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         default:
             return error.localizedDescription
         }
-    }
-
-    func applyTTSAutoRetryPublishedState(_ state: TTSAutoRetryPublishedState) {
-        isRetrying = state.isRetrying
-        retryAttempt = state.retryAttempt
-        retryLastError = state.retryLastError
     }
 }

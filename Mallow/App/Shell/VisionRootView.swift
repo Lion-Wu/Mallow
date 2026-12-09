@@ -9,11 +9,8 @@
 import SwiftUI
 
 struct VisionRootView: View {
-    @EnvironmentObject private var appEnvironment: AppEnvironment
-    @EnvironmentObject private var audioManager: GlobalAudioManager
     @EnvironmentObject private var settingsManager: SettingsManager
     @EnvironmentObject private var chatSessionsViewModel: ChatSessionsViewModel
-    @EnvironmentObject private var errorCenter: AppErrorCenter
     @EnvironmentObject private var voiceOverlayViewModel: MallowOverlayViewModel
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -31,8 +28,8 @@ struct VisionRootView: View {
                 .accessibilityHidden(voiceOverlayViewModel.isPresented)
 
             if voiceOverlayViewModel.isPresented {
-                VisionVoiceExperienceView(viewModel: voiceOverlayViewModel)
-                    .environmentObject(errorCenter)
+                RealtimeVoiceOverlayView(viewModel: voiceOverlayViewModel, displayStyle: .visionScene)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity.combined(with: .scale(scale: 0.985)))
             }
         }
@@ -41,8 +38,6 @@ struct VisionRootView: View {
         .animation(.spring(response: 0.42, dampingFraction: 0.9), value: voiceOverlayViewModel.isPresented)
         .sheet(isPresented: $isShowingSettings) {
             SettingsView(settingsManager: settingsManager)
-                .environmentObject(appEnvironment)
-                .environmentObject(errorCenter)
                 .presentationDetents([.medium, .large])
         }
     }
@@ -94,15 +89,6 @@ struct VisionRootView: View {
         default:
             columnVisibility = .all
         }
-    }
-}
-
-private struct VisionVoiceExperienceView: View {
-    @ObservedObject var viewModel: MallowOverlayViewModel
-
-    var body: some View {
-        RealtimeVoiceOverlayView(viewModel: viewModel, displayStyle: .visionScene)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 #endif

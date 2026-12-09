@@ -51,18 +51,8 @@ extension MallowOverlayViewModel {
     }
 
     func attemptReconnect() {
-        activeChatSession?.cancelRealtimeVoiceRequest()
         autoResumeEnabled = false
-        cancelStartTasks()
-        stopLoadingWatchdog()
-        cancelConnectivityTask()
-        isSendSuppressed = false
-        speechInputManager.setHoldToSpeakActive(false)
-        showErrorBanner = false
-        errorMessage = nil
-
-        closeAudioIfVoiceWorkIsActive()
-
+        cancelActiveTasksAndWork()
         state = .connecting
         beginConnectivityPreflight(force: true)
     }

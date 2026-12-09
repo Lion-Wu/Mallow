@@ -30,7 +30,6 @@ struct ChatToolExecutor: ChatToolExecuting {
             var approved = false
             switch decision {
             case .allow: break
-            case let .deny(message): throw ChatToolError.denied(message)
             case .ask:
                 approved = await context.authorize(ChatToolAuthorizationRequest(
                     id: UUID().uuidString, toolName: call.name, title: registration.title(),

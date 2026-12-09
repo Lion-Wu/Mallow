@@ -22,12 +22,10 @@ extension MallowOverlayViewModel {
             isRecording: speechInputManager.isRecording,
             isSendSuppressed: isSendSuppressed
         )
-        publishVisionCaptureState()
     }
 
     func dismissVisionCapture() {
         visionCaptureCoordinator.dismiss()
-        publishVisionCaptureState()
     }
 
     func handleVisionCaptureSample(
@@ -41,7 +39,6 @@ extension MallowOverlayViewModel {
             visualFingerprint: visualFingerprint,
             isAvailable: isVisionCaptureAvailable
         )
-        publishVisionCaptureState()
     }
 
     func beginVisionCaptureUtteranceIfNeeded() {
@@ -49,7 +46,6 @@ extension MallowOverlayViewModel {
             isAvailable: isVisionCaptureAvailable,
             isSendSuppressed: isSendSuppressed
         )
-        publishVisionCaptureState()
     }
 
     func updateVisionCaptureRecordingState(isRecording: Bool) {
@@ -58,23 +54,6 @@ extension MallowOverlayViewModel {
             isAvailable: isVisionCaptureAvailable,
             isSendSuppressed: isSendSuppressed
         )
-        publishVisionCaptureState()
-    }
-
-    func markVisionCaptureSpeechDetected() {
-        hasDetectedSpeechForCurrentVisionCapture = true
-        refreshVisionCaptureSamplingActive()
-    }
-
-    func resetVisionCaptureSpeechActivity() {
-        hasDetectedSpeechForCurrentVisionCapture = false
-        refreshVisionCaptureSamplingActive()
-    }
-
-    private func refreshVisionCaptureSamplingActive() {
-        isVisionCaptureSamplingActive = isVisionCapturePresented
-            && isVisionCaptureRecording
-            && hasDetectedSpeechForCurrentVisionCapture
     }
 
     func selectedVisionAttachmentsForCurrentUtterance() -> [ChatImageAttachment] {
@@ -83,19 +62,5 @@ extension MallowOverlayViewModel {
 
     func resetVisionCaptureSamples() {
         visionCaptureCoordinator.resetSamples()
-        publishVisionCaptureState()
-    }
-
-    func publishVisionCaptureState() {
-        let captureState = visionCaptureCoordinator.state
-        isVisionCapturePresented = captureState.isPresented
-        isVisionCaptureRecording = captureState.isRecording
-        visionCaptureSampleCount = captureState.sampleCount
-        visionCaptureResetID = captureState.resetID
-        if !captureState.isPresented || !captureState.isRecording {
-            resetVisionCaptureSpeechActivity()
-        } else {
-            refreshVisionCaptureSamplingActive()
-        }
     }
 }

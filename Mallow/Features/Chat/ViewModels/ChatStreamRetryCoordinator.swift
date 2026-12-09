@@ -26,11 +26,15 @@ struct ChatStreamRetryState: Equatable, Sendable {
 struct ChatStreamRetryPlan: Equatable, Sendable {
     let state: ChatStreamRetryState
     let delay: TimeInterval
-    let shouldPrime: Bool
 }
 
-struct ChatStreamRetryCoordinator: Sendable {
+@MainActor
+final class ChatStreamRetryCoordinator {
+    var onStateChange: ((ChatStreamRetryState) -> Void)?
+
     let retryPolicy: NetworkRetryPolicy
+    private(set) var state: ChatStreamRetryState
+    private var retryTask: Task<Void, Never>?
 
     init(
         retryPolicy: NetworkRetryPolicy = NetworkRetryPolicy(
@@ -40,58 +44,83 @@ struct ChatStreamRetryCoordinator: Sendable {
             maxDelay: 18.0,
             backoffFactor: 1.6,
             jitterRatio: 0.2
-        )
+        ),
+        state: ChatStreamRetryState = ChatStreamRetryState()
     ) {
         self.retryPolicy = retryPolicy
+        self.state = state
     }
 
-    func shouldAutoRetry(after error: Error, currentAttempt: Int) -> Bool {
-        guard retryPolicy.shouldContinue(afterAttempt: currentAttempt + 1) else { return false }
+    deinit {
+        retryTask?.cancel()
+    }
+
+    func publishCurrentState() {
+        onStateChange?(state)
+    }
+
+    func shouldAutoRetry(after error: Error) -> Bool {
+        guard retryPolicy.shouldContinue(afterAttempt: state.retryAttempt + 1) else { return false }
         if NetworkRetryability.isCancellation(error) { return false }
         if let err = error as? ChatNetworkError {
             switch err {
-            case .invalidURL, .invalidRequestHistory, .unsupportedImageInput, .modelInformationUnavailable:
+            case .invalidURL, .invalidRequestHistory, .unsupportedImageInput, .modelInformationUnavailable, .emptyResponse:
                 return false
             case .timeout:
                 return true
-            case .emptyResponse:
-                return false
             case .serverError(let statusCode, _):
-                if let statusCode {
-                    return NetworkRetryability.shouldRetry(HTTPStatusError(statusCode: statusCode, bodyPreview: nil))
-                }
-                return false
+                guard let statusCode else { return false }
+                return NetworkRetryability.shouldRetry(HTTPStatusError(statusCode: statusCode, bodyPreview: nil))
             }
         }
         return NetworkRetryability.shouldRetry(error)
     }
 
-    func planRetry(
-        after error: Error,
-        errorText: String,
-        currentState: ChatStreamRetryState,
-        hasAssistantMessage: Bool
-    ) -> ChatStreamRetryPlan {
-        let currentAttempt = max(0, currentState.retryAttempt)
-        let retryAttempt = currentAttempt + 1
-        let state = ChatStreamRetryState(
+    func planRetry(after error: Error, errorText: String) -> ChatStreamRetryPlan {
+        let retryAttempt = max(0, state.retryAttempt) + 1
+        let nextState = ChatStreamRetryState(
             isRetrying: true,
             retryAttempt: retryAttempt,
             retryLastError: errorText.isEmpty ? error.localizedDescription : errorText
         )
+        applyState(nextState)
         return ChatStreamRetryPlan(
-            state: state,
-            delay: retryPolicy.delay(forRetryCount: retryAttempt),
-            shouldPrime: !hasAssistantMessage
+            state: nextState,
+            delay: retryPolicy.delay(forRetryCount: retryAttempt)
         )
     }
 
-    func clearedAfterProgress(from state: ChatStreamRetryState) -> ChatStreamRetryState {
-        guard state.isRetrying else { return state }
-        return ChatStreamRetryState(
+    func scheduleRetry(after delay: TimeInterval, retryAction: @escaping @MainActor () -> Void) {
+        cancelScheduledRetry()
+        retryTask = Task { @MainActor in
+            await NetworkRetry.sleep(seconds: delay)
+            guard !Task.isCancelled else { return }
+            retryAction()
+        }
+    }
+
+    func cancelScheduledRetry() {
+        retryTask?.cancel()
+        retryTask = nil
+    }
+
+    func clearStateAfterProgressIfNeeded() {
+        guard state.isRetrying else { return }
+        applyState(ChatStreamRetryState(
             isRetrying: false,
             retryAttempt: state.retryAttempt,
             retryLastError: nil
-        )
+        ))
+    }
+
+    func reset() {
+        cancelScheduledRetry()
+        applyState(ChatStreamRetryState())
+    }
+
+    private func applyState(_ newState: ChatStreamRetryState) {
+        guard newState != state else { return }
+        state = newState
+        onStateChange?(newState)
     }
 }

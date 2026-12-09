@@ -6,10 +6,6 @@
 //
 
 import Foundation
-#if os(iOS) || os(macOS)
-import CoreGraphics
-import ImageIO
-#endif
 
 enum VoiceVisionSampleSelector {
     static let maxStoredSamples = 72
@@ -155,106 +151,11 @@ enum VoiceVisionSampleSelector {
         #endif
     }
 
-    static func visualFingerprint(from imageData: Data) -> VoiceVisionVisualFingerprint? {
-        #if os(iOS) || os(macOS)
-        return platformVisualFingerprint(from: imageData)
-        #else
-        return nil
-        #endif
-    }
-
     #if os(iOS) || os(macOS)
     private struct FingerprintedSample {
         let index: Int
         let sample: VoiceVisionCaptureSample
         let fingerprint: VoiceVisionVisualFingerprint
     }
-
-    private static func platformVisualFingerprint(from imageData: Data) -> VoiceVisionVisualFingerprint? {
-        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways as String: true,
-            kCGImageSourceCreateThumbnailWithTransform as String: true,
-            kCGImageSourceThumbnailMaxPixelSize as String: VoiceVisionCaptureTuning.fingerprintImageMaxPixelSize
-        ] as CFDictionary
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
-
-        let width = image.width
-        let height = image.height
-        guard width > 0, height > 0 else { return nil }
-
-        let bytesPerRow = width * 4
-        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else { return nil }
-
-        context.interpolationQuality = .low
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        let grid = VoiceVisionCaptureTuning.fingerprintGridDimension
-        let subsamples = VoiceVisionCaptureTuning.fingerprintSubsamplesPerCell
-        var luminance: [UInt8] = []
-        luminance.reserveCapacity(grid * grid)
-
-        for row in 0..<grid {
-            for column in 0..<grid {
-                var total = 0
-                var count = 0
-
-                for sampleY in 0..<subsamples {
-                    let y = cellSampleCoordinate(
-                        length: height,
-                        gridIndex: row,
-                        gridCount: grid,
-                        sampleIndex: sampleY,
-                        sampleCount: subsamples
-                    )
-                    for sampleX in 0..<subsamples {
-                        let x = cellSampleCoordinate(
-                            length: width,
-                            gridIndex: column,
-                            gridCount: grid,
-                            sampleIndex: sampleX,
-                            sampleCount: subsamples
-                        )
-                        let offset = y * bytesPerRow + x * 4
-                        let red = Int(pixels[offset])
-                        let green = Int(pixels[offset + 1])
-                        let blue = Int(pixels[offset + 2])
-                        total += (77 * red + 150 * green + 29 * blue) >> 8
-                        count += 1
-                    }
-                }
-
-                luminance.append(UInt8(clamping: count == 0 ? 0 : total / count))
-            }
-        }
-
-        return VoiceVisionVisualFingerprint(luminance: luminance)
-    }
-
-    private static func cellSampleCoordinate(
-        length: Int,
-        gridIndex: Int,
-        gridCount: Int,
-        sampleIndex: Int,
-        sampleCount: Int
-    ) -> Int {
-        let cellStart = (length * gridIndex) / gridCount
-        let cellEnd = (length * (gridIndex + 1)) / gridCount
-        let cellLength = max(1, cellEnd - cellStart)
-        let offset = (cellLength * ((sampleIndex * 2) + 1)) / (sampleCount * 2)
-        return min(length - 1, cellStart + offset)
-    }
-
     #endif
 }

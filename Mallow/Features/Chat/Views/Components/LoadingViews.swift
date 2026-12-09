@@ -130,36 +130,61 @@ struct LoadingIndicatorView: View {
     }
 }
 
-struct AssistantAlignedLoadingBubble: View {
+struct ChatTransientStatusView: View {
+    var retryAttempt: Int? = nil
+    var retryLastError: String? = nil
+    var longWaitNotice: ChatStreamLongWaitNotice? = nil
+    var isLoading: Bool = false
     var maxBubbleWidth: CGFloat? = nil
+    var onLongWaitRetry: () -> Void = {}
+    var isStandalone: Bool = false
 
     var body: some View {
-        AssistantAlignedStatusRow(maxBubbleWidth: maxBubbleWidth) {
-            AssistantLoadingBubbleContent()
+        if let retryAttempt {
+            statusRow {
+                AssistantRetryingBubbleContent(attempt: retryAttempt, lastError: retryLastError)
+            }
+            .transition(ChatScrollContentMotion.transition)
+        } else if let longWaitNotice {
+            statusRow {
+                AssistantLongWaitBubbleContent(notice: longWaitNotice, onRetry: onLongWaitRetry)
+            }
+            .transition(ChatScrollContentMotion.transition)
+        }
+        ChatAnimatedStatus(isPresented: isLoading && retryAttempt == nil && longWaitNotice == nil) {
+            statusRow {
+                AssistantLoadingBubbleContent()
+            }
         }
     }
-}
 
-struct AssistantAlignedRetryingBubble: View {
-    let attempt: Int
-    let lastError: String?
-    var maxBubbleWidth: CGFloat? = nil
-
-    var body: some View {
-        AssistantAlignedStatusRow(maxBubbleWidth: maxBubbleWidth) {
-            AssistantRetryingBubbleContent(attempt: attempt, lastError: lastError)
-        }
-    }
-}
-
-struct AssistantAlignedLongWaitBubble: View {
-    let notice: ChatStreamLongWaitNotice
-    let onRetry: () -> Void
-    var maxBubbleWidth: CGFloat? = nil
-
-    var body: some View {
-        AssistantAlignedStatusRow(maxBubbleWidth: maxBubbleWidth) {
-            AssistantLongWaitBubbleContent(notice: notice, onRetry: onRetry)
+    @ViewBuilder
+    private func statusRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if isStandalone {
+            HStack {
+                VStack(alignment: .leading) {
+                    HStack {
+                        content()
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .padding(.vertical, 6)
+            #if os(macOS)
+            .padding(.horizontal)
+            #else
+            .padding(.horizontal, 2)
+            #endif
+            .padding(.bottom, 12)
+        } else {
+            HStack {
+                content()
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
@@ -181,13 +206,8 @@ struct AssistantRetryingBubbleContent: View {
         String(format: NSLocalizedString("AUDIO_RETRY_ATTEMPT", value: "Retrying (attempt %d)...", comment: "Shown while auto retry is waiting to reconnect"), max(1, attempt))
     }
 
-    private var detail: String? {
-        let trimmed = (lastError ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
     var body: some View {
-        RequestStatusView(title: title, message: detail)
+        RequestStatusView(title: title, message: lastError?.nilIfBlank)
             .padding(.vertical, 10)
             .padding(.horizontal, 12)
             .background(AssistantStatusBubbleBackground())
@@ -225,35 +245,6 @@ struct AssistantLongWaitBubbleContent: View {
     }
 }
 
-private struct AssistantAlignedStatusRow<Content: View>: View {
-    let maxBubbleWidth: CGFloat?
-    let content: Content
-
-    init(maxBubbleWidth: CGFloat?, @ViewBuilder content: () -> Content) {
-        self.maxBubbleWidth = maxBubbleWidth
-        self.content = content()
-    }
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                HStack {
-                    content
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .padding(.vertical, 6)
-        #if os(macOS)
-        .padding(.horizontal)
-        #else
-        .padding(.horizontal, 2)
-        #endif
-    }
-}
-
 private struct AssistantStatusBubbleBackground: View {
     var body: some View {
         RoundedRectangle(cornerRadius: ChatTheme.bubbleRadius, style: .continuous)
@@ -269,9 +260,9 @@ private struct AssistantStatusBubbleBackground: View {
     ZStack {
         AppBackgroundView()
         VStack(spacing: 18) {
-            AssistantAlignedLoadingBubble()
-            AssistantAlignedRetryingBubble(attempt: 2, lastError: "Connection timed out")
-            AssistantAlignedLongWaitBubble(notice: .awaitingNextToken, onRetry: {})
+            ChatTransientStatusView(isLoading: true, isStandalone: true)
+            ChatTransientStatusView(retryAttempt: 2, retryLastError: "Connection timed out", isStandalone: true)
+            ChatTransientStatusView(longWaitNotice: .awaitingNextToken, isStandalone: true)
         }
         .padding()
     }

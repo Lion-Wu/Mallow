@@ -6,6 +6,11 @@
 //
 
 import SwiftUI
+#if os(iOS) || os(macOS) || os(visionOS)
+import PhotosUI
+import UniformTypeIdentifiers
+import QuickLook
+#endif
 
 extension ChatView {
     var body: some View {
@@ -16,13 +21,28 @@ extension ChatView {
     var chatViewContent: some View {
 #if os(iOS) || os(macOS) || os(visionOS)
         observedChatView
-            .modifier(ChatImageDropModifier(
-                imageImportDriver: imageImportDriver,
-                supportsImageInput: currentModelSupportsImageInput,
-                viewModel: viewModel,
-                errorCenter: errorCenter,
-                focusInput: { isInputFocused = true }
-            ))
+            .contentShape(Rectangle())
+            .overlay {
+                ChatImageDropOverlay(isPresented: imageImportDriver.isDropTargeted && currentModelSupportsImageInput)
+            }
+            .onDrop(
+                of: imageImportDriver.acceptedDropTypeIdentifiers,
+                delegate: ImageAttachmentDropDelegate(
+                    isEnabled: currentModelSupportsImageInput,
+                    isTargeted: $imageImportDriver.isDropTargeted,
+                    suppressionState: $imageImportDriver.dropSuppressionState,
+                    acceptedTypeIdentifiers: imageImportDriver.acceptedDropTypeIdentifiers,
+                    filterProviders: { $0.filter(ChatImageAttachmentImporter.itemProviderMayContainImage) },
+                    importProviders: { providers in
+                        imageImportDriver.importDroppedImageProviders(
+                            providers,
+                            viewModel: viewModel,
+                            errorCenter: errorCenter,
+                            focusInput: { isInputFocused = true }
+                        )
+                    }
+                )
+            )
 #else
         observedChatView
 #endif
@@ -30,113 +50,267 @@ extension ChatView {
 
     var observedChatView: some View {
         presentationManagedChatView
-            .modifier(ChatViewObservationModifier(
-                viewModel: viewModel,
-                branchRenderEpoch: $branchRenderEpoch,
-                textFieldHeight: $textFieldHeight,
-                inputOverflow: $inputOverflow,
-                expectAssistantResponseHaptics: $expectAssistantResponseHaptics,
-                didTriggerResponseStartHaptic: $didTriggerResponseStartHaptic,
-                textHapticsEnabled: textHapticsEnabled,
-                searchNavigationTarget: chatSessionsViewModel.searchNavigationTarget,
-                visibleMessageCount: visibleMessageCount,
-                isInitialContentReady: initialRenderCoordinator.isReady,
-                triggerTextHaptic: triggerTextHaptic,
-                onMessageContentUpdate: { update in
-                    visibleMessageController.applyContentFingerprintUpdate(
-                        messageID: update.messageID,
-                        fingerprint: update.fingerprint
-                    )
-                },
-                onVisibleMessagesNeedRefresh: { refreshVisibleMessages() },
-                onSessionTransition: handleSessionTransition,
-                onBranchTransition: handleBranchTransition,
-                onSearchNavigationTargetChange: scheduleSearchNavigationIfNeeded(_:),
-                onVisibleMessageCountChange: handleVisibleMessageCountChange,
-                onInitialContentReady: handleInitialContentReady
-            ))
+            .onReceive(viewModel.messageContentDidChange, perform: handleMessageContentUpdate)
+            .onReceive(viewModel.messageStructureDidChange) {
+                refreshVisibleMessages()
+            }
+            .onReceive(viewModel.branchDidChange) {
+                branchRenderEpoch &+= 1
+                handleBranchTransition()
+            }
+            .onChange(of: viewModel.isLoading, initial: false, handleLoadingChange)
+            .onChange(of: viewModel.chatSession.id) { _, _ in
+                MessageRenderCache.shared.clear()
+                resetResponseHaptics()
+                textFieldHeight = InputMetrics.defaultHeight
+                inputOverflow = false
+                handleSessionTransition()
+            }
+            .onChange(of: viewModel.chatSession.messages.count) { _, _ in
+                refreshVisibleMessages()
+            }
+            .onChange(of: viewModel.editingBaseMessageID) { _, _ in
+                refreshVisibleMessages()
+            }
+            .onChange(of: chatSessionsViewModel.searchNavigationTarget) { _, newTarget in
+                scheduleSearchNavigationIfNeeded(newTarget)
+            }
+            .onChange(of: visibleMessageCount) { _, _ in
+                handleVisibleMessageCountChange()
+            }
+            .onChange(of: initialRenderCoordinator.isReady) { _, isReady in
+                if isReady {
+                    handleInitialContentReady()
+                }
+            }
     }
 
     var presentationManagedChatView: some View {
-        lifecycleManagedChatView
-            .modifier(ChatViewPresentationModifier(
-                viewModel: viewModel,
-                showFullScreenComposer: $showFullScreenComposer,
-                showSystemCameraCapture: $imageImportDriver.showSystemCameraCapture,
-                textSelectionSheetItem: $textSelectionSheetItem,
-                showPhotoPicker: $imageImportDriver.showPhotoPicker,
-                pickedPhotoItems: $imageImportDriver.pickedPhotoItems,
-                showFileImporter: $imageImportDriver.showFileImporter,
-                pendingPreviewFileURL: $imageImportDriver.pendingPreviewFileURL,
-                activeAlert: $activeAlert,
-                remainingPendingImageAttachmentSlots: imageImportDriver.remainingSlots(for: viewModel),
-                onFullScreenComposerDismiss: { isInputFocused = true },
-                onCapturedPhoto: { data, mimeType in
-                    imageImportDriver.importCapturedPhotoData(
-                        data,
-                        mimeType: mimeType,
-                        viewModel: viewModel,
-                        errorCenter: errorCenter,
-                        focusInput: { isInputFocused = true }
-                    )
+        platformPresentations(for: lifecycleManagedChatView)
+            .alert(item: $activeAlert, content: makeAlert(for:))
+            .alert(
+                "CHAT_MODEL_IMAGE_INPUT_UNSUPPORTED",
+                isPresented: Binding(
+                    get: { viewModel.pendingUnsupportedImageQueuedDraftID != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            viewModel.dismissUnsupportedImageConfirmationForQueuedDraft()
+                        }
+                    }
+                )
+            ) {
+                unsupportedQueuedDraftAlertButtons
+            } message: {
+                unsupportedQueuedDraftAlertMessage
+            }
+    }
+
+    @ViewBuilder
+    private func platformPresentations<Content: View>(for content: Content) -> some View {
+        #if os(iOS) || os(tvOS)
+        let composerPresented = content.fullScreenCover(isPresented: $showFullScreenComposer) {
+            FullScreenComposer(
+                text: Binding(
+                    get: { viewModel.userMessage },
+                    set: { viewModel.userMessage = $0 }
+                ),
+                onDone: { isInputFocused = true }
+            )
+        }
+        #else
+        let composerPresented = content
+        #endif
+
+        #if os(iOS)
+        let cameraPresented = composerPresented.fullScreenCover(isPresented: $imageImportDriver.showSystemCameraCapture) {
+            SystemCameraCapturePicker(
+                isPresented: $imageImportDriver.showSystemCameraCapture,
+                onCapture: handleCapturedPhoto,
+                onFailure: { imageImportDriver.presentCameraCaptureFailureNotice(errorCenter: errorCenter) }
+            )
+            .ignoresSafeArea()
+        }
+        let textSelectionPresented = cameraPresented.fullScreenCover(item: $textSelectionSheetItem) { item in
+            TextSelectionSheet(text: item.text)
+        }
+        imageImportPresentations(for: textSelectionPresented)
+        #elseif os(macOS)
+        let cameraPresented = composerPresented.sheet(isPresented: $imageImportDriver.showSystemCameraCapture) {
+            MacCameraCaptureSheet(
+                onCapture: { data in
+                    handleCapturedPhoto(data)
+                    imageImportDriver.showSystemCameraCapture = false
                 },
-                onCameraFailure: {
-                    imageImportDriver.presentCameraCaptureFailureNotice(errorCenter: errorCenter)
+                onFailure: { imageImportDriver.presentCameraCaptureFailureNotice(errorCenter: errorCenter) },
+                onDismiss: { imageImportDriver.showSystemCameraCapture = false }
+            )
+        }
+        let textSelectionPresented = cameraPresented.sheet(item: $textSelectionSheetItem) { item in
+            TextSelectionSheet(text: item.text)
+        }
+        imageImportPresentations(for: textSelectionPresented)
+        #else
+        let textSelectionPresented = composerPresented.sheet(item: $textSelectionSheetItem) { item in
+            TextSelectionSheet(text: item.text)
+        }
+        imageImportPresentations(for: textSelectionPresented)
+        #endif
+    }
+
+    @ViewBuilder
+    private func imageImportPresentations<Content: View>(for content: Content) -> some View {
+        #if os(iOS) || os(macOS) || os(visionOS)
+        content
+            .photosPicker(
+                isPresented: $imageImportDriver.showPhotoPicker,
+                selection: $imageImportDriver.pickedPhotoItems,
+                maxSelectionCount: max(1, imageImportDriver.remainingSlots(for: viewModel)),
+                matching: .images
+            )
+            .fileImporter(
+                isPresented: $imageImportDriver.showFileImporter,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: true
+            ) { result in
+                imageImportDriver.importSelectedImageFiles(
+                    result,
+                    viewModel: viewModel,
+                    errorCenter: errorCenter,
+                    focusInput: { isInputFocused = true }
+                )
+            }
+            .onChange(of: imageImportDriver.pickedPhotoItems) { _, newItems in
+                imageImportDriver.importPickedPhotoItems(
+                    newItems,
+                    viewModel: viewModel,
+                    errorCenter: errorCenter,
+                    focusInput: { isInputFocused = true }
+                )
+            }
+            .quickLookPreview($imageImportDriver.pendingPreviewFileURL)
+            .onChange(of: imageImportDriver.pendingPreviewFileURL) { oldValue, newValue in
+                guard oldValue != newValue else { return }
+                ChatImageQuickLookSupport.cleanupTemporaryPreviewURL(oldValue)
+            }
+        #else
+        content
+        #endif
+    }
+
+    #if os(iOS) || os(macOS)
+    private func handleCapturedPhoto(_ data: Data) {
+        imageImportDriver.importCapturedPhotoData(
+            data,
+            viewModel: viewModel,
+            errorCenter: errorCenter,
+            focusInput: { isInputFocused = true }
+        )
+    }
+    #endif
+
+    @ViewBuilder
+    private var unsupportedQueuedDraftAlertButtons: some View {
+        Button("COMMON_ACTION_CANCEL", role: .cancel) {
+            viewModel.dismissUnsupportedImageConfirmationForQueuedDraft()
+        }
+
+        Button("MESSAGE_ACTION_EDIT") {
+            guard let draftID = viewModel.pendingUnsupportedImageQueuedDraftID else { return }
+            viewModel.dismissUnsupportedImageConfirmationForQueuedDraft()
+            viewModel.editQueuedDraft(id: draftID)
+            isInputFocused = true
+        }
+
+        if let draftID = viewModel.pendingUnsupportedImageQueuedDraftID,
+           viewModel.queuedDraftCanSendAsTextOnly(id: draftID) {
+            Button("COMMON_ACTION_CONTINUE", role: .destructive) {
+                guard let queuedDraftID = viewModel.pendingUnsupportedImageQueuedDraftID else { return }
+                viewModel.dismissUnsupportedImageConfirmationForQueuedDraft()
+                if !sendQueuedDraftImmediately(queuedDraftID, ignoringUnsupportedImageInputs: true) {
+                    publishNothingToSendAfterDroppingImages()
+                }
+            }
+        } else {
+            Button(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), role: .destructive) {
+                guard let draftID = viewModel.pendingUnsupportedImageQueuedDraftID else { return }
+                viewModel.dismissUnsupportedImageConfirmationForQueuedDraft()
+                viewModel.removeQueuedDraft(id: draftID)
+            }
+        }
+    }
+
+    private var unsupportedQueuedDraftAlertMessage: some View {
+        Group {
+            if let draftID = viewModel.pendingUnsupportedImageQueuedDraftID,
+               viewModel.queuedDraftCanSendAsTextOnly(id: draftID) {
+                Text("CHAT_CONTINUE_TEXT_ONLY")
+            } else {
+                Text("CHAT_IMAGE_ONLY_EDIT_WARNING")
+            }
+        }
+    }
+
+    private func makeAlert(for alert: ChatAlert) -> Alert {
+        switch alert {
+        case .startVoiceModeInterrupt:
+            return Alert(
+                title: Text("VOICE_OTHER_TASKS_RUNNING"),
+                message: Text("VOICE_INTERRUPT_TASKS_DESCRIPTION"),
+                primaryButton: .destructive(Text("COMMON_ACTION_CONTINUE")) {
+                    interruptAllActivitiesForVoiceModeStart()
+                    startRealtimeVoiceOverlay()
                 },
-                onSelectedImageFiles: { result in
-                    imageImportDriver.importSelectedImageFiles(
-                        result,
-                        viewModel: viewModel,
-                        errorCenter: errorCenter,
-                        focusInput: { isInputFocused = true }
-                    )
+                secondaryButton: .cancel()
+            )
+        case .unsupportedImageSend:
+            return Alert(
+                title: Text("CHAT_MODEL_IMAGE_INPUT_UNSUPPORTED"),
+                message: Text("CHAT_CONTINUE_TEXT_ONLY"),
+                primaryButton: .destructive(Text("COMMON_ACTION_CONTINUE")) {
+                    if !performSend(ignoringUnsupportedImageInputs: true) {
+                        publishNothingToSendAfterDroppingImages()
+                    }
                 },
-                onPickedPhotoItemsChanged: { items in
-                    imageImportDriver.importPickedPhotoItems(
-                        items,
-                        viewModel: viewModel,
-                        errorCenter: errorCenter,
-                        focusInput: { isInputFocused = true }
-                    )
-                },
-                onContinueVoiceInterrupt: {
-                    sendCoordinator.interruptAllActivitiesForVoiceModeStart()
-                    sendCoordinator.startRealtimeVoiceOverlay()
-                },
-                onContinueUnsupportedImageSend: {
-                    sendCoordinator.performSend(ignoringUnsupportedImageInputs: true)
-                },
-                onContinueUnsupportedImageBranchRestart: { confirmation in
-                    handleBranchRestartResult(
-                        viewModel.continueBranchRestart(confirmation.intent)
-                    )
-                    triggerTextHaptic(.lightTap)
-                },
-                onEditUnsupportedImageBranchRestart: { userMessageID in
-                    if viewModel.beginEditUserMessage(id: userMessageID) {
+                secondaryButton: .cancel()
+            )
+        case .unsupportedImageBranchRestart(let confirmation):
+            if confirmation.canContinueTextOnly {
+                return Alert(
+                    title: Text("CHAT_MODEL_IMAGE_INPUT_UNSUPPORTED"),
+                    message: Text("CHAT_CONTINUE_TEXT_ONLY"),
+                    primaryButton: .destructive(Text("COMMON_ACTION_CONTINUE")) {
+                        handleBranchRestartResult(viewModel.continueBranchRestart(confirmation.intent))
+                        triggerTextHaptic(.lightTap)
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
+            return Alert(
+                title: Text("CHAT_MODEL_IMAGE_INPUT_UNSUPPORTED"),
+                message: Text("CHAT_IMAGE_ONLY_RETRY_WARNING"),
+                primaryButton: .default(Text("MESSAGE_ACTION_EDIT")) {
+                    if viewModel.beginEditUserMessage(id: confirmation.userMessageID) {
                         isInputFocused = true
                     }
                 },
-                onEditUnsupportedQueuedDraft: { draftID in
-                    viewModel.editQueuedDraft(id: draftID)
-                    isInputFocused = true
-                },
-                onContinueUnsupportedQueuedDraftTextOnly: { draftID in
-                    sendCoordinator.sendQueuedDraftImmediately(draftID, ignoringUnsupportedImageInputs: true)
-                },
-                onDeleteUnsupportedQueuedDraft: { draftID in
+                secondaryButton: .cancel()
+            )
+        case .deleteQueuedDraft(let draftID):
+            return Alert(
+                title: Text("MESSAGE_DELETE_CONFIRMATION"),
+                message: Text("MESSAGE_DELETE_DESCRIPTION"),
+                primaryButton: .destructive(Text(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"))) {
                     viewModel.removeQueuedDraft(id: draftID)
                 },
-                onNothingToSendAfterDroppingImages: sendCoordinator.publishNothingToSendAfterDroppingImages
-            ))
+                secondaryButton: .cancel()
+            )
+        }
     }
 
     var lifecycleManagedChatView: some View {
         layoutDecoratedChatView
-            .modifier(ChatViewLifecycleModifier(
-                onAppear: handleChatViewAppear,
-                onDisappear: handleChatViewDisappear
-            ))
+            .onAppear(perform: handleChatViewAppear)
+            .onDisappear(perform: handleChatViewDisappear)
     }
 
     var layoutDecoratedChatView: some View {
@@ -183,7 +357,7 @@ extension ChatView {
     }
 
     var floatingInputPanel: some View {
-        ChatComposerPanelBinder(
+        ChatComposerPanel(
             viewModel: viewModel,
             composerTextState: viewModel.composerTextState,
             imageImportDriver: imageImportDriver,
@@ -193,7 +367,6 @@ extension ChatView {
             inputOverflow: inputOverflow,
             layoutMetrics: layoutMetrics,
             supportsImageInput: currentModelSupportsImageInput,
-            isModelReady: viewModel.isModelReady,
             thinkingCapability: currentModelThinkingCapability,
             thinkingOption: currentThinkingOption,
             errorCenter: errorCenter,
@@ -201,16 +374,15 @@ extension ChatView {
             onOverflowChange: handleOverflowChange,
             onFocusInput: { isInputFocused = true },
             onBlurInput: { isInputFocused = false },
-            onSendDraft: { sendCoordinator.sendQueuedDraftImmediately($0) },
-            onQueueDraft: { sendCoordinator.queueCurrentDraftIfPossible() },
+            onSendDraft: { sendQueuedDraftImmediately($0) },
+            onQueueDraft: { queueCurrentDraftIfPossible() },
             onCancelGeneration: {
-                expectAssistantResponseHaptics = false
-                didTriggerResponseStartHaptic = false
+                resetResponseHaptics()
                 viewModel.cancelCurrentRequest()
                 triggerTextHaptic(.warning)
             },
-            onSend: sendCoordinator.sendIfPossible,
-            onStartRealtimeVoice: sendCoordinator.openRealtimeVoiceOverlay
+            onSend: sendIfPossible,
+            onStartRealtimeVoice: openRealtimeVoiceOverlay
         )
     }
 

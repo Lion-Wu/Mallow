@@ -9,7 +9,6 @@ import SwiftUI
 
 struct SettingsToolUseSection: View {
     @ObservedObject var viewModel: SettingsViewModel
-    let hideHeader: Bool
     @State private var isConfirmingToolUse = false
     @State private var isConfirmingHighRiskAutoExecution = false
 
@@ -20,14 +19,14 @@ struct SettingsToolUseSection: View {
                     .alert("TOOLS_ENABLE_CONFIRMATION", isPresented: $isConfirmingToolUse) {
                         Button("COMMON_ACTION_CANCEL", role: .cancel) {}
                         Button("COMMON_ACTION_ENABLE") {
-                            setToolUseEnabled(true)
+                            viewModel.toolUseSettings.isEnabled = true
                         }
                     } message: {
                         Text("TOOLS_ENABLE_DESCRIPTION")
                     }
 
                 if viewModel.toolUseSettings.isEnabled {
-                    Picker("TOOLS_AUTHORIZATION", selection: toolBinding(\.authorizationMode)) {
+                    Picker("TOOLS_AUTHORIZATION", selection: $viewModel.toolUseSettings.authorizationMode) {
                         Text("TOOLS_AUTHORIZATION_ASK_EVERY_TIME").tag(ToolAuthorizationMode.askEveryTime)
                         Text("TOOLS_ACCESS_READ_ONLY").tag(ToolAuthorizationMode.readOnly)
                         Text("TOOLS_ACCESS_READ_WRITE").tag(ToolAuthorizationMode.readWrite)
@@ -41,14 +40,14 @@ struct SettingsToolUseSection: View {
                     .alert("TOOLS_ALLOW_AUTOMATIC_HIGH_RISK_CONFIRMATION", isPresented: $isConfirmingHighRiskAutoExecution) {
                         Button("COMMON_ACTION_CANCEL", role: .cancel) {}
                         Button("COMMON_ACTION_ALLOW", role: .destructive) {
-                            setHighRiskAutoExecution(true)
+                            viewModel.toolUseSettings.allowHighRiskToolAutoExecution = true
                         }
                     } message: {
                         Text("TOOLS_HIGH_RISK_AUTOMATIC_WARNING")
                     }
                 }
             } header: {
-                header
+                SettingsSectionHeader("TOOLS_USE")
             }
 
             if viewModel.toolUseSettings.isEnabled {
@@ -70,13 +69,6 @@ struct SettingsToolUseSection: View {
                         Toggle(group.title, isOn: groupBinding(group.id))
                             .disabled(group.id == "time" && viewModel.toolUseSettings.requiresTimeTool)
                     }
-
-                    if let status = viewModel.toolUseStatusMessage {
-                        Text(status)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
             }
         }
@@ -93,7 +85,7 @@ struct SettingsToolUseSection: View {
                 if value {
                     isConfirmingHighRiskAutoExecution = true
                 } else {
-                    setHighRiskAutoExecution(false)
+                    viewModel.toolUseSettings.allowHighRiskToolAutoExecution = false
                 }
             }
         )
@@ -107,22 +99,10 @@ struct SettingsToolUseSection: View {
                     guard !viewModel.toolUseSettings.isEnabled else { return }
                     isConfirmingToolUse = true
                 } else {
-                    setToolUseEnabled(false)
+                    viewModel.toolUseSettings.isEnabled = false
                 }
             }
         )
-    }
-
-    private func setToolUseEnabled(_ enabled: Bool) {
-        var next = viewModel.toolUseSettings
-        next.isEnabled = enabled
-        viewModel.toolUseSettings = next
-    }
-
-    private func setHighRiskAutoExecution(_ enabled: Bool) {
-        var next = viewModel.toolUseSettings
-        next.allowHighRiskToolAutoExecution = enabled
-        viewModel.toolUseSettings = next
     }
 
     private func setAllToolsEnabled(_ enabled: Bool) {
@@ -131,41 +111,11 @@ struct SettingsToolUseSection: View {
         viewModel.toolUseSettings = next
     }
 
-    private func toolBinding<Value>(_ keyPath: WritableKeyPath<ToolUseSettings, Value>) -> Binding<Value> {
-        Binding(
-            get: { viewModel.toolUseSettings[keyPath: keyPath] },
-            set: { value in
-                var next = viewModel.toolUseSettings
-                next[keyPath: keyPath] = value
-                viewModel.toolUseSettings = next
-            }
-        )
-    }
-
     private func groupBinding(_ id: String) -> Binding<Bool> {
         Binding(
             get: { viewModel.toolUseSettings.isGroupEnabled(id) },
-            set: { value in
-                var next = viewModel.toolUseSettings
-                next.setGroup(id, enabled: value)
-                viewModel.toolUseSettings = next
-            }
+            set: { viewModel.toolUseSettings.setGroup(id, enabled: $0) }
         )
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        if hideHeader {
-            EmptyView()
-        } else {
-            #if os(macOS)
-            Text("TOOLS_USE")
-                .font(.headline)
-                .textCase(.none)
-            #else
-            Text("TOOLS_USE")
-            #endif
-        }
     }
 }
 
@@ -175,7 +125,7 @@ struct SettingsDeveloperRequestPolicySection: View {
 
     var body: some View {
         Section {
-            Toggle("SETTINGS_LM_STUDIO_STATEFUL_CHAT", isOn: toolBoolBinding(\.useProviderContinuationIDs))
+            Toggle("SETTINGS_LM_STUDIO_STATEFUL_CHAT", isOn: $viewModel.toolUseSettings.useProviderContinuationIDs)
 
             Text("SETTINGS_STATEFUL_CHAT_DESCRIPTION")
                 .font(.footnote)
@@ -240,15 +190,8 @@ struct SettingsDeveloperRequestPolicySection: View {
                 }
             }
             .padding(.top, 4)
-
         } header: {
-            #if os(macOS)
-            Text("MESSAGE_REQUEST_POLICY")
-                .font(.headline)
-                .textCase(.none)
-            #else
-            Text("MESSAGE_REQUEST_POLICY")
-            #endif
+            SettingsSectionHeader("MESSAGE_REQUEST_POLICY")
         }
         .alert(
             "SETTINGS_STATEFUL_ENDPOINT_DELETE_CONFIRMATION",
@@ -270,22 +213,7 @@ struct SettingsDeveloperRequestPolicySection: View {
     private var isConfirmingStatefulEndpointRemoval: Binding<Bool> {
         Binding(
             get: { statefulEndpointPendingRemoval != nil },
-            set: { isPresented in
-                if !isPresented {
-                    statefulEndpointPendingRemoval = nil
-                }
-            }
-        )
-    }
-
-    private func toolBoolBinding(_ keyPath: WritableKeyPath<ToolUseSettings, Bool>) -> Binding<Bool> {
-        Binding(
-            get: { viewModel.toolUseSettings[keyPath: keyPath] },
-            set: { value in
-                var next = viewModel.toolUseSettings
-                next[keyPath: keyPath] = value
-                viewModel.toolUseSettings = next
-            }
+            set: { if !$0 { statefulEndpointPendingRemoval = nil } }
         )
     }
 
@@ -338,13 +266,6 @@ struct SettingsDeveloperToolUseSection: View {
                     .monospacedDigit()
             }
 
-            if let status = viewModel.toolUseStatusMessage {
-                Text(status)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             LabeledContent("TOOLS_AUTHORIZATION_MODE") {
                 Text(viewModel.toolUseSettings.authorizationMode.rawValue)
                     .font(.system(.footnote, design: .monospaced))
@@ -387,13 +308,7 @@ struct SettingsDeveloperToolUseSection: View {
                 }
             }
         } header: {
-            #if os(macOS)
-            Text("TOOLS_USE_DETAILS")
-                .font(.headline)
-                .textCase(.none)
-            #else
-            Text("TOOLS_USE_DETAILS")
-            #endif
+            SettingsSectionHeader("TOOLS_USE_DETAILS")
         }
     }
 

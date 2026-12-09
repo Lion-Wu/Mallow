@@ -10,67 +10,36 @@ import Foundation
 extension ChatService {
     func handleOpenAICompatibleStreamPayload(_ jsonData: Data, fallbackType: String?) -> Bool {
         if activeStreamRequest?.endpoint.style == .openAIResponses {
-            if let object = try? JSONSerialization.jsonObject(with: jsonData),
-               let dictionary = object as? [String: Any],
+            if let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any],
                let sequenceNumber = streamPayloadExtractor.sseSequenceNumber(from: dictionary),
-               let lastProcessed = openAIResponsesStreamItemState.lastProcessedSSESequenceNumber,
+               let lastProcessed = stream.openAIResponses.lastProcessedSSESequenceNumber,
                sequenceNumber <= lastProcessed {
                 return true
             }
             collectOpenAIResponsesOutputItems(from: jsonData, fallbackType: fallbackType)
             collectOpenAIToolCalls(from: jsonData, fallbackType: fallbackType)
-            var state = openAIResponsesStreamItemState
             let reduction = openAIResponsesStreamItemReducer.reduce(
                 jsonData: jsonData,
                 fallbackType: fallbackType,
-                state: &state
+                state: &stream.openAIResponses
             )
-            openAIResponsesStreamItemState = state
             applyOpenAICompatibleStreamActions(reduction.actions)
             return reduction.handled
         }
 
         collectOpenAIToolCalls(from: jsonData, fallbackType: fallbackType)
-        var state = currentOpenAICompatibleStreamEventState()
         let reduction = openAICompatibleStreamReducer.reduce(
             jsonData: jsonData,
             fallbackType: fallbackType,
-            state: &state
+            state: &stream.openAICompatible
         )
-        applyOpenAICompatibleStreamEventState(state)
         applyOpenAICompatibleStreamActions(reduction.actions)
         return reduction.handled
     }
 
-    func currentOpenAICompatibleStreamEventState() -> OpenAICompatibleStreamEventState {
-        OpenAICompatibleStreamEventState(
-            sawAnyAssistantToken: sawAnyAssistantToken,
-            sawAnyPrimaryAssistantToken: sawAnyPrimaryAssistantToken,
-            isInsideLegacyThinkTag: isInsideLegacyThinkTag,
-            shouldTrimNextLegacyThinkLeadingNewline: shouldTrimNextLegacyThinkLeadingNewline,
-            legacyThinkTagBuffer: legacyThinkTagBuffer,
-            lastProcessedSSESequenceNumber: lastProcessedSSESequenceNumber,
-            reasoningDeltaItemIDs: reasoningDeltaItemIDs,
-            outputTextDeltaItemIDs: outputTextDeltaItemIDs
-        )
-    }
-
-    func applyOpenAICompatibleStreamEventState(_ state: OpenAICompatibleStreamEventState) {
-        sawAnyAssistantToken = state.sawAnyAssistantToken
-        sawAnyPrimaryAssistantToken = state.sawAnyPrimaryAssistantToken
-        isInsideLegacyThinkTag = state.isInsideLegacyThinkTag
-        shouldTrimNextLegacyThinkLeadingNewline = state.shouldTrimNextLegacyThinkLeadingNewline
-        legacyThinkTagBuffer = state.legacyThinkTagBuffer
-        lastProcessedSSESequenceNumber = state.lastProcessedSSESequenceNumber
-        reasoningDeltaItemIDs = state.reasoningDeltaItemIDs
-        outputTextDeltaItemIDs = state.outputTextDeltaItemIDs
-    }
-
     func flushOpenAIChatCompletionsPendingOutput() {
         guard activeStreamRequest?.endpoint.style == .openAIChatCompletions else { return }
-        var state = currentOpenAICompatibleStreamEventState()
-        let actions = openAICompatibleStreamReducer.flushPendingOutput(state: &state)
-        applyOpenAICompatibleStreamEventState(state)
+        let actions = openAICompatibleStreamReducer.flushPendingOutput(state: &stream.openAICompatible)
         applyOpenAICompatibleStreamActions(actions)
     }
 
@@ -89,7 +58,7 @@ extension ChatService {
                 failCurrentStream(with: ChatIncompleteResponseError(
                     message: message,
                     segments: segments,
-                    metadata: pendingResponseMetadata
+                    metadata: stream.pendingResponseMetadata
                 ))
             case let .fail(message):
                 failCurrentStreamWithServerError(message)
@@ -100,78 +69,57 @@ extension ChatService {
     }
 
     func handleAnthropicStreamEvent(_ event: AnthropicStreamEvent) {
-        guard !isCancelled else { return }
-        anthropicAssistantContentAccumulator.absorb(event)
+        guard !stream.isCancelled else { return }
+        stream.anthropicAssistantContentAccumulator.absorb(event)
         collectAnthropicToolCalls(from: event)
-        var state = anthropicStreamState
-        let actions = anthropicStreamReducer.reduce(event, state: &state)
-        anthropicStreamState = state
-        sentThinkOpen = state.sentThinkOpen
-        sentThinkClose = state.sentThinkClose
-        applyAnthropicStreamActions(actions)
-    }
-
-    func applyAnthropicStreamActions(_ actions: [AnthropicStreamAction]) {
-        for action in actions {
-            switch action {
-            case let .delta(piece, marksPrimaryOutput):
-                emitDelta(piece, marksPrimaryOutput: marksPrimaryOutput)
-            case let .metadata(metadata):
-                mergeResponseMetadata(metadata)
-            case .finish:
-                handlePromptToolFinish()
-                stopWatchdog()
-            case let .fail(message):
-                failCurrentStreamWithServerError(message, statusCode: nil, includeHTTPStatus: false)
-            case let .retryableFailure(message, statusCode):
-                failCurrentStreamWithServerError(message, statusCode: statusCode, includeHTTPStatus: false)
-            }
-        }
-    }
-
-    func handleLMStudioStreamEvent(_ event: LMStudioChatStreamEvent, fallbackType: String? = nil) {
-        guard !isCancelled else { return }
-        var state = currentLMStudioStreamEventState()
-        let actions = lmStudioStreamReducer.reduce(event, fallbackType: fallbackType, state: &state)
-        applyLMStudioStreamEventState(state)
-        applyLMStudioStreamActions(actions)
-    }
-
-    func currentLMStudioStreamEventState() -> LMStudioStreamEventState {
-        LMStudioStreamEventState(
-            sawAnyPrimaryAssistantToken: sawAnyPrimaryAssistantToken,
-            sawAnyReasoningToken: lmStudioSawAnyReasoningToken,
-            newFormatActive: newFormatActive,
-            sentThinkOpen: sentThinkOpen,
-            sentThinkClose: sentThinkClose,
-            pendingStreamErrorMessage: pendingLMStudioStreamErrorMessage
+        let actions = anthropicStreamReducer.reduce(event, state: &stream.anthropic)
+        applyProviderStreamActions(
+            actions,
+            usePromptToolGate: false,
+            includeHTTPStatusOnError: false,
+            stopWatchdogOnFinish: true,
+            stopWatchdogOnFailure: false
         )
     }
 
-    func applyLMStudioStreamEventState(_ state: LMStudioStreamEventState) {
-        sawAnyPrimaryAssistantToken = state.sawAnyPrimaryAssistantToken
-        lmStudioSawAnyReasoningToken = state.sawAnyReasoningToken
-        newFormatActive = state.newFormatActive
-        sentThinkOpen = state.sentThinkOpen
-        sentThinkClose = state.sentThinkClose
-        pendingLMStudioStreamErrorMessage = state.pendingStreamErrorMessage
+    func handleLMStudioStreamEvent(_ event: LMStudioChatStreamEvent, fallbackType: String? = nil) {
+        guard !stream.isCancelled else { return }
+        let actions = lmStudioStreamReducer.reduce(event, fallbackType: fallbackType, state: &stream.lmStudio)
+        applyProviderStreamActions(
+            actions,
+            usePromptToolGate: true,
+            includeHTTPStatusOnError: true,
+            stopWatchdogOnFinish: false,
+            stopWatchdogOnFailure: true
+        )
     }
 
-    func applyLMStudioStreamActions(_ actions: [LMStudioStreamAction]) {
+    private func applyProviderStreamActions(
+        _ actions: [ChatProviderStreamAction],
+        usePromptToolGate: Bool,
+        includeHTTPStatusOnError: Bool,
+        stopWatchdogOnFinish: Bool,
+        stopWatchdogOnFailure: Bool
+    ) {
         for action in actions {
             switch action {
             case let .delta(piece, marksPrimaryOutput):
-                handlePromptToolDelta(piece, marksPrimaryOutput: marksPrimaryOutput)
+                if usePromptToolGate {
+                    handlePromptToolDelta(piece, marksPrimaryOutput: marksPrimaryOutput)
+                } else {
+                    emitDelta(piece, marksPrimaryOutput: marksPrimaryOutput)
+                }
             case let .metadata(metadata):
                 mergeResponseMetadata(metadata)
             case .finish:
                 handlePromptToolFinish()
+                if stopWatchdogOnFinish { stopWatchdog() }
             case let .fail(message):
-                failCurrentStreamWithServerError(message)
-                stopWatchdog()
+                failCurrentStreamWithServerError(message, statusCode: nil, includeHTTPStatus: includeHTTPStatusOnError)
+                if stopWatchdogOnFailure { stopWatchdog() }
             case let .retryableFailure(message, statusCode):
-                failCurrentStreamWithServerError(message, statusCode: statusCode)
-                stopWatchdog()
+                failCurrentStreamWithServerError(message, statusCode: statusCode, includeHTTPStatus: includeHTTPStatusOnError)
+                if stopWatchdogOnFailure { stopWatchdog() }
             }
         }
     }

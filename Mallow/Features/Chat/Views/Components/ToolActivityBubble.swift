@@ -60,10 +60,12 @@ struct ToolActivityBubble: View {
         #else
         .padding(.horizontal, isEmbeddedInMessage ? 0 : 2)
         #endif
-        .toolActivityDetailPresentation(
-            activity: $inspectedActivity,
-            developerModeEnabled: developerModeEnabled
-        )
+        .adaptiveDetailPopoverOrSheet(item: $inspectedActivity) { activity in
+            ToolActivityDetailView(
+                activity: activity,
+                developerModeEnabled: developerModeEnabled
+            )
+        }
     }
 
     @ViewBuilder
@@ -115,7 +117,7 @@ struct ToolActivityBubble: View {
                 .frame(width: 22, height: 22)
                 .background(
                     Circle()
-                        .fill(phaseTint(for: activity).opacity(0.12))
+                        .fill(activity.phase.tint().opacity(0.12))
                 )
                 .padding(.top, summary == nil ? 1 : 2)
 
@@ -152,86 +154,14 @@ struct ToolActivityBubble: View {
 
     @ViewBuilder
     private func icon(for activity: ChatToolActivity) -> some View {
-        switch activity.phase {
-        case .generating, .requested, .authorizing, .running, .processing:
-            if reduceMotion {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(phaseTint(for: activity))
-            } else {
-                LoadingIndicatorView(tint: phaseTint(for: activity), dotSize: 4.5, spacing: 2.5)
-            }
-        case .succeeded:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(phaseTint(for: activity))
-        case .denied:
-            Image(systemName: "hand.raised.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(phaseTint(for: activity))
-        case .unsupported:
-            Image(systemName: "slash.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(phaseTint(for: activity))
-        case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(phaseTint(for: activity))
+        let tint = activity.phase.tint()
+        if activity.phase.isInProgress, !reduceMotion {
+            LoadingIndicatorView(tint: tint, dotSize: 4.5, spacing: 2.5)
+        } else {
+            Image(systemName: activity.phase.symbolName)
+                .font(activity.phase.isInProgress ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+                .foregroundStyle(tint)
         }
-    }
-
-    private func phaseTint(for activity: ChatToolActivity) -> Color {
-        switch activity.phase {
-        case .generating, .requested, .authorizing, .running, .processing:
-            return ChatTheme.accent.opacity(0.9)
-        case .succeeded:
-            return .green
-        case .denied, .failed:
-            return .orange
-        case .unsupported:
-            return .secondary
-        }
-    }
-}
-
-private struct ToolActivityDetailPresentationModifier: ViewModifier {
-    @Binding var activity: ChatToolActivity?
-    let developerModeEnabled: Bool
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.popover(item: $activity) { activity in
-            ToolActivityDetailView(
-                activity: activity,
-                developerModeEnabled: developerModeEnabled
-            )
-        }
-        #else
-        content.sheet(item: $activity) { activity in
-            ToolActivityDetailView(
-                activity: activity,
-                developerModeEnabled: developerModeEnabled
-            )
-            #if os(iOS)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            #elseif os(visionOS)
-                .presentationDragIndicator(.visible)
-            #endif
-        }
-        #endif
-    }
-}
-
-private extension View {
-    func toolActivityDetailPresentation(
-        activity: Binding<ChatToolActivity?>,
-        developerModeEnabled: Bool
-    ) -> some View {
-        modifier(ToolActivityDetailPresentationModifier(
-            activity: activity,
-            developerModeEnabled: developerModeEnabled
-        ))
     }
 }
 
@@ -318,10 +248,13 @@ private struct ToolActivityDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 10) {
-            phaseIcon
+        let tint = activity.phase.tint()
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: activity.phase.symbolName)
+                .font(activity.phase.isInProgress ? .caption.weight(.semibold) : .callout.weight(.semibold))
+                .foregroundStyle(tint)
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(phaseTint.opacity(0.12)))
+                .background(Circle().fill(tint.opacity(0.12)))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(activity.title)
@@ -336,12 +269,12 @@ private struct ToolActivityDetailView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
 
-                    Text(phaseText)
+                    Text(activity.phase.displayName())
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(phaseTint)
+                        .foregroundStyle(tint)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(phaseTint.opacity(0.12)))
+                        .background(Capsule().fill(tint.opacity(0.12)))
                 }
             }
 
@@ -351,32 +284,6 @@ private struct ToolActivityDetailView: View {
         .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 10)
-    }
-
-    @ViewBuilder
-    private var phaseIcon: some View {
-        switch activity.phase {
-        case .generating, .requested, .authorizing, .running, .processing:
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(phaseTint)
-        case .succeeded:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(phaseTint)
-        case .denied:
-            Image(systemName: "hand.raised.fill")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(phaseTint)
-        case .unsupported:
-            Image(systemName: "slash.circle.fill")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(phaseTint)
-        case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(phaseTint)
-        }
     }
 
     private func detailSection<Content: View>(
@@ -437,40 +344,68 @@ private struct ToolActivityDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private var phaseText: String {
-        switch activity.phase {
-        case .generating:
-            return String(localized: "CHAT_STATUS_GENERATING", defaultValue: "Generating")
-        case .requested:
-            return String(localized: "COMMON_REQUESTED", defaultValue: "Requested")
-        case .authorizing:
-            return String(localized: "TOOLS_STATUS_NEEDS_APPROVAL", defaultValue: "Needs Approval")
-        case .running:
-            return String(localized: "COMMON_STATUS_RUNNING", defaultValue: "Running")
-        case .processing:
-            return String(localized: "COMMON_PROCESSING", defaultValue: "Processing")
-        case .succeeded:
-            return String(localized: "COMMON_STATUS_SUCCEEDED", defaultValue: "Succeeded")
-        case .failed:
-            return String(localized: "COMMON_STATUS_FAILED", defaultValue: "Failed")
-        case .denied:
-            return String(localized: "TOOLS_STATUS_DENIED", defaultValue: "Denied")
-        case .unsupported:
-            return String(localized: "COMMON_UNSUPPORTED", defaultValue: "Unsupported")
+extension ChatToolActivityPhase {
+    var isInProgress: Bool {
+        switch self {
+        case .generating, .requested, .authorizing, .running, .processing:
+            true
+        case .succeeded, .failed, .denied, .unsupported:
+            false
         }
     }
 
-    private var phaseTint: Color {
-        switch activity.phase {
+    var symbolName: String {
+        switch self {
         case .generating, .requested, .authorizing, .running, .processing:
-            return ChatTheme.accent.opacity(0.9)
+            "dot.radiowaves.left.and.right"
         case .succeeded:
-            return .green
-        case .denied, .failed:
-            return .orange
+            "checkmark.circle.fill"
+        case .denied:
+            "hand.raised.fill"
         case .unsupported:
-            return .secondary
+            "slash.circle.fill"
+        case .failed:
+            "exclamationmark.triangle.fill"
+        }
+    }
+
+    func tint(inProgressTint: Color = ChatTheme.accent.opacity(0.9)) -> Color {
+        switch self {
+        case .generating, .requested, .authorizing, .running, .processing:
+            inProgressTint
+        case .succeeded:
+            .green
+        case .denied, .failed:
+            .orange
+        case .unsupported:
+            .secondary
+        }
+    }
+
+    func displayName(
+        authorizingLabel: String = String(localized: "TOOLS_STATUS_NEEDS_APPROVAL", defaultValue: "Needs Approval")
+    ) -> String {
+        switch self {
+        case .generating:
+            String(localized: "CHAT_STATUS_GENERATING", defaultValue: "Generating")
+        case .requested:
+            String(localized: "COMMON_REQUESTED", defaultValue: "Requested")
+        case .authorizing:
+            authorizingLabel
+        case .running:
+            String(localized: "COMMON_STATUS_RUNNING", defaultValue: "Running")
+        case .processing:
+            String(localized: "COMMON_PROCESSING", defaultValue: "Processing")
+        case .succeeded:
+            String(localized: "COMMON_STATUS_SUCCEEDED", defaultValue: "Succeeded")
+        case .failed:
+            String(localized: "COMMON_STATUS_FAILED", defaultValue: "Failed")
+        case .denied:
+            String(localized: "TOOLS_STATUS_DENIED", defaultValue: "Denied")
+        case .unsupported:
+            String(localized: "COMMON_UNSUPPORTED", defaultValue: "Unsupported")
         }
     }
 }
@@ -490,12 +425,5 @@ private extension ChatToolActivity {
             return true
         }
         return false
-    }
-}
-
-private extension String {
-    var nilIfBlank: String? {
-        let value = trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
     }
 }

@@ -9,88 +9,101 @@ import Foundation
 
 @MainActor
 extension SettingsViewModel {
-    // MARK: - Voice server preset helpers
+    // MARK: - Voice server presets
 
-    func reloadVoiceServerPresetListAndSelection() {
-        applyVoiceServerPresetBinding(presetBindingController.voiceServerBinding())
+    func syncVoiceServerPresetFromManager() {
+        performSynchronized {
+            voiceServerPresetList = SettingsPresetStore.summaries(from: settingsManager.voiceServerPresets)
+            selectedVoiceServerPresetID = settingsManager.selectedVoiceServerPresetID
+            voiceServerPresetName = settingsManager.selectedVoiceServerPreset?.name ?? ""
+        }
     }
 
     func addVoiceServerPreset() {
-        guard commitVoiceServerEdits() else { return }
-        if let id = presetBindingController.createVoiceServerPreset() {
-            reloadVoiceServerPresetListAndSelection()
-            presetBindingController.selectVoiceServerPreset(id)
-            refreshFromSettingsManager()
-            AppHaptics.trigger(.success)
-        }
+        guard commitVoiceServerEdits(), let preset = settingsManager.createVoiceServerPreset() else { return }
+        settingsManager.selectVoiceServerPreset(preset.id)
+        refreshFromSettingsManager()
+        AppHaptics.trigger(.success)
     }
 
     func deleteSelectedVoiceServerPreset() {
-        guard selectedVoiceServerPresetID != nil else { return }
-        presetBindingController.deleteSelectedVoiceServerPreset()
+        guard let id = settingsManager.selectedVoiceServerPresetID else { return }
+        settingsManager.deleteVoiceServerPreset(id)
         refreshFromSettingsManager()
         AppHaptics.trigger(.warning)
     }
 
-    // MARK: - Chat server preset helpers
+    // MARK: - Chat server presets
 
-    func reloadChatServerPresetListAndSelection() {
-        applyChatServerPresetBinding(presetBindingController.chatServerBinding())
+    func syncChatServerPresetFromManager() {
+        performSynchronized {
+            chatServerPresetList = SettingsPresetStore.summaries(from: settingsManager.chatServerPresets)
+            selectedChatServerPresetID = settingsManager.selectedChatServerPresetID
+            chatServerPresetName = settingsManager.selectedChatServerPreset?.name ?? ""
+            selectedChatAPIFormatPreference = ChatServerPresetStore.apiFormatPreference(
+                for: settingsManager.selectedChatServerPresetID,
+                in: settingsManager.chatServerPresets
+            )
+        }
     }
 
     func addChatServerPreset() {
-        guard commitChatServerEdits() else { return }
-        if let id = presetBindingController.createChatServerPreset() {
-            reloadChatServerPresetListAndSelection()
-            presetBindingController.selectChatServerPreset(id)
-            refreshFromSettingsManager()
-            AppHaptics.trigger(.success)
-        }
+        guard commitChatServerEdits(), let preset = settingsManager.createChatServerPreset() else { return }
+        settingsManager.selectChatServerPreset(preset.id)
+        refreshFromSettingsManager()
+        AppHaptics.trigger(.success)
     }
 
     func deleteSelectedChatServerPreset() {
-        guard selectedChatServerPresetID != nil else { return }
-        presetBindingController.deleteSelectedChatServerPreset()
+        guard let id = settingsManager.selectedChatServerPresetID else { return }
+        settingsManager.deleteChatServerPreset(id)
         refreshFromSettingsManager()
         AppHaptics.trigger(.warning)
     }
 
-    // MARK: - Voice preset helpers
+    // MARK: - Voice presets
 
-    func reloadPresetListAndSelection() {
-        applyVoicePresetBinding(presetBindingController.voicePresetBinding())
-    }
-
-    func loadSelectedPresetFields() {
-        applyVoicePresetBinding(presetBindingController.voicePresetBinding())
+    func syncVoicePresetFromManager() {
+        performSynchronized {
+            presetList = SettingsPresetStore.summaries(from: settingsManager.presets)
+            selectedPresetID = settingsManager.selectedPresetID
+            let selected = settingsManager.selectedPreset
+            presetName = selected?.name ?? ""
+            presetRefAudioPath = selected?.refAudioPath ?? ""
+            presetPromptText = selected?.promptText ?? ""
+            presetPromptLang = selected?.promptLang ?? SettingsDefaults.promptLang
+            presetGPTWeightsPath = selected?.gptWeightsPath ?? ""
+            presetSoVITSWeightsPath = selected?.sovitsWeightsPath ?? ""
+        }
     }
 
     func commitVoicePresetEdits() {
-        guard !suppression.isActive(.saveVoicePreset),
-              settingsManager.selectedPresetID != nil else { return }
-        presetBindingController.updateVoicePreset(currentVoicePresetBinding())
-        let presets = presetBindingController.voicePresetBinding().presets
-        if presetList != presets {
-            presetList = presets
-        }
+        guard !isSynchronizingFromManager, let id = settingsManager.selectedPresetID else { return }
+        settingsManager.updatePreset(
+            id: id,
+            name: presetName,
+            refAudioPath: presetRefAudioPath,
+            promptText: presetPromptText,
+            promptLang: presetPromptLang,
+            gptWeightsPath: presetGPTWeightsPath,
+            sovitsWeightsPath: presetSoVITSWeightsPath
+        )
+        let summaries = SettingsPresetStore.summaries(from: settingsManager.presets)
+        if presetList != summaries { presetList = summaries }
     }
 
     func addPreset() {
         commitVoicePresetEdits()
-        if let id = presetBindingController.createVoicePreset() {
-            reloadPresetListAndSelection()
-            presetBindingController.selectVoicePreset(id, apply: false)
-            reloadPresetListAndSelection()
-            loadSelectedPresetFields()
-            AppHaptics.trigger(.success)
-        }
+        guard let preset = settingsManager.createPreset() else { return }
+        settingsManager.selectPreset(preset.id, apply: false)
+        syncVoicePresetFromManager()
+        AppHaptics.trigger(.success)
     }
 
     func deleteCurrentPreset() {
-        guard selectedPresetID != nil else { return }
-        presetBindingController.deleteSelectedVoicePreset()
-        reloadPresetListAndSelection()
-        loadSelectedPresetFields()
+        guard let id = settingsManager.selectedPresetID else { return }
+        settingsManager.deletePreset(id)
+        syncVoicePresetFromManager()
         AppHaptics.trigger(.warning)
     }
 
@@ -100,170 +113,81 @@ extension SettingsViewModel {
         Task { await settingsManager.applySelectedPreset() }
     }
 
-    // MARK: - System prompt preset helpers
+    // MARK: - System prompt presets
 
-    func reloadSystemPromptPresetListsAndSelections() {
-        applySystemPromptPresetBindings(presetBindingController.systemPromptBindings())
+    func syncNormalSystemPromptFromManager() {
+        performSynchronized {
+            let normal = settingsManager.normalSystemPromptPresets
+            normalSystemPromptPresetList = SettingsPresetStore.summaries(from: normal)
+            selectedNormalSystemPromptPresetID = settingsManager.selectedNormalSystemPromptPresetID
+            let selected = SettingsPresetStore.selected(in: normal, id: settingsManager.selectedNormalSystemPromptPresetID)
+            normalSystemPromptPresetName = selected?.name ?? ""
+            normalSystemPromptPrompt = selected?.normalPrompt ?? ""
+        }
     }
 
-    func loadSelectedNormalSystemPromptPresetFields() {
-        applyNormalSystemPromptBinding(presetBindingController.normalSystemPromptBinding())
-    }
-
-    func loadSelectedVoiceSystemPromptPresetFields() {
-        applyVoiceSystemPromptBinding(presetBindingController.voiceSystemPromptBinding())
+    func syncVoiceSystemPromptFromManager() {
+        performSynchronized {
+            let voice = settingsManager.voiceSystemPromptPresets
+            voiceSystemPromptPresetList = SettingsPresetStore.summaries(from: voice)
+            selectedVoiceSystemPromptPresetID = settingsManager.selectedVoiceSystemPromptPresetID
+            let selected = SettingsPresetStore.selected(in: voice, id: settingsManager.selectedVoiceSystemPromptPresetID)
+            voiceSystemPromptPresetName = selected?.name ?? ""
+            voiceSystemPromptPrompt = selected?.voicePrompt ?? ""
+        }
     }
 
     func commitNormalSystemPromptEdits() {
-        guard !suppression.isActive(.saveNormalSystemPrompt),
-              let id = settingsManager.selectedNormalSystemPromptPresetID else { return }
+        guard !isSynchronizingFromManager, let id = settingsManager.selectedNormalSystemPromptPresetID else { return }
         settingsManager.updateNormalSystemPromptPreset(
             id: id,
             name: normalSystemPromptPresetName,
             prompt: normalSystemPromptPrompt
         )
-        let presets = presetBindingController.normalSystemPromptBinding().presets
-        if normalSystemPromptPresetList != presets {
-            normalSystemPromptPresetList = presets
-        }
+        let summaries = SettingsPresetStore.summaries(from: settingsManager.normalSystemPromptPresets)
+        if normalSystemPromptPresetList != summaries { normalSystemPromptPresetList = summaries }
     }
 
     func commitVoiceSystemPromptEdits() {
-        guard !suppression.isActive(.saveVoiceSystemPrompt),
-              let id = settingsManager.selectedVoiceSystemPromptPresetID else { return }
+        guard !isSynchronizingFromManager, let id = settingsManager.selectedVoiceSystemPromptPresetID else { return }
         settingsManager.updateVoiceSystemPromptPreset(
             id: id,
             name: voiceSystemPromptPresetName,
             prompt: voiceSystemPromptPrompt
         )
-        let presets = presetBindingController.voiceSystemPromptBinding().presets
-        if voiceSystemPromptPresetList != presets {
-            voiceSystemPromptPresetList = presets
-        }
+        let summaries = SettingsPresetStore.summaries(from: settingsManager.voiceSystemPromptPresets)
+        if voiceSystemPromptPresetList != summaries { voiceSystemPromptPresetList = summaries }
     }
 
     func addNormalSystemPromptPreset() {
         commitNormalSystemPromptEdits()
-        if let id = presetBindingController.createNormalSystemPromptPreset() {
-            reloadSystemPromptPresetListsAndSelections()
-            presetBindingController.selectNormalSystemPromptPreset(id)
-            reloadSystemPromptPresetListsAndSelections()
-            AppHaptics.trigger(.success)
-        }
+        guard let preset = settingsManager.createNormalSystemPromptPreset() else { return }
+        settingsManager.selectNormalSystemPromptPreset(preset.id)
+        syncNormalSystemPromptFromManager()
+        AppHaptics.trigger(.success)
     }
 
     func deleteSelectedNormalSystemPromptPreset() {
-        guard selectedNormalSystemPromptPresetID != nil else { return }
-        presetBindingController.deleteSelectedNormalSystemPromptPreset()
-        reloadSystemPromptPresetListsAndSelections()
+        guard let id = settingsManager.selectedNormalSystemPromptPresetID else { return }
+        settingsManager.deleteSystemPromptPreset(id)
+        syncNormalSystemPromptFromManager()
+        syncVoiceSystemPromptFromManager()
         AppHaptics.trigger(.warning)
     }
 
     func addVoiceSystemPromptPreset() {
         commitVoiceSystemPromptEdits()
-        if let id = presetBindingController.createVoiceSystemPromptPreset() {
-            reloadSystemPromptPresetListsAndSelections()
-            presetBindingController.selectVoiceSystemPromptPreset(id)
-            reloadSystemPromptPresetListsAndSelections()
-            AppHaptics.trigger(.success)
-        }
+        guard let preset = settingsManager.createVoiceSystemPromptPreset() else { return }
+        settingsManager.selectVoiceSystemPromptPreset(preset.id)
+        syncVoiceSystemPromptFromManager()
+        AppHaptics.trigger(.success)
     }
 
     func deleteSelectedVoiceSystemPromptPreset() {
-        guard selectedVoiceSystemPromptPresetID != nil else { return }
-        presetBindingController.deleteSelectedVoiceSystemPromptPreset()
-        reloadSystemPromptPresetListsAndSelections()
+        guard let id = settingsManager.selectedVoiceSystemPromptPresetID else { return }
+        settingsManager.deleteSystemPromptPreset(id)
+        syncNormalSystemPromptFromManager()
+        syncVoiceSystemPromptFromManager()
         AppHaptics.trigger(.warning)
-    }
-
-    // MARK: - Binding application
-
-    private func applyVoiceServerPresetBinding(_ binding: SettingsNamedPresetBinding) {
-        voiceServerPresetList = binding.presets
-
-        withSuppressed(.voiceServerPresetDidSet) {
-            selectedVoiceServerPresetID = binding.selectedID
-        }
-
-        withSuppressed(.saveVoiceServerPreset) {
-            voiceServerPresetName = binding.name
-        }
-    }
-
-    private func applyChatServerPresetBinding(_ binding: SettingsChatServerPresetBinding) {
-        chatServerPresetList = binding.presets
-
-        withSuppressed(.chatServerPresetDidSet) {
-            selectedChatServerPresetID = binding.selectedID
-        }
-
-        withSuppressed([
-            .saveChatServerPreset,
-            .saveChatServerPresetFormat
-        ]) {
-            chatServerPresetName = binding.name
-            selectedChatAPIFormatPreference = binding.formatPreference
-        }
-    }
-
-    private func applyVoicePresetBinding(_ binding: SettingsVoicePresetBinding) {
-        presetList = binding.presets
-
-        withSuppressed(.voicePresetDidSet) {
-            selectedPresetID = binding.selectedID
-        }
-
-        withSuppressed(.saveVoicePreset) {
-            presetName = binding.name
-            presetRefAudioPath = binding.refAudioPath
-            presetPromptText = binding.promptText
-            presetPromptLang = binding.promptLang
-            presetGPTWeightsPath = binding.gptWeightsPath
-            presetSoVITSWeightsPath = binding.sovitsWeightsPath
-        }
-    }
-
-    private func currentVoicePresetBinding() -> SettingsVoicePresetBinding {
-        SettingsVoicePresetBinding(
-            presets: presetList,
-            selectedID: selectedPresetID,
-            name: presetName,
-            refAudioPath: presetRefAudioPath,
-            promptText: presetPromptText,
-            promptLang: presetPromptLang,
-            gptWeightsPath: presetGPTWeightsPath,
-            sovitsWeightsPath: presetSoVITSWeightsPath
-        )
-    }
-
-    private func applySystemPromptPresetBindings(_ bindings: SettingsSystemPromptPresetBindings) {
-        applyNormalSystemPromptBinding(bindings.normal)
-        applyVoiceSystemPromptBinding(bindings.voice)
-    }
-
-    private func applyNormalSystemPromptBinding(_ binding: SettingsSystemPromptPresetBinding) {
-        normalSystemPromptPresetList = binding.presets
-
-        withSuppressed(.normalSystemPromptDidSet) {
-            selectedNormalSystemPromptPresetID = binding.selectedID
-        }
-
-        withSuppressed(.saveNormalSystemPrompt) {
-            normalSystemPromptPresetName = binding.name
-            normalSystemPromptPrompt = binding.prompt
-        }
-    }
-
-    private func applyVoiceSystemPromptBinding(_ binding: SettingsSystemPromptPresetBinding) {
-        voiceSystemPromptPresetList = binding.presets
-
-        withSuppressed(.voiceSystemPromptDidSet) {
-            selectedVoiceSystemPromptPresetID = binding.selectedID
-        }
-
-        withSuppressed(.saveVoiceSystemPrompt) {
-            voiceSystemPromptPresetName = binding.name
-            voiceSystemPromptPrompt = binding.prompt
-        }
     }
 }

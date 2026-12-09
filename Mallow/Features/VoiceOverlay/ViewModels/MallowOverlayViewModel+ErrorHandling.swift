@@ -13,21 +13,11 @@ extension MallowOverlayViewModel {
         if case let .error(existing) = state, existing == trimmed {
             return
         }
-        errorMessage = trimmed
-        showErrorBanner = true
-        textServiceStatus = nil
-        voiceServiceStatus = nil
+        clearTransientPresentationState(clearAssistantSnapshot: false)
         state = .error(trimmed)
         autoResumeEnabled = false
         dismissVisionCapture()
-        cancelStartTasks()
-        stopLoadingWatchdog()
-        cancelConnectivityTask()
-        speechInputManager.setHoldToSpeakActive(false)
-        cleanupRecordingOnly()
-
-        activeChatSession?.cancelRealtimeVoiceRequest()
-        closeAudioIfVoiceWorkIsActive()
+        cancelActiveTasksAndWork(stopRecording: true)
     }
 
     func retryService(_ source: RealtimeVoiceServiceSource) {

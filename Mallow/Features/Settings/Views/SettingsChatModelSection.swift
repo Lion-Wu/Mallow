@@ -9,7 +9,6 @@ import SwiftUI
 
 struct SettingsChatModelSection: View {
     @ObservedObject var viewModel: SettingsViewModel
-    let hideHeader: Bool
 
     private var hasModelListError: Bool {
         !(viewModel.chatServerErrorMessage?.isEmpty ?? true)
@@ -80,7 +79,7 @@ struct SettingsChatModelSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } header: {
-            header
+            SettingsSectionHeader("SETTINGS_CHAT_MODEL")
         }
     }
 
@@ -148,21 +147,6 @@ struct SettingsChatModelSection: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             #if os(macOS)
             .help(message)
-            #endif
-        }
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        if hideHeader {
-            EmptyView()
-        } else {
-            #if os(macOS)
-            Text("SETTINGS_CHAT_MODEL")
-                .font(.headline)
-                .textCase(.none)
-            #else
-            Text("SETTINGS_CHAT_MODEL")
             #endif
         }
     }

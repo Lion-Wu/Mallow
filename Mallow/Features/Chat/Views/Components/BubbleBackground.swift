@@ -19,7 +19,13 @@ struct BubbleBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(contentPadding)
-            .background(isUser ? AnyView(ChatTheme.userBubbleGradient) : AnyView(ChatTheme.systemBubbleFill))
+            .background {
+                if isUser {
+                    ChatTheme.userBubbleGradient
+                } else {
+                    ChatTheme.systemBubbleFill
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: ChatTheme.bubbleRadius, style: .continuous)
                     .stroke(ChatTheme.subtleStroke, lineWidth: isUser ? 0 : 1)

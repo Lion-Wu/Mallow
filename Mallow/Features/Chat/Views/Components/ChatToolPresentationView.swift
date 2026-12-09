@@ -32,31 +32,14 @@ struct ChatToolPresentationView: View {
         if style == .compactGrid {
             compactGrid(tint: .red) {
                 ForEach(presentation.items) { item in
-                    CalendarCompactPresentationRow(item: item)
+                    CalendarPresentationRow(item: item, isCompact: true)
                 }
             }
         } else {
-            fullCalendarView
-        }
-    }
-
-    private var fullCalendarView: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            presentationHeader(systemImage: "calendar", tint: .red, count: presentation.items.count)
-
-            VStack(spacing: 0) {
-                ForEach(Array(presentation.items.enumerated()), id: \.element.id) { index, item in
-                    CalendarPresentationRow(item: item)
-                    if index < presentation.items.count - 1 {
-                        Divider()
-                            .padding(.leading, 64)
-                            .opacity(0.58)
-                    }
-                }
+            fullListSection(systemImage: "calendar", tint: .red, dividerLeading: 64) { item in
+                CalendarPresentationRow(item: item, isCompact: false)
             }
         }
-        .padding(12)
-        .background(presentationBackground(tint: .red))
     }
 
     @ViewBuilder
@@ -64,31 +47,38 @@ struct ChatToolPresentationView: View {
         if style == .compactGrid {
             compactGrid(tint: .blue) {
                 ForEach(presentation.items) { item in
-                    ReminderCompactPresentationRow(item: item)
+                    ReminderPresentationRow(item: item, isCompact: true)
                 }
             }
         } else {
-            fullRemindersView
+            fullListSection(systemImage: "checklist", tint: .blue, dividerLeading: 34) { item in
+                ReminderPresentationRow(item: item, isCompact: false)
+            }
         }
     }
 
-    private var fullRemindersView: some View {
+    private func fullListSection<Row: View>(
+        systemImage: String,
+        tint: Color,
+        dividerLeading: CGFloat,
+        @ViewBuilder row: @escaping (ChatToolPresentationItem) -> Row
+    ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            presentationHeader(systemImage: "checklist", tint: .blue, count: presentation.items.count)
+            presentationHeader(systemImage: systemImage, tint: tint, count: presentation.items.count)
 
             VStack(spacing: 0) {
                 ForEach(Array(presentation.items.enumerated()), id: \.element.id) { index, item in
-                    ReminderPresentationRow(item: item)
+                    row(item)
                     if index < presentation.items.count - 1 {
                         Divider()
-                            .padding(.leading, 34)
+                            .padding(.leading, dividerLeading)
                             .opacity(0.58)
                     }
                 }
             }
         }
         .padding(12)
-        .background(presentationBackground(tint: .blue))
+        .background(presentationBackground(tint: tint))
     }
 
     private func compactGrid<Content: View>(
@@ -210,187 +200,24 @@ struct ChatToolPresentationView: View {
     }
 }
 
-private struct CalendarCompactPresentationRow: View {
-    let item: ChatToolPresentationItem
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            compactDateBadge
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-
-                HStack(spacing: 5) {
-                    ToolPresentationChip(
-                        text: timeText,
-                        systemImage: item.metadata["all_day"] == "true" ? "sun.max" : "clock",
-                        tint: .red
-                    )
-                    if let calendar = item.metadata["calendar"], !calendar.isEmpty {
-                        ToolPresentationChip(text: calendar, systemImage: "calendar", tint: .secondary)
-                    }
-                }
-
-                if let detail = item.detail, !detail.isEmpty {
-                    Label(detail, systemImage: "mappin.and.ellipse")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                if let notes = item.metadata["notes"], !notes.isEmpty {
-                    Label(notes, systemImage: "note.text")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(ChatTheme.systemBubbleFill.opacity(0.58))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.08))
-                }
-        )
-    }
-
-    private var dateInfo: ToolPresentationDateInterval {
-        ToolPresentationDateInterval(subtitle: item.subtitle)
-    }
-
-    private var compactDateBadge: some View {
-        VStack(spacing: 0) {
-            Text(dateInfo.monthText ?? String(localized: "TOOLS_CALENDAR_EVENT", defaultValue: "Event"))
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .foregroundStyle(.red)
-                .textCase(.uppercase)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(dateInfo.dayText ?? "--")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-        }
-        .frame(width: 38)
-        .frame(minHeight: 42)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.red.opacity(0.08))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.14))
-                }
-        )
-    }
-
-    private var timeText: String {
-        if item.metadata["all_day"] == "true" {
-            return String(localized: "TOOLS_CALENDAR_ALL_DAY", defaultValue: "All day")
-        }
-        if let range = dateInfo.timeRangeText, !range.isEmpty {
-            return range
-        }
-        return item.subtitle ?? String(localized: "COMMON_TIME_UNAVAILABLE", defaultValue: "Time unavailable")
-    }
-}
-
-private struct ReminderCompactPresentationRow: View {
-    let item: ChatToolPresentationItem
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(isCompleted ? .green : .blue)
-                .frame(width: 20, height: 20)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isCompleted ? .secondary : .primary)
-                    .lineLimit(2)
-                    .strikethrough(isCompleted, color: .secondary)
-
-                HStack(spacing: 5) {
-                    if let due = item.subtitle, !due.isEmpty {
-                        ToolPresentationChip(text: dueText(due), systemImage: "clock", tint: .blue)
-                    }
-                    if let list = item.metadata["list"], !list.isEmpty {
-                        ToolPresentationChip(text: list, systemImage: "list.bullet", tint: .secondary)
-                    }
-                    if priority > 0 {
-                        ToolPresentationChip(text: "P\(priority)", systemImage: "flag.fill", tint: .orange)
-                    }
-                }
-
-                if let notes = notesText {
-                    Text(notes)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(ChatTheme.systemBubbleFill.opacity(0.58))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder((isCompleted ? Color.green : Color.blue).opacity(0.08))
-                }
-        )
-    }
-
-    private var isCompleted: Bool {
-        if let completed = item.metadata["completed"]?.lowercased() {
-            return completed == "true"
-        }
-        return item.detail?.localizedCaseInsensitiveContains("completed") == true
-    }
-
-    private var priority: Int {
-        Int(item.metadata["priority"] ?? "") ?? 0
-    }
-
-    private var notesText: String? {
-        guard let detail = item.detail?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !detail.isEmpty else {
-            return nil
-        }
-        return detail
-    }
-
-    private func dueText(_ value: String) -> String {
-        ToolPresentationDateFormatter.shortDateTimeText(value) ??
-            String(value.prefix(16)).replacingOccurrences(of: "T", with: " ")
-    }
-}
-
 private struct CalendarPresentationRow: View {
     let item: ChatToolPresentationItem
+    let isCompact: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            CalendarDateBadge(info: dateInfo)
+        let info = ToolPresentationDateInterval(subtitle: item.subtitle)
+        let row = HStack(alignment: .top, spacing: isCompact ? 8 : 10) {
+            CalendarDateBadge(info: info, isCompact: isCompact)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: isCompact ? 4 : 5) {
                 Text(item.title)
-                    .font(.caption.weight(.bold))
+                    .font(isCompact ? .caption.weight(.semibold) : .caption.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
 
                 HStack(spacing: 5) {
                     ToolPresentationChip(
-                        text: timeText,
+                        text: timeText(for: info),
                         systemImage: item.metadata["all_day"] == "true" ? "sun.max" : "clock",
                         tint: .red
                     )
@@ -403,32 +230,36 @@ private struct CalendarPresentationRow: View {
                     Label(detail, systemImage: "mappin.and.ellipse")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .padding(.top, 1)
+                        .lineLimit(isCompact ? 1 : 2)
+                        .padding(.top, isCompact ? 0 : 1)
                 }
 
                 if let notes = item.metadata["notes"], !notes.isEmpty {
                     Label(notes, systemImage: "note.text")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
-                        .lineLimit(2)
+                        .lineLimit(isCompact ? 1 : 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if isCompact {
+            row
+                .padding(8)
+                .background(compactRowBackground(tint: .red))
+        } else {
+            row
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
-    private var dateInfo: ToolPresentationDateInterval {
-        ToolPresentationDateInterval(subtitle: item.subtitle)
-    }
-
-    private var timeText: String {
+    private func timeText(for info: ToolPresentationDateInterval) -> String {
         if item.metadata["all_day"] == "true" {
             return String(localized: "TOOLS_CALENDAR_ALL_DAY", defaultValue: "All day")
         }
-        if let range = dateInfo.timeRangeText, !range.isEmpty {
+        if let range = info.timeRangeText, !range.isEmpty {
             return range
         }
         return item.subtitle ?? String(localized: "COMMON_TIME_UNAVAILABLE", defaultValue: "Time unavailable")
@@ -437,35 +268,41 @@ private struct CalendarPresentationRow: View {
 
 private struct ReminderPresentationRow: View {
     let item: ChatToolPresentationItem
+    let isCompact: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(isCompleted ? .green : .blue)
-                .frame(width: 24, height: 24)
-                .background(
-                    Circle()
-                        .fill((isCompleted ? Color.green : Color.blue).opacity(0.08))
-                )
+        let accent: Color = isCompleted ? .green : .blue
+        let row = HStack(alignment: .top, spacing: isCompact ? 8 : 10) {
+            Group {
+                if isCompact {
+                    Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(accent.opacity(0.08)))
+                }
+            }
 
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(isCompleted ? .secondary : .primary)
-                        .lineLimit(2)
-                        .strikethrough(isCompleted, color: .secondary)
-
-                    Spacer(minLength: 0)
-
-                    ToolPresentationChip(
-                        text: isCompleted
-                            ? String(localized: "TOOLS_REMINDER_STATUS_COMPLETED", defaultValue: "Completed")
-                            : String(localized: "TOOLS_REMINDER_STATUS_INCOMPLETE", defaultValue: "Incomplete"),
-                        systemImage: isCompleted ? "checkmark" : "circle",
-                        tint: isCompleted ? .green : .blue
-                    )
+            VStack(alignment: .leading, spacing: isCompact ? 4 : 5) {
+                if isCompact {
+                    titleText
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        titleText
+                        Spacer(minLength: 0)
+                        ToolPresentationChip(
+                            text: isCompleted
+                                ? String(localized: "TOOLS_REMINDER_STATUS_COMPLETED", defaultValue: "Completed")
+                                : String(localized: "TOOLS_REMINDER_STATUS_INCOMPLETE", defaultValue: "Incomplete"),
+                            systemImage: isCompleted ? "checkmark" : "circle",
+                            tint: accent
+                        )
+                    }
                 }
 
                 HStack(spacing: 5) {
@@ -480,17 +317,33 @@ private struct ReminderPresentationRow: View {
                     }
                 }
 
-                if let notes = notesText {
+                if let notes = item.detail?.nilIfBlank {
                     Text(notes)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(isCompact ? 1 : 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if isCompact {
+            row
+                .padding(8)
+                .background(compactRowBackground(tint: accent))
+        } else {
+            row
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var titleText: some View {
+        Text(item.title)
+            .font(isCompact ? .caption.weight(.semibold) : .caption.weight(.bold))
+            .foregroundStyle(isCompleted ? .secondary : .primary)
+            .lineLimit(2)
+            .strikethrough(isCompleted, color: .secondary)
     }
 
     private var isCompleted: Bool {
@@ -504,51 +357,53 @@ private struct ReminderPresentationRow: View {
         Int(item.metadata["priority"] ?? "") ?? 0
     }
 
-    private var notesText: String? {
-        guard let detail = item.detail?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !detail.isEmpty else {
-            return nil
-        }
-        return detail
-    }
-
     private func dueText(_ value: String) -> String {
         ToolPresentationDateFormatter.shortDateTimeText(value) ??
             String(value.prefix(16)).replacingOccurrences(of: "T", with: " ")
     }
 }
 
+private func compactRowBackground(tint: Color) -> some View {
+    RoundedRectangle(cornerRadius: 9, style: .continuous)
+        .fill(ChatTheme.systemBubbleFill.opacity(0.58))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(tint.opacity(0.08))
+        }
+}
+
 private struct CalendarDateBadge: View {
     let info: ToolPresentationDateInterval
+    let isCompact: Bool
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: isCompact ? 0 : 1) {
             Text(info.monthText ?? String(localized: "TOOLS_CALENDAR_EVENT", defaultValue: "Event"))
-                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .font(.system(size: isCompact ? 8 : 9, weight: .bold, design: .rounded))
                 .foregroundStyle(.red)
                 .textCase(.uppercase)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(isCompact ? 0.7 : 0.75)
             Text(info.dayText ?? "--")
-                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .font(.system(size: isCompact ? 15 : 19, weight: .bold, design: .rounded))
                 .foregroundStyle(.primary)
                 .monospacedDigit()
-            if let weekday = info.weekdayText {
+            if !isCompact, let weekday = info.weekdayText {
                 Text(weekday)
                     .font(.system(size: 9, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .frame(width: 48)
-        .frame(minHeight: 52)
-        .padding(.vertical, 5)
+        .frame(width: isCompact ? 38 : 48)
+        .frame(minHeight: isCompact ? 42 : 52)
+        .padding(.vertical, isCompact ? 0 : 5)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.red.opacity(0.07))
+            RoundedRectangle(cornerRadius: isCompact ? 8 : 9, style: .continuous)
+                .fill(Color.red.opacity(isCompact ? 0.08 : 0.07))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.12))
+                    RoundedRectangle(cornerRadius: isCompact ? 8 : 9, style: .continuous)
+                        .strokeBorder(Color.red.opacity(isCompact ? 0.14 : 0.12))
                 }
         )
     }
@@ -576,6 +431,7 @@ private struct ToolPresentationChip: View {
     }
 }
 
+@MainActor
 private struct ToolPresentationDateInterval {
     let start: Date?
     let end: Date?
@@ -586,8 +442,8 @@ private struct ToolPresentationDateInterval {
         let parts = subtitle?
             .components(separatedBy: " - ")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? []
-        let startText = parts.first?.nilIfEmpty
-        let endText = parts.dropFirst().first?.nilIfEmpty
+        let startText = parts.first?.nilIfBlank
+        let endText = parts.dropFirst().first?.nilIfBlank
         self.start = startText.flatMap(ToolPresentationDateFormatter.date)
         self.end = endText.flatMap(ToolPresentationDateFormatter.date)
         self.fallbackStartText = startText
@@ -624,60 +480,40 @@ private struct ToolPresentationDateInterval {
     }
 }
 
+@MainActor
 private enum ToolPresentationDateFormatter {
+    private static let isoFormatter = ISO8601DateFormatter()
+    private static let fractionalISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
     static func date(_ value: String) -> Date? {
-        let isoFormatter = ISO8601DateFormatter()
-        let fractionalISOFormatter = ISO8601DateFormatter()
-        fractionalISOFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return isoFormatter.date(from: value) ?? fractionalISOFormatter.date(from: value)
+        isoFormatter.date(from: value) ?? fractionalISOFormatter.date(from: value)
     }
 
     static func monthText(_ date: Date) -> String {
-        let monthFormatter = DateFormatter()
-        monthFormatter.locale = .autoupdatingCurrent
-        monthFormatter.setLocalizedDateFormatFromTemplate("MMM")
-        return monthFormatter.string(from: date)
+        date.formatted(.dateTime.month(.abbreviated))
     }
 
     static func dayText(_ date: Date) -> String {
-        let dayFormatter = DateFormatter()
-        dayFormatter.locale = .autoupdatingCurrent
-        dayFormatter.setLocalizedDateFormatFromTemplate("d")
-        return dayFormatter.string(from: date)
+        date.formatted(.dateTime.day())
     }
 
     static func weekdayText(_ date: Date) -> String {
-        let weekdayFormatter = DateFormatter()
-        weekdayFormatter.locale = .autoupdatingCurrent
-        weekdayFormatter.setLocalizedDateFormatFromTemplate("EEE")
-        return weekdayFormatter.string(from: date)
+        date.formatted(.dateTime.weekday(.abbreviated))
     }
 
     static func timeText(_ date: Date) -> String {
-        let timeFormatter = DateFormatter()
-        timeFormatter.locale = .autoupdatingCurrent
-        timeFormatter.timeStyle = .short
-        timeFormatter.dateStyle = .none
-        return timeFormatter.string(from: date)
+        date.formatted(date: .omitted, time: .shortened)
     }
 
     static func shortDateTimeText(_ value: String) -> String? {
-        guard let date = date(value) else { return nil }
-        let shortDateTimeFormatter = DateFormatter()
-        shortDateTimeFormatter.locale = .autoupdatingCurrent
-        shortDateTimeFormatter.dateStyle = .medium
-        shortDateTimeFormatter.timeStyle = .short
-        return shortDateTimeFormatter.string(from: date)
+        date(value)?.formatted(date: .abbreviated, time: .shortened)
     }
 
     static func timeComponent(_ value: String) -> String? {
-        let matches = value.matches(of: /\d{2}:\d{2}/).map { String($0.output) }
-        return matches.first
-    }
-}
-
-private extension String {
-    var nilIfEmpty: String? {
-        isEmpty ? nil : self
+        value.firstMatch(of: /\d{2}:\d{2}/).map { String($0.output) }
     }
 }

@@ -18,7 +18,6 @@ struct ChatAssistantStreamTelemetry {
     let modelIdentifier: String
     let apiBaseURL: String
     let thinkingOption: ModelThinkingOption?
-    let developerPrompt: String?
     let includeImagesInUserContent: Bool
 }
 
@@ -37,10 +36,6 @@ struct ChatAssistantStreamTelemetryCoordinator {
 
     init(deltaPersistThreshold: Int = 2048) {
         self.deltaPersistThreshold = deltaPersistThreshold
-    }
-
-    var activeDeveloperPrompt: String? {
-        activeTelemetry?.developerPrompt
     }
 
     var activeIncludeImagesInUserContent: Bool {
@@ -94,7 +89,6 @@ struct ChatAssistantStreamTelemetryCoordinator {
     mutating func recordStreamStart(
         using messages: [ChatMessage],
         configuration: ChatServiceConfiguration,
-        developerPrompt: String?,
         includeImagesInUserContent: Bool,
         startedAt: Date = Date(),
         streamID: UUID = UUID()
@@ -110,7 +104,6 @@ struct ChatAssistantStreamTelemetryCoordinator {
             modelIdentifier: configuration.modelIdentifier,
             apiBaseURL: configuration.apiBaseURL,
             thinkingOption: configuration.thinkingOption,
-            developerPrompt: developerPrompt,
             includeImagesInUserContent: includeImagesInUserContent
         )
     }
@@ -129,7 +122,7 @@ struct ChatAssistantStreamTelemetryCoordinator {
             message.thinkingOption = activeTelemetry?.thinkingOption ?? fallbackConfiguration.thinkingOption
         }
         if message.requestID == nil { message.requestID = activeTelemetry?.streamID }
-        applyRequestTransportMetadata(to: message)
+        _ = Self.applyRequestTransportMetadata(pendingServerMetadata, to: message)
         applyGenerationRounds(to: message)
     }
 
@@ -216,7 +209,7 @@ struct ChatAssistantStreamTelemetryCoordinator {
             streamStartedAt: telemetry?.startedAt, streamCompletedAt: createdAt,
             finishReasonSource: ChatStreamMetricValueSource.local.rawValue,
             finishReason: "error",
-            errorDescription: errorText.isEmpty ? fallbackErrorDescription : errorText,
+            errorDescription: content,
             session: session
         )
         var rounds = generationRounds
@@ -243,7 +236,7 @@ struct ChatAssistantStreamTelemetryCoordinator {
             }
         }
         if message.errorDescription == nil {
-            message.errorDescription = interruptionDisplayText(for: message.finishReason)
+            message.errorDescription = Self.interruptionDisplayText(for: message.finishReason)
         }
         if message.generationRounds.isEmpty {
             if message.streamStartedAt == nil { message.streamStartedAt = message.createdAt }
@@ -258,6 +251,48 @@ struct ChatAssistantStreamTelemetryCoordinator {
         return true
     }
 
+    @discardableResult
+    static func applyRequestTransportMetadata(
+        _ metadata: ChatResponseMetadata,
+        to message: ChatMessage
+    ) -> Bool {
+        var didChange = false
+        if let usedPreviousResponseID = metadata.requestUsedPreviousResponseID {
+            if message.requestUsedPreviousResponseID != usedPreviousResponseID {
+                message.requestUsedPreviousResponseID = usedPreviousResponseID
+                didChange = true
+            }
+            if !usedPreviousResponseID, message.requestPreviousResponseID != nil {
+                message.requestPreviousResponseID = nil
+                didChange = true
+            }
+        }
+        if metadata.requestUsedPreviousResponseID != false,
+           let previousResponseID = metadata.requestPreviousResponseID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !previousResponseID.isEmpty,
+           message.requestPreviousResponseID != previousResponseID {
+            message.requestPreviousResponseID = previousResponseID
+            if message.requestUsedPreviousResponseID == nil {
+                message.requestUsedPreviousResponseID = true
+            }
+            didChange = true
+        }
+        return didChange
+    }
+
+    static func interruptionDisplayText(for finishReason: String?) -> String {
+        if finishReason == "stopped" {
+            return NSLocalizedString(
+                "COMMON_STATUS_STOPPED", value: "Stopped.",
+                comment: "Shown when an assistant response is stopped after output starts"
+            )
+        }
+        return NSLocalizedString(
+            "COMMON_STATUS_CANCELLED", value: "Cancelled.",
+            comment: "Shown when an active assistant response is cancelled before output starts"
+        )
+    }
+
     private func applyServerMetadata(to message: ChatMessage) {
         let metadata = pendingServerMetadata
         if let round = generationRounds.last {
@@ -266,7 +301,7 @@ struct ChatAssistantStreamTelemetryCoordinator {
                   !responseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             message.providerResponseID = responseID
         }
-        applyRequestTransportMetadata(to: message)
+        _ = Self.applyRequestTransportMetadata(metadata, to: message)
         if shouldPreserveLocalTerminalFinishReason(message.finishReason) {
             if message.finishReasonSource == nil {
                 message.finishReasonSource = ChatStreamMetricValueSource.local.rawValue
@@ -282,50 +317,13 @@ struct ChatAssistantStreamTelemetryCoordinator {
         applyGenerationRounds(to: message)
     }
 
-    private func applyRequestTransportMetadata(to message: ChatMessage) {
-        let metadata = pendingServerMetadata
-        if let usedPreviousResponseID = metadata.requestUsedPreviousResponseID {
-            message.requestUsedPreviousResponseID = usedPreviousResponseID
-            if !usedPreviousResponseID {
-                message.requestPreviousResponseID = nil
-            }
-        }
-        if metadata.requestUsedPreviousResponseID != false,
-           let previousResponseID = metadata.requestPreviousResponseID,
-           !previousResponseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            message.requestPreviousResponseID = previousResponseID
-            if message.requestUsedPreviousResponseID == nil {
-                message.requestUsedPreviousResponseID = true
-            }
-        }
-    }
-
     private mutating func clearActiveStream() {
         activeTelemetry = nil
         pendingServerMetadata = .empty
         generationRounds.removeAll(keepingCapacity: true)
     }
 
-    private func interruptionDisplayText(for finishReason: String?) -> String {
-        if finishReason == "stopped" {
-            return NSLocalizedString(
-                "COMMON_STATUS_STOPPED", value: "Stopped.",
-                comment: "Shown when an assistant response is stopped after output starts"
-            )
-        }
-        return NSLocalizedString(
-            "COMMON_STATUS_CANCELLED", value: "Cancelled.",
-            comment: "Shown when an active assistant response is cancelled before output starts"
-        )
-    }
-
     private func shouldPreserveLocalTerminalFinishReason(_ finishReason: String?) -> Bool {
-        switch finishReason {
-        case "error", "cancelled", "stopped", "superseded":
-            return true
-        default:
-            return false
-        }
+        ["error", "cancelled", "stopped", "superseded"].contains(finishReason ?? "")
     }
-
 }

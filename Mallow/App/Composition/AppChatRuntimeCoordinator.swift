@@ -19,7 +19,7 @@ final class AppChatRuntimeCoordinator {
     private struct ChatRuntimeSignature: Equatable {
         let settings: ChatSettings
         let selectedPresetID: UUID?
-        let apiFormatRaw: String?
+        let formatPreference: ChatAPIFormatPreference
     }
 
     private let settingsManager: SettingsManager
@@ -78,35 +78,37 @@ final class AppChatRuntimeCoordinator {
     }
 
     private func observeSettingsChanges() {
-        settingsManager.$chatSettings
+        let chatPresetFormatChanges = settingsManager.$chatSettings
             .combineLatest(
                 settingsManager.$chatServerPresets,
                 settingsManager.$selectedChatServerPresetID.removeDuplicates()
             )
             .map { settings, presets, selectedID in
-                let rawFormat = presets
-                    .first(where: { $0.id == selectedID })?
-                    .apiFormatPreferenceRaw?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                return ChatRuntimeSignature(
+                ChatRuntimeSignature(
                     settings: settings,
                     selectedPresetID: selectedID,
-                    apiFormatRaw: rawFormat?.isEmpty == false ? rawFormat : nil
+                    formatPreference: ChatServerPresetStore.apiFormatPreference(for: selectedID, in: presets)
                 )
             }
             .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.chatSessionsViewModel.refreshChatConfigurationIfNeeded()
-            }
-            .store(in: &cancellables)
 
-        settingsManager.$chatSettings
-            .combineLatest(settingsManager.$chatServerPresets, settingsManager.$selectedChatServerPresetID)
-            .map { settings, presets, selectedID in
+        Publishers.MergeMany([
+            chatPresetFormatChanges.map { _ in () }.eraseToAnyPublisher(),
+            settingsManager.$apiAdvancedSettings.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settingsManager.$developerModeEnabled.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settingsManager.chatModelCapabilityChanges.receive(on: RunLoop.main).removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
+        ])
+        .sink { [weak self] in
+            self?.chatSessionsViewModel.refreshChatConfigurationIfNeeded()
+        }
+        .store(in: &cancellables)
+
+        chatPresetFormatChanges
+            .map { signature in
                 ChatEndpointSignature(
-                    apiURL: settings.apiURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                    apiKey: settings.apiKey,
-                    formatPreference: ChatServerPresetStore.apiFormatPreference(for: selectedID, in: presets)
+                    apiURL: signature.settings.apiURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                    apiKey: signature.settings.apiKey,
+                    formatPreference: signature.formatPreference
                 )
             }
             .removeDuplicates()
@@ -121,43 +123,10 @@ final class AppChatRuntimeCoordinator {
             }
             .store(in: &cancellables)
 
-        settingsManager.$apiAdvancedSettings
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.chatSessionsViewModel.refreshChatConfigurationIfNeeded()
-            }
-            .store(in: &cancellables)
-
-        settingsManager.$developerModeEnabled
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.chatSessionsViewModel.refreshChatConfigurationIfNeeded()
-            }
-            .store(in: &cancellables)
-
-        settingsManager.chatModelCapabilityChanges
-            .receive(on: RunLoop.main)
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.chatSessionsViewModel.refreshChatConfigurationIfNeeded()
-            }
-            .store(in: &cancellables)
-
         settingsManager.$serverSettings
             .map { $0.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.kickReachabilityCheck()
-            }
-            .store(in: &cancellables)
-
-        settingsManager.$voiceSettings
-            .map(\.provider)
-            .removeDuplicates()
+            .combineLatest(settingsManager.$voiceSettings.map(\.provider))
+            .removeDuplicates { $0 == $1 }
             .dropFirst()
             .sink { [weak self] _ in
                 self?.kickReachabilityCheck()

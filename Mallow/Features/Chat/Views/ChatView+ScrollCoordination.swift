@@ -97,11 +97,6 @@ extension ChatView {
     }
 
     @discardableResult
-    func consumeOverflowTransitionScrollToBottomIfNeeded() -> Bool {
-        scrollToBottomForOverflowTransitionIfReady()
-    }
-
-    @discardableResult
     func scrollToBottomForOverflowTransitionIfReady() -> Bool {
         let decision = scrollState.consumeOverflowTransitionScrollToBottomIfReady(
             metrics: currentScrollMetrics,
@@ -212,7 +207,7 @@ extension ChatView {
                 isExpandingHistory = false
             }
         }
-        enqueueScrollMetricUpdate(
+        applyScrollMetricUpdate(
             contentHeight: metrics.contentHeight,
             viewportHeight: metrics.viewportHeight,
             bottomAnchorMaxY: metrics.bottomAnchorMaxY
@@ -343,22 +338,15 @@ extension ChatView {
         }
     }
 
-    func enqueueScrollMetricUpdate(
-        contentHeight nextContentHeight: CGFloat? = nil,
-        viewportHeight nextViewportHeight: CGFloat? = nil,
-        bottomAnchorMaxY nextBottomAnchorMaxY: CGFloat? = nil
+    func applyScrollMetricUpdate(
+        contentHeight nextContentHeight: CGFloat,
+        viewportHeight nextViewportHeight: CGFloat,
+        bottomAnchorMaxY nextBottomAnchorMaxY: CGFloat
     ) {
-        scrollState.enqueueMetricUpdate(
+        let update = scrollState.updateGeometry(
             contentHeight: nextContentHeight,
             viewportHeight: nextViewportHeight,
-            bottomAnchorMaxY: nextBottomAnchorMaxY
-        )
-
-        applyPendingScrollMetricUpdate()
-    }
-
-    func applyPendingScrollMetricUpdate() {
-        let update = scrollState.applyPendingMetricUpdate(
+            bottomAnchorMaxY: nextBottomAnchorMaxY,
             messageListBottomInset: layoutMetrics.messageListBottomInset,
             threshold: scrollToBottomButtonVisibilityThreshold
         )
@@ -370,7 +358,7 @@ extension ChatView {
                 )
             }
             let didAutoScroll =
-                consumeOverflowTransitionScrollToBottomIfNeeded()
+                scrollToBottomForOverflowTransitionIfReady()
                 || (update.didUpdateScrollableGeometry && consumeScrollToBottomAfterSendIfNeeded(animated: initialRenderCoordinator.isReady))
             if didAutoScroll {
                 hideScrollToBottomButton()
@@ -441,7 +429,6 @@ extension ChatView {
         if shouldShow != showScrollToBottomButton {
             withAnimation(.easeInOut(duration: 0.2)) {
                 showScrollToBottomButton = shouldShow
-                scrollState.showScrollToBottomButton = shouldShow
             }
         }
     }
@@ -449,7 +436,6 @@ extension ChatView {
     func hideScrollToBottomButton() {
         if showScrollToBottomButton {
             showScrollToBottomButton = false
-            scrollState.showScrollToBottomButton = false
         }
     }
 

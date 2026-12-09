@@ -25,16 +25,8 @@ func contentMaxWidthForAssistant(availableWidth: CGFloat? = nil) -> CGFloat {
 }
 
 @MainActor
-func contentMaxWidthForUser(availableWidth: CGFloat? = nil) -> CGFloat {
-    contentMaxWidthForAssistant(availableWidth: availableWidth)
-}
-
-@MainActor
 func contentColumnMaxWidth(availableWidth: CGFloat? = nil) -> CGFloat {
-    max(
-        contentMaxWidthForAssistant(availableWidth: availableWidth),
-        contentMaxWidthForUser(availableWidth: availableWidth)
-    )
+    contentMaxWidthForAssistant(availableWidth: availableWidth)
 }
 
 @MainActor

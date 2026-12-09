@@ -74,9 +74,16 @@ nonisolated enum DataStorageInspector {
         return hasPrivateContainer ? items : items.filter { isOwnedTemporaryItem($0.lastPathComponent) }
     }
 
+    private static let ownedTemporaryPrefixes = [
+        "Mallow-AppleSpeech-", "mallow-motion-", "DataExport-", "DataPreparation-"
+    ]
+
+    private static func hasOwnedTemporaryPrefix(_ name: String) -> Bool {
+        ownedTemporaryPrefixes.contains { name.hasPrefix($0) }
+    }
+
     private static func isOwnedTemporaryItem(_ name: String) -> Bool {
-        name.hasPrefix("Mallow-AppleSpeech-") || name.hasPrefix("mallow-motion-")
-            || name.hasPrefix("DataExport-") || name.hasPrefix("DataPreparation-") || name == "MallowQuickLook"
+        hasOwnedTemporaryPrefix(name) || name == "MallowQuickLook"
     }
 
     static func clean(_ category: DataCleanupCategory) throws {
@@ -89,20 +96,15 @@ nonisolated enum DataStorageInspector {
     }
 
     private static func cleanupCandidates() throws -> [URL] {
+        guard hasPrivateContainer else { return [] }
         let manager = FileManager.default
-        #if os(macOS)
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        guard home.lastPathComponent == "Data",
-              home.deletingLastPathComponent().lastPathComponent == Bundle.main.bundleIdentifier else { return [] }
-        #endif
         let directory = manager.temporaryDirectory
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .contentModificationDateKey, .isRegularFileKey]
         let items = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
         var result: [URL] = []
         for item in items {
             let name = item.lastPathComponent
-            let isOwned = name.hasPrefix("Mallow-AppleSpeech-") || name.hasPrefix("mallow-motion-") || name.hasPrefix("DataExport-") || name.hasPrefix("DataPreparation-")
-            if isOwned {
+            if hasOwnedTemporaryPrefix(name) {
                 let values = try item.resourceValues(forKeys: keys)
                 if values.isSymbolicLink != true, let date = values.contentModificationDate, date < launchDate {
                     result.append(item)

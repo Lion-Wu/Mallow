@@ -51,7 +51,7 @@ struct AutoSizingTextEditor: NSViewRepresentable {
     var maxPastedImages: Int = .max
     var onOverflowChange: (Bool) -> Void = { _ in }
     var onCommit: () -> Void = {}
-    var onPasteImages: ([(data: Data, mimeType: String?)]) -> Void = { _ in }
+    var onPasteImages: ([Data]) -> Void = { _ in }
 
     private func lineHeight(for textView: NSTextView) -> CGFloat {
         textView.layoutManager?.defaultLineHeight(for: textView.font ?? .systemFont(ofSize: AutoSizingTextEditorLayout.fontSize))
@@ -269,7 +269,6 @@ struct AutoSizingTextEditor: NSViewRepresentable {
             let itemIndex: Int
             let fileURL: URL?
             let data: Data?
-            let mimeTypeHint: String?
         }
 
         var placeholder: String = "" {
@@ -282,7 +281,7 @@ struct AutoSizingTextEditor: NSViewRepresentable {
         var allowsImagePasting: Bool = true
         var maxPastedImages: Int = .max
         var onCommit: () -> Void = {}
-        var onPasteImages: ([(data: Data, mimeType: String?)]) -> Void = { _ in }
+        var onPasteImages: ([Data]) -> Void = { _ in }
 
         override var acceptsFirstResponder: Bool { true }
 
@@ -434,8 +433,7 @@ struct AutoSizingTextEditor: NSViewRepresentable {
                         PastedImageImportCandidate(
                             itemIndex: index,
                             fileURL: nil,
-                            data: data,
-                            mimeTypeHint: resolvedType.preferredMIMEType
+                            data: data
                         )
                     )
                     break
@@ -445,19 +443,16 @@ struct AutoSizingTextEditor: NSViewRepresentable {
             return candidates
         }
 
-        nonisolated private static func importedImages(from candidates: [PastedImageImportCandidate]) async -> [(data: Data, mimeType: String?)] {
+        nonisolated private static func importedImages(from candidates: [PastedImageImportCandidate]) async -> [Data] {
             await Task.detached(priority: .utility) {
-                candidates.compactMap(importedImagePayload(from:))
+                candidates.compactMap { candidate in
+                    if let fileURL = candidate.fileURL {
+                        return ChatImageAttachmentImporter.loadRawImageData(fromFileURL: fileURL)
+                    }
+                    guard let data = candidate.data, !data.isEmpty else { return nil }
+                    return data
+                }
             }.value
-        }
-
-        nonisolated private static func importedImagePayload(from candidate: PastedImageImportCandidate) -> (data: Data, mimeType: String?)? {
-            if let fileURL = candidate.fileURL {
-                return importedImageFilePayload(from: fileURL)
-            }
-
-            guard let data = candidate.data, !data.isEmpty else { return nil }
-            return PastedImagePayloadNormalizer.normalize(data: data, mimeTypeHint: candidate.mimeTypeHint)
         }
 
         private func imageFileCandidate(from item: NSPasteboardItem, itemIndex: Int) -> PastedImageImportCandidate? {
@@ -470,8 +465,7 @@ struct AutoSizingTextEditor: NSViewRepresentable {
             return PastedImageImportCandidate(
                 itemIndex: itemIndex,
                 fileURL: fileURL,
-                data: nil,
-                mimeTypeHint: nil
+                data: nil
             )
         }
 
@@ -487,26 +481,6 @@ struct AutoSizingTextEditor: NSViewRepresentable {
             }
 
             return inferredType.conforms(to: .image)
-        }
-
-        nonisolated private static func importedImageFilePayload(from fileURL: URL) -> (data: Data, mimeType: String?)? {
-            let didStartSecurityScope = fileURL.startAccessingSecurityScopedResource()
-            defer {
-                if didStartSecurityScope {
-                    fileURL.stopAccessingSecurityScopedResource()
-                }
-            }
-
-            let contentType = (try? fileURL.resourceValues(forKeys: [.contentTypeKey]))?.contentType
-            if let contentType, !contentType.conforms(to: .image) {
-                return nil
-            }
-
-            guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
-                return nil
-            }
-
-            return PastedImagePayloadNormalizer.normalize(data: data, mimeTypeHint: contentType?.preferredMIMEType)
         }
     }
 }

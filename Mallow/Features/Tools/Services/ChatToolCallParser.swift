@@ -17,10 +17,8 @@ struct ChatToolCallAccumulator: Equatable {
         fallbackType: String? = nil,
         provider: ChatProvider?
     ) -> [ChatToolCallEnvelope] {
-        var completed: [ChatToolCallEnvelope] = []
-        completed.append(contentsOf: absorbChatCompletionsPayload(dictionary, provider: provider))
-        completed.append(contentsOf: absorbResponsesPayload(dictionary, fallbackType: fallbackType, provider: provider))
-        return completed
+        absorbChatCompletionsPayload(dictionary, provider: provider)
+            + absorbResponsesPayload(dictionary, fallbackType: fallbackType, provider: provider)
     }
 
     mutating func absorbAnthropicEvent(_ event: AnthropicStreamEvent, provider: ChatProvider?) -> [ChatToolCallEnvelope] {
@@ -30,10 +28,11 @@ struct ChatToolCallAccumulator: Equatable {
             guard let block = event.content_block, block.type == "tool_use" else { return [] }
             let id = block.id ?? UUID().uuidString
             let key = anthropicToolCallKey(for: event) ?? id
+            let initialArgs = block.inputJSONString ?? ""
             anthropicChunks[key] = PartialToolCall(
                 callID: id,
                 name: block.name ?? "",
-                arguments: initialAnthropicArguments(from: block)
+                arguments: initialArgs == "{}" ? "" : initialArgs
             )
             return []
         case "content_block_delta":
@@ -51,15 +50,6 @@ struct ChatToolCallAccumulator: Equatable {
         }
     }
 
-    private func anthropicToolCallKey(for event: AnthropicStreamEvent) -> String? {
-        event.index.map { "index-\($0)" }
-    }
-
-    private func initialAnthropicArguments(from block: AnthropicStreamContentBlock) -> String {
-        let arguments = block.inputJSONString ?? ""
-        return arguments == "{}" ? "" : arguments
-    }
-
     mutating func reset() {
         openAIChunks.removeAll()
         openAIResponseChunkAliases.removeAll()
@@ -67,47 +57,41 @@ struct ChatToolCallAccumulator: Equatable {
     }
 
     func inProgressCalls(provider: ChatProvider?) -> [ChatToolCallEnvelope] {
-        let openAI = openAIChunks
+        Self.sortedEnvelopes(from: openAIChunks, provider: provider)
+            + Self.sortedEnvelopes(from: anthropicChunks, provider: provider)
+    }
+
+    private func anthropicToolCallKey(for event: AnthropicStreamEvent) -> String? {
+        event.index.map { "index-\($0)" }
+    }
+
+    private static func sortedEnvelopes(
+        from chunks: [String: PartialToolCall],
+        provider: ChatProvider?
+    ) -> [ChatToolCallEnvelope] {
+        chunks
             .sorted { $0.key < $1.key }
-            .compactMap { _, partial in
-                partial.name.isEmpty ? nil : partial.envelope(provider: provider)
-            }
-        let anthropic = anthropicChunks
-            .sorted { $0.key < $1.key }
-            .compactMap { _, partial in
-                partial.name.isEmpty ? nil : partial.envelope(provider: provider)
-            }
-        return openAI + anthropic
+            .compactMap { $0.value.name.isEmpty ? nil : $0.value.envelope(provider: provider) }
     }
 
     private mutating func absorbChatCompletionsPayload(_ dictionary: [String: Any], provider: ChatProvider?) -> [ChatToolCallEnvelope] {
         guard let choices = dictionary["choices"] as? [[String: Any]] else { return [] }
         var completed: [ChatToolCallEnvelope] = []
         for choice in choices {
-            if let delta = choice["delta"] as? [String: Any] {
-                absorbChatCompletionsToolContainer(delta)
+            for containerKey in ["delta", "message"] {
+                if let container = choice[containerKey] as? [String: Any],
+                   let toolCalls = container["tool_calls"] as? [[String: Any]] {
+                    for item in toolCalls {
+                        absorbChatCompletionsToolCallItem(item)
+                    }
+                }
             }
-            if let message = choice["message"] as? [String: Any] {
-                absorbChatCompletionsToolContainer(message)
-            }
-
-            let finishReason = (choice["finish_reason"] as? String)?.lowercased()
-            if finishReason == "tool_calls" {
-                completed.append(contentsOf: openAIChunks.sorted(by: { $0.key < $1.key }).compactMap { _, partial in
-                    partial.name.isEmpty ? nil : partial.envelope(provider: provider)
-                })
+            if (choice["finish_reason"] as? String)?.lowercased() == "tool_calls" {
+                completed.append(contentsOf: Self.sortedEnvelopes(from: openAIChunks, provider: provider))
                 openAIChunks.removeAll()
             }
         }
         return completed
-    }
-
-    private mutating func absorbChatCompletionsToolContainer(_ container: [String: Any]) {
-        if let toolCalls = container["tool_calls"] as? [[String: Any]] {
-            for item in toolCalls {
-                absorbChatCompletionsToolCallItem(item)
-            }
-        }
     }
 
     private mutating func absorbChatCompletionsToolCallItem(_ item: [String: Any]) {
@@ -117,25 +101,14 @@ struct ChatToolCallAccumulator: Equatable {
             partial.callID = id
         }
 
-        if let function = item["function"] as? [String: Any] {
-            if let name = function["name"] as? String {
-                partial.name = mergedFunctionName(existing: partial.name, incoming: name)
-            } else if let name = item["name"] as? String {
-                partial.name = mergedFunctionName(existing: partial.name, incoming: name)
-            }
-
-            if let arguments = normalizedArgumentFragment(from: function["arguments"]) {
-                partial.arguments += arguments
-            }
-        } else {
-            if let name = item["name"] as? String {
-                partial.name = mergedFunctionName(existing: partial.name, incoming: name)
-            }
-            if let arguments = normalizedArgumentFragment(from: item["arguments"]) {
-                partial.arguments += arguments
-            }
+        let function = item["function"] as? [String: Any]
+        if let name = (function?["name"] as? String) ?? (item["name"] as? String) {
+            partial.name = mergedFunctionName(existing: partial.name, incoming: name)
         }
-
+        let rawArguments = function != nil ? function?["arguments"] : item["arguments"]
+        if let arguments = normalizedArgumentFragment(from: rawArguments) {
+            partial.arguments += arguments
+        }
         openAIChunks[key] = partial
     }
 
@@ -149,28 +122,25 @@ struct ChatToolCallAccumulator: Equatable {
             .lowercased()
         var completed: [ChatToolCallEnvelope] = []
 
-        if eventType == "response.output_item.added" || eventType == "response.output_item.done",
-           let item = dictionary["item"] as? [String: Any],
-           ((item["type"] as? String) ?? "").lowercased() == "function_call" {
-            let completes = eventType == "response.output_item.done" && functionCallItemIsComplete(item, terminalEvent: true)
-            absorbResponsesFunctionCallItem(item, completes: completes, provider: provider, into: &completed)
-        }
+        switch eventType {
+        case "response.output_item.added", "response.output_item.done":
+            if let item = dictionary["item"] as? [String: Any], Self.isFunctionCallItem(item) {
+                let completes = eventType == "response.output_item.done" && functionCallItemIsComplete(item, terminalEvent: true)
+                absorbResponsesFunctionCallItem(item, completes: completes, provider: provider, into: &completed)
+            }
 
-        if eventType == "response.function_call_arguments.delta" {
+        case "response.function_call_arguments.delta":
             let callID = normalizedIdentifier(dictionary["call_id"] as? String)
             let itemID = normalizedIdentifier(dictionary["item_id"] as? String)
             let key = responseToolCallKey(itemID: itemID, callID: callID, fallback: "responses-tool-call")
             openAIChunks[key, default: PartialToolCall(callID: callID ?? key, itemID: itemID, name: dictionary["name"] as? String ?? "", arguments: "")]
                 .arguments += (dictionary["delta"] as? String) ?? ""
-        }
 
-        if eventType == "response.function_call_arguments.done" {
-            if let item = dictionary["item"] as? [String: Any],
-               ((item["type"] as? String) ?? "").lowercased() == "function_call" {
+        case "response.function_call_arguments.done":
+            if let item = dictionary["item"] as? [String: Any], Self.isFunctionCallItem(item) {
                 absorbResponsesFunctionCallItem(item, completes: true, provider: provider, into: &completed)
                 return completed
             }
-
             let callID = normalizedIdentifier(dictionary["call_id"] as? String)
             let itemID = normalizedIdentifier(dictionary["item_id"] as? String)
             let key = responseToolCallKey(itemID: itemID, callID: callID, fallback: "responses-tool-call")
@@ -179,19 +149,16 @@ struct ChatToolCallAccumulator: Equatable {
             if let itemID { partial.itemID = itemID }
             if let arguments = dictionary["arguments"] as? String { partial.arguments = arguments }
             if let name = dictionary["name"] as? String, !name.isEmpty { partial.name = name }
-            if !partial.name.isEmpty {
-                completed.append(partial.envelope(provider: provider))
-                openAIChunks[key] = nil
-                removeResponseAliases(pointingTo: key)
-            } else {
-                openAIChunks[key] = partial
-            }
+            completeOrStoreResponsesCall(key: key, partial: partial, completes: true, provider: provider, into: &completed)
+
+        default:
+            break
         }
 
         if let response = dictionary["response"] as? [String: Any],
            responseIsComplete(response, eventType: eventType),
            let output = response["output"] as? [[String: Any]] {
-            for item in output where ((item["type"] as? String) ?? "").lowercased() == "function_call" {
+            for item in output where Self.isFunctionCallItem(item) {
                 absorbResponsesFunctionCallItem(
                     item,
                     completes: functionCallItemIsComplete(item, terminalEvent: true),
@@ -220,6 +187,16 @@ struct ChatToolCallAccumulator: Equatable {
         if let arguments = normalizedArgumentFragment(from: item["arguments"]), !arguments.isEmpty {
             partial.arguments = arguments
         }
+        completeOrStoreResponsesCall(key: key, partial: partial, completes: completes, provider: provider, into: &completed)
+    }
+
+    private mutating func completeOrStoreResponsesCall(
+        key: String,
+        partial: PartialToolCall,
+        completes: Bool,
+        provider: ChatProvider?,
+        into completed: inout [ChatToolCallEnvelope]
+    ) {
         if completes, !partial.name.isEmpty {
             completed.append(partial.envelope(provider: provider))
             openAIChunks[key] = nil
@@ -234,37 +211,33 @@ struct ChatToolCallAccumulator: Equatable {
         callID: String?,
         fallback: String
     ) -> String {
-        if let itemID, let existing = openAIResponseChunkAliases[itemID] {
-            if let callID { openAIResponseChunkAliases[callID] = existing }
-            mergeResponseChunks(into: existing, from: [itemID, callID].compactMap { $0 })
-            return existing
+        let key = itemID.flatMap { openAIResponseChunkAliases[$0] }
+            ?? callID.flatMap { openAIResponseChunkAliases[$0] }
+            ?? itemID
+            ?? callID
+            ?? fallback
+        let aliases = [itemID, callID].compactMap { $0 }
+        for alias in aliases {
+            openAIResponseChunkAliases[alias] = key
         }
-        if let callID, let existing = openAIResponseChunkAliases[callID] {
-            if let itemID { openAIResponseChunkAliases[itemID] = existing }
-            mergeResponseChunks(into: existing, from: [itemID, callID].compactMap { $0 })
-            return existing
-        }
-
-        let key = itemID ?? callID ?? fallback
-        if let itemID { openAIResponseChunkAliases[itemID] = key }
-        if let callID { openAIResponseChunkAliases[callID] = key }
-        mergeResponseChunks(into: key, from: [itemID, callID].compactMap { $0 })
+        mergeResponseChunks(into: key, from: aliases)
         return key
     }
 
     private mutating func mergeResponseChunks(into key: String, from aliases: [String]) {
         for alias in aliases where alias != key {
             guard let other = openAIChunks.removeValue(forKey: alias) else { continue }
-            var merged = openAIChunks[key] ?? PartialToolCall(callID: key, name: "", arguments: "")
-            merged = merged.merging(other)
-            openAIChunks[key] = merged
+            let base = openAIChunks[key] ?? PartialToolCall(callID: key, name: "", arguments: "")
+            openAIChunks[key] = base.merging(other)
         }
     }
 
     private mutating func removeResponseAliases(pointingTo key: String) {
-        openAIResponseChunkAliases = openAIResponseChunkAliases.filter { entry in
-            entry.key != key && entry.value != key
-        }
+        openAIResponseChunkAliases = openAIResponseChunkAliases.filter { $0.key != key && $0.value != key }
+    }
+
+    private static func isFunctionCallItem(_ item: [String: Any]) -> Bool {
+        ((item["type"] as? String) ?? "").lowercased() == "function_call"
     }
 
     private func normalizedIdentifier(_ value: String?) -> String? {
@@ -274,28 +247,21 @@ struct ChatToolCallAccumulator: Equatable {
 
     private func responseIsComplete(_ response: [String: Any], eventType: String) -> Bool {
         let status = ((response["status"] as? String) ?? "").lowercased()
-        if status == "completed" {
-            return true
-        }
+        if status == "completed" { return true }
         guard status.isEmpty else { return false }
         return eventType == "response.completed" || eventType == "response.done"
     }
 
     private func functionCallItemIsComplete(_ item: [String: Any], terminalEvent: Bool) -> Bool {
         let status = ((item["status"] as? String) ?? "").lowercased()
-        if status.isEmpty {
-            return terminalEvent
-        }
-        return status == "completed"
+        return status.isEmpty ? terminalEvent : status == "completed"
     }
 
     private func toolCallKey(from item: [String: Any]) -> String {
         if let index = item["index"] as? Int { return "index-\(index)" }
         if let index = item["index"] as? NSNumber { return "index-\(index.intValue)" }
         if let id = item["id"] as? String, !id.isEmpty { return id }
-        if openAIChunks.count == 1, let existing = openAIChunks.keys.first {
-            return existing
-        }
+        if openAIChunks.count == 1, let existing = openAIChunks.keys.first { return existing }
         return UUID().uuidString
     }
 
@@ -303,23 +269,19 @@ struct ChatToolCallAccumulator: Equatable {
         let incoming = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !incoming.isEmpty else { return existing }
         guard !existing.isEmpty else { return incoming }
-        if incoming == existing { return existing }
+        if incoming == existing || existing.hasSuffix(incoming) { return existing }
         if incoming.hasPrefix(existing) { return incoming }
-        if existing.hasSuffix(incoming) { return existing }
         return existing + incoming
     }
 
     private func normalizedArgumentFragment(from value: Any?) -> String? {
         guard let value else { return nil }
-        if let string = value as? String {
-            return string
-        }
+        if let string = value as? String { return string }
         guard JSONSerialization.isValidJSONObject(value),
-              let data = try? JSONSerialization.data(withJSONObject: value),
-              let json = String(data: data, encoding: .utf8) else {
+              let data = try? JSONSerialization.data(withJSONObject: value) else {
             return nil
         }
-        return json
+        return String(data: data, encoding: .utf8)
     }
 }
 
@@ -341,8 +303,7 @@ private struct PartialToolCall: Equatable {
     private func mergedArguments(with otherArguments: String) -> String {
         guard !arguments.isEmpty else { return otherArguments }
         guard !otherArguments.isEmpty else { return arguments }
-        if arguments == otherArguments { return arguments }
-        if arguments.hasSuffix(otherArguments) { return arguments }
+        if arguments == otherArguments || arguments.hasSuffix(otherArguments) { return arguments }
         if otherArguments.hasSuffix(arguments) { return otherArguments }
         return arguments + otherArguments
     }

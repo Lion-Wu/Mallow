@@ -289,10 +289,6 @@ struct ModelInfo: Codable {
         return tokens.contains("image") || tokens.contains("vision")
     }
 
-    var thinkingCapabilityHint: ModelThinkingCapability? {
-        thinkingCapabilityHint(provider: nil, requestStyle: nil)
-    }
-
     func thinkingCapabilityHint(
         provider: ChatProvider?,
         requestStyle: ChatRequestStyle?

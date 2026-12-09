@@ -13,31 +13,22 @@ extension Animation {
 
 struct AudioPlayerView: View {
     @EnvironmentObject var audioManager: GlobalAudioManager
-    @State private var displayedCurrentTime: TimeInterval = 0
-    @State private var displayedTotalDuration: TimeInterval = 0
-    @State private var displayedIsPlaybackFullyLoaded: Bool = true
-    @State private var displayedIsBuffering: Bool = false
-    @State private var displayedIsRetrying: Bool = false
-    @State private var displayedRetryAttempt: Int = 0
-    @State private var displayedRetryLastError: String? = nil
 
     private let cardCornerRadius: CGFloat = 22
+    private var progress: AudioPlaybackProgress { audioManager.playbackProgress }
 
     private var statusCaptionText: String? {
-        if audioManager.ttsRequestIssue != nil { return nil }
-        if displayedIsRetrying {
-            return String(
-                format: NSLocalizedString("AUDIO_RETRY_ATTEMPT", value: "Retrying (attempt %d)...", comment: "Shown while auto retry is waiting to reconnect"),
-                max(1, displayedRetryAttempt)
-            )
-        }
-        return nil
+        guard audioManager.ttsRequestIssue == nil, progress.isRetrying else { return nil }
+        return String(
+            format: NSLocalizedString("AUDIO_RETRY_ATTEMPT", value: "Retrying (attempt %d)...", comment: "Shown while auto retry is waiting to reconnect"),
+            max(1, progress.retryAttempt)
+        )
     }
 
     private var transportDetailText: String? {
-        guard audioManager.ttsRequestIssue == nil else { return nil }
-        guard displayedIsRetrying else { return nil }
-        guard let last = displayedRetryLastError, !last.isEmpty else { return nil }
+        guard audioManager.ttsRequestIssue == nil,
+              progress.isRetrying,
+              let last = progress.retryLastError, !last.isEmpty else { return nil }
         return last
     }
 
@@ -62,29 +53,20 @@ struct AudioPlayerView: View {
     }
 
     private var showsDurationLoadingIndicator: Bool {
-        !displayedIsPlaybackFullyLoaded || !audioManager.isPlaybackFullyLoaded
+        !progress.isPlaybackFullyLoaded
     }
 
     private var showsPlaybackBufferingSpinner: Bool {
-        audioManager.isPlaybackRequested && (
-            showsInitialLoadingView ||
-            displayedIsBuffering ||
-            audioManager.isBuffering
-        )
+        audioManager.isPlaybackRequested && (showsInitialLoadingView || progress.isBuffering)
     }
 
     private var visibleCurrentTime: TimeInterval {
-        let current = audioManager.currentTime
-        if displayedCurrentTime <= 0.0001, current > 0.0001 {
-            return current
-        }
-        return displayedCurrentTime
+        progress.currentTime
     }
 
     private var visibleTotalDuration: TimeInterval {
-        let total = max(displayedTotalDuration, audioManager.totalDuration)
-        guard total.isFinite else { return 0 }
-        return max(0, total)
+        let total = progress.totalDuration
+        return total.isFinite ? max(0, total) : 0
     }
 
     private var playbackProgress: CGFloat {
@@ -118,32 +100,11 @@ struct AudioPlayerView: View {
             }
 
             if let noticeMessage = audioManager.playbackNoticeMessage {
-                Text(noticeMessage)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.orange)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Color.orange.opacity(0.12))
-                    )
-                    .transition(.opacity)
+                statusBanner(noticeMessage, color: .orange, fillOpacity: 0.12, lineLimit: 3)
             }
 
             if let errorMessage = audioManager.errorMessage {
-                Text(errorMessage)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Color.red.opacity(0.10))
-                    )
-                    .transition(.opacity)
+                statusBanner(errorMessage, color: .red, fillOpacity: 0.10)
             }
         }
         .padding(.horizontal, 10)
@@ -152,41 +113,31 @@ struct AudioPlayerView: View {
         .appChromedContainer(cornerRadius: cardCornerRadius, shadowOpacity: 0.5)
         .padding(.horizontal, 16)
         .padding(.top, 8)
-        .animation(.easeInOut(duration: 0.16), value: displayedIsPlaybackFullyLoaded)
-        .animation(.easeInOut(duration: 0.16), value: displayedIsBuffering)
-        .animation(.easeInOut(duration: 0.16), value: displayedIsRetrying)
+        .animation(.easeInOut(duration: 0.16), value: progress.isPlaybackFullyLoaded)
+        .animation(.easeInOut(duration: 0.16), value: progress.isBuffering)
+        .animation(.easeInOut(duration: 0.16), value: progress.isRetrying)
         .animation(.easeInOut(duration: 0.16), value: audioManager.ttsRequestIssue)
         .animation(.easeInOut(duration: 0.16), value: audioManager.playbackNoticeMessage)
-        .onAppear {
-            displayedCurrentTime = audioManager.currentTime
-            displayedTotalDuration = audioManager.totalDuration
-            displayedIsPlaybackFullyLoaded = audioManager.isPlaybackFullyLoaded
-            displayedIsBuffering = audioManager.isBuffering
-            displayedIsRetrying = audioManager.isRetrying
-            displayedRetryAttempt = audioManager.retryAttempt
-            displayedRetryLastError = audioManager.retryLastError
-        }
-        .onReceive(audioManager.currentTimePublisher) { newTime in
-            displayedCurrentTime = newTime
-        }
-        .onReceive(audioManager.totalDurationPublisher) { newValue in
-            displayedTotalDuration = newValue
-        }
-        .onReceive(audioManager.isPlaybackFullyLoadedPublisher) { newValue in
-            displayedIsPlaybackFullyLoaded = newValue
-        }
-        .onReceive(audioManager.isBufferingPublisher) { newValue in
-            displayedIsBuffering = newValue
-        }
-        .onReceive(audioManager.isRetryingPublisher) { newValue in
-            displayedIsRetrying = newValue
-        }
-        .onReceive(audioManager.retryAttemptPublisher) { newValue in
-            displayedRetryAttempt = newValue
-        }
-        .onReceive(audioManager.retryLastErrorPublisher) { newValue in
-            displayedRetryLastError = newValue
-        }
+    }
+
+    private func statusBanner(
+        _ message: String,
+        color: Color,
+        fillOpacity: Double,
+        lineLimit: Int? = nil
+    ) -> some View {
+        Text(message)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .foregroundStyle(color)
+            .lineLimit(lineLimit)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(color.opacity(fillOpacity))
+            )
+            .transition(.opacity)
     }
 
     private func ttsRequestIssueView(_ issue: TTSRequestIssue) -> some View {
@@ -416,60 +367,38 @@ struct AudioPlayerView: View {
     }
 }
 
+@MainActor
+private func makeAudioPlayerPreview(_ configure: (GlobalAudioManager) -> Void) -> some View {
+    let audio = GlobalAudioManager()
+    audio.isShowingAudioPlayer = true
+    configure(audio)
+    return AudioPlayerView()
+        .environmentObject(audio)
+        .frame(maxWidth: 520)
+}
+
 #Preview("Loaded") {
-    let audio: GlobalAudioManager = {
-        let audio = GlobalAudioManager()
-        audio.isShowingAudioPlayer = true
+    makeAudioPlayerPreview { audio in
         audio.isAudioPlaying = true
-        audio.isLoading = false
         audio.currentTime = 75
         audio.totalDuration = 214
         audio.isPlaybackFullyLoaded = true
-        audio.isBuffering = false
-        audio.isRetrying = false
-        return audio
-    }()
-
-    AudioPlayerView()
-        .environmentObject(audio)
-        .frame(maxWidth: 520)
+    }
 }
 
 #Preview("Receiving Audio") {
-    let audio: GlobalAudioManager = {
-        let audio = GlobalAudioManager()
-        audio.isShowingAudioPlayer = true
+    makeAudioPlayerPreview { audio in
         audio.isAudioPlaying = true
-        audio.isLoading = false
         audio.currentTime = 75
         audio.totalDuration = 128
         audio.isPlaybackFullyLoaded = false
-        audio.isBuffering = false
-        audio.isRetrying = false
-        return audio
-    }()
-
-    AudioPlayerView()
-        .environmentObject(audio)
-        .frame(maxWidth: 520)
+    }
 }
 
 #Preview("Waiting For First Audio") {
-    let audio: GlobalAudioManager = {
-        let audio = GlobalAudioManager()
-        audio.isShowingAudioPlayer = true
+    makeAudioPlayerPreview { audio in
         audio.isPlaybackRequested = true
-        audio.isAudioPlaying = false
         audio.isLoading = true
-        audio.currentTime = 0
-        audio.totalDuration = 0
         audio.isPlaybackFullyLoaded = false
-        audio.isBuffering = false
-        audio.isRetrying = false
-        return audio
-    }()
-
-    AudioPlayerView()
-        .environmentObject(audio)
-        .frame(maxWidth: 520)
+    }
 }

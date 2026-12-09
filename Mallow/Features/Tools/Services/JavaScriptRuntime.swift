@@ -10,8 +10,35 @@ import Foundation
 @preconcurrency import WebKit
 #endif
 
+protocol JavaScriptRuntimeToolServing: Sendable {
+    func run(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload
+}
+
+struct SandboxedJavaScriptRuntimeTool: JavaScriptRuntimeToolServing {
+    func run(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
+        let code = try arguments.requiredString("code")
+        let input = try arguments.jsonObject("input") ?? [:]
+        let result = try await JavaScriptRuntime.evaluate(code: code, input: input)
+        var payload: [String: JSONValue] = [
+            "result_type": .string(result.resultType),
+            "output": .string(result.output),
+            "truncated": .bool(result.truncated)
+        ]
+        if let value = result.value {
+            payload["result"] = value
+        }
+        if let resultDisplay = result.resultDisplay {
+            payload["result_display"] = .string(resultDisplay)
+        }
+        return ChatToolExecutionPayload(
+            payload: payload,
+            summary: NSLocalizedString("TOOLS_JAVASCRIPT_EVALUATED", value: "JavaScript code was evaluated.", comment: "Tool summary")
+        )
+    }
+}
+
 struct JavaScriptExecutionResult: Sendable {
-    let value: JavaScriptValue?
+    let value: JSONValue?
     let resultType: String
     let resultDisplay: String?
     let output: String
@@ -48,11 +75,7 @@ enum JavaScriptRuntime {
 
         #if canImport(WebKit)
         let session = await JavaScriptWebSession()
-        return try await session.execute(
-            code: code,
-            inputJSON: inputJSON,
-            timeoutSeconds: timeoutSeconds
-        )
+        return try await session.execute(code: code, inputJSON: inputJSON, timeoutSeconds: timeoutSeconds)
         #else
         throw ChatToolError.unsupported("JavaScript execution is not available on this platform.")
         #endif
@@ -73,77 +96,45 @@ enum JavaScriptRuntime {
         console: JavaScriptConsoleSnapshot,
         resultIsUnbridgeable: Bool = false
     ) -> JavaScriptExecutionResult {
+        func make(
+            _ value: JSONValue? = nil,
+            type: String,
+            display: String? = nil,
+            truncated: Bool = false
+        ) -> JavaScriptExecutionResult {
+            JavaScriptExecutionResult(
+                value: value,
+                resultType: type,
+                resultDisplay: display,
+                output: console.output,
+                truncated: truncated || console.truncated
+            )
+        }
+
         if resultIsUnbridgeable {
-            return JavaScriptExecutionResult(
-                value: nil,
-                resultType: "unavailable",
-                resultDisplay: nil,
-                output: console.output,
-                truncated: console.truncated
-            )
+            return make(type: "unavailable")
         }
-        guard let rawResult else {
-            return JavaScriptExecutionResult(
-                value: nil,
-                resultType: "undefined",
-                resultDisplay: nil,
-                output: console.output,
-                truncated: console.truncated
-            )
-        }
-        if String(describing: type(of: rawResult)).localizedCaseInsensitiveContains("undefined") {
-            return JavaScriptExecutionResult(
-                value: nil,
-                resultType: "undefined",
-                resultDisplay: nil,
-                output: console.output,
-                truncated: console.truncated
-            )
+        guard let rawResult,
+              !String(describing: type(of: rawResult)).localizedCaseInsensitiveContains("undefined") else {
+            return make(type: "undefined")
         }
         if let number = rawResult as? NSNumber,
            CFGetTypeID(number) != CFBooleanGetTypeID(),
            !number.doubleValue.isFinite {
-            return JavaScriptExecutionResult(
-                value: nil,
-                resultType: "number",
-                resultDisplay: String(describing: number),
-                output: console.output,
-                truncated: console.truncated
-            )
+            return make(type: "number", display: String(describing: number))
         }
         var snapshot = JavaScriptResultSnapshot()
         do {
             let value = try snapshot.capture(rawResult) ?? .null
-            return JavaScriptExecutionResult(
-                value: value,
-                resultType: value.typeName,
-                resultDisplay: nil,
-                output: console.output,
-                truncated: snapshot.truncated || console.truncated
-            )
+            return make(value, type: value.jsonTypeName, truncated: snapshot.truncated)
         } catch {
-            return JavaScriptExecutionResult(
-                value: nil,
-                resultType: "unavailable",
-                resultDisplay: String(describing: rawResult),
-                output: console.output,
-                truncated: console.truncated
-            )
+            return make(type: "unavailable", display: String(describing: rawResult))
         }
     }
 }
 
-enum JavaScriptValue: Equatable, Sendable {
-    case number(Double)
-    case bool(Bool)
-    case string(String)
-    case array([JavaScriptValue])
-    case object([String: JavaScriptValue])
-    case null
-}
-
-extension JavaScriptValue {
-    var typeName: String {
+private extension JSONValue {
+    var jsonTypeName: String {
         switch self {
         case .number: return "number"
         case .bool: return "boolean"
@@ -153,17 +144,6 @@ extension JavaScriptValue {
         case .null: return "null"
         }
     }
-
-    var jsonValue: JSONValue {
-        switch self {
-        case let .number(value): return .number(value)
-        case let .bool(value): return .bool(value)
-        case let .string(value): return .string(value)
-        case let .array(values): return .array(values.map(\.jsonValue))
-        case let .object(values): return .object(values.mapValues(\.jsonValue))
-        case .null: return .null
-        }
-    }
 }
 
 private struct JavaScriptResultSnapshot {
@@ -171,7 +151,7 @@ private struct JavaScriptResultSnapshot {
     private var remainingStringUnits = 64_000
     private(set) var truncated = false
 
-    mutating func capture(_ value: Any, depth: Int = 0) throws -> JavaScriptValue? {
+    mutating func capture(_ value: Any, depth: Int = 0) throws -> JSONValue? {
         guard remainingNodes > 0 else {
             truncated = true
             return nil
@@ -199,10 +179,8 @@ private struct JavaScriptResultSnapshot {
                 truncated = true
                 return .null
             }
-            if values.count > 200 {
-                truncated = true
-            }
-            var output: [JavaScriptValue] = []
+            if values.count > 200 { truncated = true }
+            var output: [JSONValue] = []
             output.reserveCapacity(min(values.count, 200))
             for value in values.prefix(200) {
                 guard let captured = try capture(value, depth: depth + 1) else { break }
@@ -216,10 +194,8 @@ private struct JavaScriptResultSnapshot {
                 return .null
             }
             let keys = values.keys.sorted()
-            if keys.count > 200 {
-                truncated = true
-            }
-            var output: [String: JavaScriptValue] = [:]
+            if keys.count > 200 { truncated = true }
+            var output: [String: JSONValue] = [:]
             output.reserveCapacity(min(keys.count, 200))
             for key in keys.prefix(200) {
                 let keyLength = key.utf16.count
@@ -235,7 +211,7 @@ private struct JavaScriptResultSnapshot {
             return .object(output)
         }
         if let value = value as? Date {
-            return .string(captureString(ISO8601DateFormatter().string(from: value)))
+            return .string(captureString(ChatToolTimeFormatter.utcISO8601String(from: value)))
         }
         throw invalidScript("The JavaScript result contains an unsupported value.")
     }
@@ -266,6 +242,7 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<JavaScriptExecutionResult, Error>?
     private var timeoutTask: Task<Void, Never>?
+    private var evaluationTask: Task<Void, Never>?
     private var setupScript = ""
     private var userCode = ""
     private var didStartEvaluation = false
@@ -313,105 +290,65 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !didStartEvaluation else { return }
         didStartEvaluation = true
-
-        webView.evaluateJavaScript(
-            setupScript,
-            in: nil,
-            in: contentWorld
-        ) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success:
-                evaluateUserCode(in: webView)
-            case let .failure(error):
-                completeException(error)
-            }
+        evaluationTask = Task { @MainActor [weak self, weak webView] in
+            guard let self, let webView else { return }
+            await self.runEvaluation(in: webView)
         }
     }
 
-    private func evaluateUserCode(in webView: WKWebView) {
-        webView.evaluateJavaScript(
-            userCode,
-            in: nil,
-            in: contentWorld
-        ) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case let .success(value):
-                completeEvaluation(rawResult: value)
-            case let .failure(error):
-                if Self.isUnsupportedResultError(error) {
-                    completeEvaluation(rawResult: nil, resultIsUnbridgeable: true)
-                } else {
-                    completeException(error)
-                }
-            }
-        }
-    }
-
-    private func completeEvaluation(rawResult: Any?, resultIsUnbridgeable: Bool = false) {
-        readConsoleSnapshot { [weak self] snapshotResult in
-            guard let self else { return }
-            switch snapshotResult {
-            case let .success(snapshot):
-                finish(.success(JavaScriptRuntime.executionResult(
-                    rawResult: rawResult,
-                    console: snapshot,
-                    resultIsUnbridgeable: resultIsUnbridgeable
-                )))
-            case let .failure(error):
-                finish(.failure(error))
-            }
-        }
-    }
-
-    private func completeException(_ error: Error) {
-        readConsoleSnapshot { [weak self] snapshotResult in
-            guard let self else { return }
-            let console = try? snapshotResult.get()
+    private func runEvaluation(in webView: WKWebView) async {
+        do {
+            _ = try await webView.evaluateJavaScript(setupScript, in: nil, contentWorld: contentWorld)
+        } catch {
+            guard !Task.isCancelled else { return }
+            let console = try? await readConsoleSnapshot(in: webView)
             finish(.failure(Self.scriptError(from: error, console: console)))
-        }
-    }
-
-    private func readConsoleSnapshot(
-        completion: @escaping (Result<JavaScriptConsoleSnapshot, Error>) -> Void
-    ) {
-        guard let webView else {
-            completion(.failure(ChatToolError.failed("The JavaScript console output is unavailable.")))
             return
         }
-        webView.evaluateJavaScript(
-            Self.consoleSnapshotScript,
-            in: nil,
-            in: contentWorld
-        ) { result in
-            switch result {
-            case let .success(value as String):
-                do {
-                    guard let data = value.data(using: .utf8) else {
-                        throw ChatToolError.failed("The JavaScript console output could not be decoded.")
-                    }
-                    completion(.success(try JSONDecoder().decode(JavaScriptConsoleSnapshot.self, from: data)))
-                } catch {
-                    completion(.failure(error))
-                }
-            case .success:
-                completion(.failure(ChatToolError.failed("The JavaScript console output could not be decoded.")))
-            case let .failure(error):
-                completion(.failure(error))
+
+        let rawResult: Any?
+        var resultIsUnbridgeable = false
+        do {
+            rawResult = try await webView.evaluateJavaScript(userCode, in: nil, contentWorld: contentWorld)
+        } catch {
+            guard !Task.isCancelled else { return }
+            if Self.isUnsupportedResultError(error) {
+                rawResult = nil
+                resultIsUnbridgeable = true
+            } else {
+                let console = try? await readConsoleSnapshot(in: webView)
+                finish(.failure(Self.scriptError(from: error, console: console)))
+                return
             }
         }
+
+        do {
+            let snapshot = try await readConsoleSnapshot(in: webView)
+            guard !Task.isCancelled else { return }
+            finish(.success(JavaScriptRuntime.executionResult(
+                rawResult: rawResult,
+                console: snapshot,
+                resultIsUnbridgeable: resultIsUnbridgeable
+            )))
+        } catch {
+            guard !Task.isCancelled else { return }
+            finish(.failure(error))
+        }
+    }
+
+    private func readConsoleSnapshot(in webView: WKWebView) async throws -> JavaScriptConsoleSnapshot {
+        guard let value = try await webView.evaluateJavaScript(Self.consoleSnapshotScript, in: nil, contentWorld: contentWorld) as? String,
+              let data = value.data(using: .utf8) else {
+            throw ChatToolError.failed("The JavaScript console output could not be decoded.")
+        }
+        return try JSONDecoder().decode(JavaScriptConsoleSnapshot.self, from: data)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         finish(.failure(ChatToolError.failed(error.localizedDescription)))
     }
 
-    func webView(
-        _ webView: WKWebView,
-        didFailProvisionalNavigation navigation: WKNavigation!,
-        withError error: Error
-    ) {
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         finish(.failure(ChatToolError.failed(error.localizedDescription)))
     }
 
@@ -433,6 +370,8 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
         self.continuation = nil
         timeoutTask?.cancel()
         timeoutTask = nil
+        evaluationTask?.cancel()
+        evaluationTask = nil
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView = nil
@@ -445,10 +384,7 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
             && nsError.code == WKError.javaScriptResultTypeIsUnsupported.rawValue
     }
 
-    private static func scriptError(
-        from error: Error,
-        console: JavaScriptConsoleSnapshot?
-    ) -> ChatToolError {
+    private static func scriptError(from error: Error, console: JavaScriptConsoleSnapshot?) -> ChatToolError {
         let nsError = error as NSError
         guard nsError.domain == WKError.errorDomain,
               nsError.code == WKError.javaScriptExceptionOccurred.rawValue else {
@@ -488,9 +424,7 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
     </html>
     """
 
-    private static let consoleSnapshotScript = """
-    this.__mallowJavaScriptConsoleSnapshot__()
-    """
+    private static let consoleSnapshotScript = "this.__mallowJavaScriptConsoleSnapshot__()"
 
     private static func setupScript(inputJSON: String) throws -> String {
         let encodedInputData = try JSONEncoder().encode(inputJSON)
@@ -562,24 +496,14 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
       warn: (...values) => __mallowWriteConsole("warn", values),
       error: (...values) => __mallowWriteConsole("error", values)
     });
-    Object.defineProperty(this, "console", {
-      value: __mallowConsole,
-      writable: false,
-      configurable: false
-    });
-    Object.defineProperty(this, "print", {
-      value: (...values) => __mallowWriteConsole("log", values),
-      writable: false,
-      configurable: false
-    });
-    Object.defineProperty(this, "__mallowJavaScriptConsoleSnapshot__", {
-      value: () => __mallowNativeJSONStringify({
-        output: __mallowConsoleLines.join("\n"),
-        truncated: __mallowConsoleTruncated
-      }),
-      writable: false,
-      configurable: false
-    });
+    const __mallowDefineLocked = (name, value) =>
+      Object.defineProperty(this, name, { value, writable: false, configurable: false });
+    __mallowDefineLocked("console", __mallowConsole);
+    __mallowDefineLocked("print", (...values) => __mallowWriteConsole("log", values));
+    __mallowDefineLocked("__mallowJavaScriptConsoleSnapshot__", () => __mallowNativeJSONStringify({
+      output: __mallowConsoleLines.join("\n"),
+      truncated: __mallowConsoleTruncated
+    }));
     const numbers = (values, name) => {
       if (!Array.isArray(values) || values.some(value => typeof value !== "number" || !Number.isFinite(value))) {
         throw new TypeError(`${name} requires an array of finite numbers.`);
@@ -641,32 +565,13 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
       const scale = 10 ** digits;
       return finite(Math.round(value * scale) / scale, "round");
     };
-    const abs = Math.abs;
-    const sqrt = Math.sqrt;
-    const floor = Math.floor;
-    const ceil = Math.ceil;
-    const sin = Math.sin;
-    const cos = Math.cos;
-    const tan = Math.tan;
-    const asin = Math.asin;
-    const acos = Math.acos;
-    const atan = Math.atan;
-    const log = Math.log;
-    const log10 = Math.log10;
-    const exp = Math.exp;
-    const pow = Math.pow;
-    const min = Math.min;
-    const max = Math.max;
-    const pi = Math.PI;
-    const e = Math.E;
 
-    const functionPrototypes = [
+    for (const prototype of [
       Function.prototype,
       Object.getPrototypeOf(async function () {}),
       Object.getPrototypeOf(function* () {}),
       Object.getPrototypeOf(async function* () {})
-    ];
-    for (const prototype of functionPrototypes) {
+    ]) {
       try {
         Object.defineProperty(prototype, "constructor", { value: undefined, writable: false, configurable: false });
       } catch (_) {}
@@ -679,17 +584,17 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
       "top", "parent", "frames", "document", "location", "navigator"
     ];
     for (const name of unavailableGlobals) {
-      try {
-        Object.defineProperty(this, name, { value: undefined, writable: false, configurable: false });
-      } catch (_) {}
+      try { __mallowDefineLocked(name, undefined); } catch (_) {}
     }
     const publicBindings = {
       input, sum, product, mean, median, stdev, percentile, range, round,
-      abs, sqrt, floor, ceil, sin, cos, tan, asin, acos, atan, log, log10,
-      exp, pow, min, max, pi, e
+      pi: Math.PI, e: Math.E
     };
+    for (const name of ["abs", "sqrt", "floor", "ceil", "sin", "cos", "tan", "asin", "acos", "atan", "log", "log10", "exp", "pow", "min", "max"]) {
+      publicBindings[name] = Math[name];
+    }
     for (const [name, value] of Object.entries(publicBindings)) {
-      Object.defineProperty(this, name, { value, writable: false, configurable: false });
+      __mallowDefineLocked(name, value);
     }
     }
     true;
@@ -699,5 +604,5 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
 #endif
 
 private func invalidScript(_ message: String) -> ChatToolError {
-    ChatToolError.invalidArguments(message)
+    .invalidArguments(message)
 }

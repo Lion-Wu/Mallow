@@ -18,23 +18,27 @@ enum ChatStreamingConfigurationUpdate: Equatable {
 }
 
 @MainActor
+struct ChatStreamingHandlers {
+    var onDelta: (String) -> Void = { _ in }
+    var onSegment: (AssistantStreamSegment) -> Void = { _ in }
+    var onOpenAIResponsesConversationItems: ([JSONValue]) -> Void = { _ in }
+    var onError: (Error) -> Void = { _ in }
+    var onResponseMetadata: (ChatResponseMetadata) -> Void = { _ in }
+    var onToolActivity: (ChatToolActivity) -> Void = { _ in }
+    var onLongWaitNotice: (ChatStreamLongWaitNotice?) -> Void = { _ in }
+    var onStreamFinished: () -> Void = {}
+}
+
+@MainActor
 final class ChatStreamingSessionCoordinator {
-    typealias ServiceFactory = (ChatServiceConfiguring) -> ChatStreamingService
+    typealias ServiceFactory = (ChatServiceConfiguration) -> ChatStreamingService
 
     private var service: ChatStreamingService?
     private var serviceGeneration: UInt64 = 0
     private let serviceFactory: ServiceFactory
     private(set) var configuration: ChatServiceConfiguration
     private var deferredConfiguration: ChatServiceConfiguration?
-
-    private var onDelta: ((String) -> Void)?
-    private var onSegment: ((AssistantStreamSegment) -> Void)?
-    private var onOpenAIResponsesConversationItems: (([JSONValue]) -> Void)?
-    private var onError: ((Error) -> Void)?
-    private var onResponseMetadata: ((ChatResponseMetadata) -> Void)?
-    private var onToolActivity: ((ChatToolActivity) -> Void)?
-    private var onLongWaitNotice: ((ChatStreamLongWaitNotice?) -> Void)?
-    private var onStreamFinished: (() -> Void)?
+    private var handlers = ChatStreamingHandlers()
 
     init(
         configuration: ChatServiceConfiguration,
@@ -46,24 +50,8 @@ final class ChatStreamingSessionCoordinator {
         self.service = service
     }
 
-    func bindHandlers(
-        onDelta: @escaping (String) -> Void,
-        onSegment: @escaping (AssistantStreamSegment) -> Void,
-        onOpenAIResponsesConversationItems: @escaping ([JSONValue]) -> Void,
-        onError: @escaping (Error) -> Void,
-        onResponseMetadata: @escaping (ChatResponseMetadata) -> Void,
-        onToolActivity: @escaping (ChatToolActivity) -> Void,
-        onLongWaitNotice: @escaping (ChatStreamLongWaitNotice?) -> Void = { _ in },
-        onStreamFinished: @escaping () -> Void
-    ) {
-        self.onDelta = onDelta
-        self.onSegment = onSegment
-        self.onOpenAIResponsesConversationItems = onOpenAIResponsesConversationItems
-        self.onError = onError
-        self.onResponseMetadata = onResponseMetadata
-        self.onToolActivity = onToolActivity
-        self.onLongWaitNotice = onLongWaitNotice
-        self.onStreamFinished = onStreamFinished
+    func bindHandlers(_ handlers: ChatStreamingHandlers) {
+        self.handlers = handlers
         if let service {
             bind(service)
         }
@@ -88,8 +76,7 @@ final class ChatStreamingSessionCoordinator {
     }
 
     func applyDeferredConfigurationIfIdle(isActiveTextRequest: Bool) -> ChatStreamingConfigurationUpdate {
-        guard !isActiveTextRequest else { return .unchanged }
-        guard let deferred = deferredConfiguration else { return .unchanged }
+        guard !isActiveTextRequest, let deferred = deferredConfiguration else { return .unchanged }
         guard deferred != configuration else {
             deferredConfiguration = nil
             return .unchanged
@@ -154,37 +141,13 @@ final class ChatStreamingSessionCoordinator {
     private func bind(_ service: ChatStreamingService) {
         serviceGeneration &+= 1
         let generation = serviceGeneration
-        service.onDelta = { [weak self] piece in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onDelta?(piece)
-        }
-        service.onSegment = { [weak self] segment in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onSegment?(segment)
-        }
-        service.onOpenAIResponsesConversationItems = { [weak self] items in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onOpenAIResponsesConversationItems?(items)
-        }
-        service.onError = { [weak self] error in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onError?(error)
-        }
-        service.onResponseMetadata = { [weak self] metadata in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onResponseMetadata?(metadata)
-        }
-        service.onToolActivity = { [weak self] activity in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onToolActivity?(activity)
-        }
-        service.onLongWaitNotice = { [weak self] notice in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onLongWaitNotice?(notice)
-        }
-        service.onStreamFinished = { [weak self] in
-            guard self?.serviceGeneration == generation else { return }
-            self?.onStreamFinished?()
-        }
+        service.onDelta = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onDelta($0) }
+        service.onSegment = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onSegment($0) }
+        service.onOpenAIResponsesConversationItems = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onOpenAIResponsesConversationItems($0) }
+        service.onError = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onError($0) }
+        service.onResponseMetadata = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onResponseMetadata($0) }
+        service.onToolActivity = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onToolActivity($0) }
+        service.onLongWaitNotice = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onLongWaitNotice($0) }
+        service.onStreamFinished = { [weak self] in guard self?.serviceGeneration == generation else { return }; self?.handlers.onStreamFinished() }
     }
 }

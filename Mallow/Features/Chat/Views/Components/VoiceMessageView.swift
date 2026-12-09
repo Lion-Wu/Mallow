@@ -24,75 +24,29 @@ struct VoiceMessageView: View {
     @State private var isShowingCopyFeedback = false
     @State private var copyFeedbackToken = 0
 
-    let isStreamingAssistant: Bool
+    var isStreamingAssistant: Bool = false
     let showActionButtons: Bool
     let developerModeEnabled: Bool
-    let maxBubbleWidth: CGFloat?
+    var maxBubbleWidth: CGFloat? = nil
     let contentFingerprint: ContentFingerprint
-    let inlineErrorMessage: ChatMessage?
-    let inlineLoading: Bool
-    let inlineRetryAttempt: Int?
-    let inlineRetryLastError: String?
-    let inlineLongWaitNotice: ChatStreamLongWaitNotice?
-    let toolActivities: [ChatToolActivity]
-    let toolActivityPlacements: [ChatToolActivityPlacement]
-    let searchHighlightQuery: String?
+    var inlineErrorMessage: ChatMessage? = nil
+    var inlineLoading: Bool = false
+    var inlineRetryAttempt: Int? = nil
+    var inlineRetryLastError: String? = nil
+    var inlineLongWaitNotice: ChatStreamLongWaitNotice? = nil
+    var toolActivities: [ChatToolActivity] = []
+    var toolActivityPlacements: [ChatToolActivityPlacement] = []
+    var searchHighlightQuery: String? = nil
     let onSelectText: (String) -> Void
     let onRegenerate: (ChatMessage) -> Void
     let onEditUserMessage: (ChatMessage) -> Void
     let onSwitchVersion: (ChatMessage) -> Void
     let onRetry: (ChatMessage) -> Void
-    let onLongWaitRetry: () -> Void
-    let onAuthorizeTool: (String, Bool) -> Void
+    var onLongWaitRetry: () -> Void = {}
+    var onAuthorizeTool: (String, Bool) -> Void = { _, _ in }
 
     private let thinkPreviewLines: Int = 6
     private let thinkFontSize: CGFloat = 14
-
-    init(
-        message: ChatMessage,
-        isStreamingAssistant: Bool = false,
-        showActionButtons: Bool,
-        developerModeEnabled: Bool,
-        maxBubbleWidth: CGFloat? = nil,
-        contentFingerprint: ContentFingerprint,
-        inlineErrorMessage: ChatMessage? = nil,
-        inlineLoading: Bool = false,
-        inlineRetryAttempt: Int? = nil,
-        inlineRetryLastError: String? = nil,
-        inlineLongWaitNotice: ChatStreamLongWaitNotice? = nil,
-        toolActivities: [ChatToolActivity] = [],
-        toolActivityPlacements: [ChatToolActivityPlacement] = [],
-        searchHighlightQuery: String? = nil,
-        onSelectText: @escaping (String) -> Void,
-        onRegenerate: @escaping (ChatMessage) -> Void,
-        onEditUserMessage: @escaping (ChatMessage) -> Void,
-        onSwitchVersion: @escaping (ChatMessage) -> Void,
-        onRetry: @escaping (ChatMessage) -> Void,
-        onLongWaitRetry: @escaping () -> Void = {},
-        onAuthorizeTool: @escaping (String, Bool) -> Void = { _, _ in }
-    ) {
-        self.message = message
-        self.isStreamingAssistant = isStreamingAssistant
-        self.showActionButtons = showActionButtons
-        self.developerModeEnabled = developerModeEnabled
-        self.maxBubbleWidth = maxBubbleWidth
-        self.contentFingerprint = contentFingerprint
-        self.inlineErrorMessage = inlineErrorMessage
-        self.inlineLoading = inlineLoading
-        self.inlineRetryAttempt = inlineRetryAttempt
-        self.inlineRetryLastError = inlineRetryLastError
-        self.inlineLongWaitNotice = inlineLongWaitNotice
-        self.toolActivities = toolActivities
-        self.toolActivityPlacements = toolActivityPlacements
-        self.searchHighlightQuery = searchHighlightQuery
-        self.onSelectText = onSelectText
-        self.onRegenerate = onRegenerate
-        self.onEditUserMessage = onEditUserMessage
-        self.onSwitchVersion = onSwitchVersion
-        self.onRetry = onRetry
-        self.onLongWaitRetry = onLongWaitRetry
-        self.onAuthorizeTool = onAuthorizeTool
-    }
 
     @ViewBuilder
     var body: some View {
@@ -187,10 +141,9 @@ struct VoiceMessageView: View {
                 isUser: message.isUser,
                 message: message,
                 developerModeEnabled: developerModeEnabled,
-                toolActivities: toolActivities,
-                toolActivityPlacements: toolActivityPlacements,
                 onSelectText: onSelectText,
                 onEditUserMessage: onEditUserMessage,
+                onShowDetails: { isShowingMessageDetails = true },
                 copyToClipboard: copyToClipboard
             ))
             .task(id: copyFeedbackToken) {
@@ -266,39 +219,15 @@ struct VoiceMessageView: View {
         message.content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    @ViewBuilder
     private var inlineStatusBubble: some View {
-        if let inlineRetryAttempt {
-            HStack {
-                AssistantRetryingBubbleContent(
-                    attempt: inlineRetryAttempt,
-                    lastError: inlineRetryLastError
-                )
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .transition(ChatScrollContentMotion.transition)
-        } else if let inlineLongWaitNotice {
-            HStack {
-                AssistantLongWaitBubbleContent(
-                    notice: inlineLongWaitNotice,
-                    onRetry: onLongWaitRetry
-                )
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .transition(ChatScrollContentMotion.transition)
-        }
-        ChatAnimatedStatus(isPresented: inlineLoading && inlineRetryAttempt == nil && inlineLongWaitNotice == nil) {
-            HStack {
-                AssistantLoadingBubbleContent()
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
+        ChatTransientStatusView(
+            retryAttempt: inlineRetryAttempt,
+            retryLastError: inlineRetryLastError,
+            longWaitNotice: inlineLongWaitNotice,
+            isLoading: inlineLoading,
+            maxBubbleWidth: maxBubbleWidth,
+            onLongWaitRetry: onLongWaitRetry
+        )
     }
 
     private var inlineStatusAnimationKey: String {
@@ -387,9 +316,7 @@ struct VoiceMessageView: View {
         hasBranchControls: Bool
     ) -> some View {
         let alignment: Alignment = isUserMessage ? .trailing : .leading
-        let maxWidth = isUserMessage
-            ? contentMaxWidthForUser(availableWidth: maxBubbleWidth)
-            : contentMaxWidthForAssistant(availableWidth: maxBubbleWidth)
+        let maxWidth = contentMaxWidthForAssistant(availableWidth: maxBubbleWidth)
         if showActionControls || hasBranchControls {
             HStack(spacing: 10) {
                 if showActionControls {

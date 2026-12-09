@@ -53,13 +53,7 @@ enum KeychainStore {
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
 
-        if status == errSecItemNotFound {
-            return nil
-        }
-        guard status == errSecSuccess else {
-            return nil
-        }
-        guard let data = result as? Data else {
+        guard status == errSecSuccess, let data = result as? Data else {
             return nil
         }
         return String(data: data, encoding: .utf8)

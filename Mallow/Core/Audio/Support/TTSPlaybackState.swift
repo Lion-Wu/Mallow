@@ -110,6 +110,14 @@ struct TTSPlaybackState: Equatable, Sendable {
     }
 
     func findSegmentIndex(for time: TimeInterval) -> Int {
+        Self.findSegmentIndex(for: time, in: chunkDurations)
+    }
+
+    func startTime(forSegment index: Int) -> TimeInterval {
+        Self.startTime(forSegment: index, in: chunkDurations)
+    }
+
+    static func findSegmentIndex(for time: TimeInterval, in chunkDurations: [TimeInterval]) -> Int {
         if chunkDurations.isEmpty { return 0 }
         var cumulative: TimeInterval = 0
         for index in 0..<chunkDurations.count {
@@ -124,7 +132,7 @@ struct TTSPlaybackState: Equatable, Sendable {
         return max(0, chunkDurations.count - 1)
     }
 
-    func startTime(forSegment index: Int) -> TimeInterval {
+    static func startTime(forSegment index: Int, in chunkDurations: [TimeInterval]) -> TimeInterval {
         guard index > 0, index <= chunkDurations.count else { return 0 }
         var sum: TimeInterval = 0
         for chunkIndex in 0..<index {

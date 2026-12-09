@@ -13,9 +13,6 @@ struct OpenAICompatibleStreamEventState: Equatable {
     var isInsideLegacyThinkTag = false
     var shouldTrimNextLegacyThinkLeadingNewline = false
     var legacyThinkTagBuffer = ""
-    var lastProcessedSSESequenceNumber: Int?
-    var reasoningDeltaItemIDs = Set<String>()
-    var outputTextDeltaItemIDs = Set<String>()
 }
 
 enum OpenAICompatibleStreamAction: Equatable {
@@ -34,16 +31,13 @@ struct OpenAICompatibleStreamReduction: Equatable {
 }
 
 struct OpenAICompatibleStreamEventReducer {
-    private let metadataExtractor: ChatResponseMetadataExtracting
-    private let textExtractor: ChatResponseTextExtracting
-    private let payloadExtractor: ChatStreamPayloadExtracting
+    private let textExtractor: ChatResponseTextExtractor
+    private let payloadExtractor: ChatStreamPayloadExtractor
 
     init(
-        metadataExtractor: ChatResponseMetadataExtracting = ChatResponseMetadataExtractor(),
-        textExtractor: ChatResponseTextExtracting = ChatResponseTextExtractor(),
-        payloadExtractor: ChatStreamPayloadExtracting = ChatStreamPayloadExtractor()
+        textExtractor: ChatResponseTextExtractor = ChatResponseTextExtractor(),
+        payloadExtractor: ChatStreamPayloadExtractor = ChatStreamPayloadExtractor()
     ) {
-        self.metadataExtractor = metadataExtractor
         self.textExtractor = textExtractor
         self.payloadExtractor = payloadExtractor
     }
@@ -56,17 +50,17 @@ struct OpenAICompatibleStreamEventReducer {
         let dictionary = (try? JSONSerialization.jsonObject(with: jsonData, options: [])) as? [String: Any]
         if let dictionary,
            let streamError = payloadExtractor.sseStreamErrorMessage(from: dictionary) {
-            let action: OpenAICompatibleStreamAction
-            if let statusCode = ChatStreamErrorRetryClassifier.statusCode(from: dictionary) {
-                action = .retryableFailure(streamError, statusCode: statusCode)
+            let action: OpenAICompatibleStreamAction = if let statusCode = ChatStreamErrorRetryClassifier.statusCode(from: dictionary) {
+                .retryableFailure(streamError, statusCode: statusCode)
             } else {
-                action = .fail(streamError)
+                .fail(streamError)
             }
             return OpenAICompatibleStreamReduction(handled: true, actions: [action])
         }
 
+        let hasUsageOrTimings = dictionary?["usage"] != nil || dictionary?["timings"] != nil
         if let decoded = try? JSONDecoder().decode(ChatCompletionChunk.self, from: jsonData),
-           decoded.choices != nil || decoded.usage != nil || decoded.id != nil || decoded.timings != nil {
+           decoded.choices != nil || decoded.id != nil || hasUsageOrTimings {
             return reduce(decodedChunk: decoded, state: &state)
         }
 
@@ -74,16 +68,8 @@ struct OpenAICompatibleStreamEventReducer {
             return OpenAICompatibleStreamReduction(handled: false)
         }
 
-        if let sequenceNumber = payloadExtractor.sseSequenceNumber(from: dictionary) {
-            if let lastProcessed = state.lastProcessedSSESequenceNumber,
-               sequenceNumber <= lastProcessed {
-                return OpenAICompatibleStreamReduction(handled: true)
-            }
-            state.lastProcessedSSESequenceNumber = sequenceNumber
-        }
-
         var actions: [OpenAICompatibleStreamAction] = []
-        let metadata = metadataExtractor.extractResponseMetadata(from: dictionary, style: .openAIResponses)
+        let metadata = ChatResponseMetadata.extract(from: dictionary, style: .openAIChatCompletions)
         if metadata.hasAnyValue {
             actions.append(.metadata(metadata))
         }
@@ -91,121 +77,7 @@ struct OpenAICompatibleStreamEventReducer {
         let rawType = (dictionary["type"] as? String) ?? fallbackType ?? ""
         let eventType = rawType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        if eventType.isEmpty {
-            if let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary), !chunk.isEmpty {
-                appendOutputTextDelta(chunk, to: &actions, state: &state)
-                return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-            }
-            return OpenAICompatibleStreamReduction(handled: metadata.hasAnyValue, actions: actions)
-        }
-
-        switch eventType {
-        case "response.created", "response.in_progress":
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.output_item.added":
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.content_part.added":
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.reasoning.delta", "response.reasoning_text.delta":
-            if let itemID = payloadExtractor.sseItemID(from: dictionary) {
-                state.reasoningDeltaItemIDs.insert(itemID)
-            }
-            if let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary), !chunk.isEmpty {
-                appendSegment(.reasoning(id: payloadExtractor.sseItemID(from: dictionary), text: chunk), marksPrimaryOutput: false, to: &actions, state: &state)
-            }
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.reasoning.done", "response.reasoning_text.done":
-            let itemID = payloadExtractor.sseItemID(from: dictionary)
-            let sawReasoningDeltaForItem: Bool
-            if let itemID {
-                sawReasoningDeltaForItem = state.reasoningDeltaItemIDs.contains(itemID)
-            } else {
-                sawReasoningDeltaForItem = !state.reasoningDeltaItemIDs.isEmpty
-            }
-            if !sawReasoningDeltaForItem,
-               let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary),
-               !chunk.isEmpty {
-                appendSegment(.reasoning(id: itemID, text: chunk), marksPrimaryOutput: false, to: &actions, state: &state)
-            }
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.output_text.delta", "response.content_part.delta", "response.delta", "message.delta":
-            if let itemID = payloadExtractor.sseItemID(from: dictionary) {
-                state.outputTextDeltaItemIDs.insert(itemID)
-            }
-            if let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary), !chunk.isEmpty {
-                appendOutputTextDelta(chunk, to: &actions, state: &state)
-            }
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.function_call_arguments.delta", "response.function_call_arguments.done":
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.output_text.done", "response.content_part.done":
-            if eventType == "response.content_part.done",
-               let partType = payloadExtractor.ssePartType(from: dictionary),
-               partType.contains("reasoning") {
-                appendCompletedReasoningIfNeeded(from: dictionary, actions: &actions, state: &state)
-                return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-            }
-            let itemID = payloadExtractor.sseItemID(from: dictionary)
-            let sawOutputDeltaForItem: Bool
-            if let itemID {
-                sawOutputDeltaForItem = state.outputTextDeltaItemIDs.contains(itemID)
-            } else {
-                sawOutputDeltaForItem = false
-            }
-            if !sawOutputDeltaForItem,
-               !state.sawAnyPrimaryAssistantToken,
-               let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary),
-               !chunk.isEmpty {
-                appendOutputTextDelta(chunk, to: &actions, state: &state)
-            }
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.output_item.done":
-            if let itemType = payloadExtractor.sseItemType(from: dictionary),
-               itemType.contains("reasoning") {
-                appendCompletedReasoningIfNeeded(from: dictionary, actions: &actions, state: &state)
-                return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-            }
-            if let itemType = payloadExtractor.sseItemType(from: dictionary),
-               itemType.contains("tool") || itemType == "function_call" {
-                return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-            }
-            if !state.sawAnyPrimaryAssistantToken {
-                if let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary),
-                   !chunk.isEmpty {
-                    appendOutputTextDelta(chunk, to: &actions, state: &state)
-                } else if let recovered = textExtractor.extractOpenAIAssistantText(from: dictionary),
-                          !recovered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    appendOutputTextDelta(recovered, to: &actions, state: &state)
-                }
-            }
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.completed", "response.done":
-            flushLegacyThinkTagBufferIfNeeded(actions: &actions, state: &state)
-            if !state.sawAnyPrimaryAssistantToken {
-                if let response = dictionary["response"] as? [String: Any],
-                   let recovered = textExtractor.extractOpenAIAssistantText(from: response),
-                   !recovered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    appendOutputTextDelta(recovered, to: &actions, state: &state)
-                } else if let recovered = textExtractor.extractOpenAIAssistantText(from: dictionary),
-                          !recovered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    appendOutputTextDelta(recovered, to: &actions, state: &state)
-                }
-            }
-            if state.sawAnyPrimaryAssistantToken || state.sawAnyAssistantToken {
-                actions.append(.finish)
-            }
-            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        case "response.failed", "error":
+        if eventType == "error" {
             let message = payloadExtractor.openAICompatibleStreamErrorMessage(from: dictionary) ?? NSLocalizedString(
                 "PROVIDER_OPENAI_ERROR", value: "OpenAI API error",
                 comment: "Fallback error shown when OpenAI-compatible stream returns an error event without a message"
@@ -216,24 +88,25 @@ struct OpenAICompatibleStreamEventReducer {
                 actions.append(.fail(message))
             }
             return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-
-        default:
-            if let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary), !chunk.isEmpty {
-                if eventType.contains("reasoning") {
-                    appendSegment(.reasoning(id: payloadExtractor.sseItemID(from: dictionary), text: chunk), marksPrimaryOutput: false, to: &actions, state: &state)
-                } else {
-                    appendOutputTextDelta(chunk, to: &actions, state: &state)
-                }
-                return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-            }
-            if !state.sawAnyPrimaryAssistantToken,
-               let recovered = textExtractor.extractOpenAIAssistantText(from: dictionary),
-               !recovered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                appendOutputTextDelta(recovered, to: &actions, state: &state)
-                return OpenAICompatibleStreamReduction(handled: true, actions: actions)
-            }
-            return OpenAICompatibleStreamReduction(handled: metadata.hasAnyValue, actions: actions)
         }
+
+        if let chunk = payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary), !chunk.isEmpty {
+            if eventType.contains("reasoning") {
+                appendSegment(.reasoning(id: payloadExtractor.sseItemID(from: dictionary), text: chunk), marksPrimaryOutput: false, to: &actions, state: &state)
+            } else {
+                appendOutputTextDelta(chunk, to: &actions, state: &state)
+            }
+            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
+        }
+
+        if !state.sawAnyPrimaryAssistantToken,
+           let recovered = textExtractor.extractOpenAIAssistantText(from: dictionary),
+           !recovered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            appendOutputTextDelta(recovered, to: &actions, state: &state)
+            return OpenAICompatibleStreamReduction(handled: true, actions: actions)
+        }
+
+        return OpenAICompatibleStreamReduction(handled: metadata.hasAnyValue, actions: actions)
     }
 
     func reduceRecoveredOutputText(
@@ -257,62 +130,6 @@ struct OpenAICompatibleStreamEventReducer {
         return actions
     }
 
-    private func appendCompletedReasoningIfNeeded(
-        from dictionary: [String: Any],
-        actions: inout [OpenAICompatibleStreamAction],
-        state: inout OpenAICompatibleStreamEventState
-    ) {
-        let itemID = payloadExtractor.sseItemID(from: dictionary)
-        if let itemID, state.reasoningDeltaItemIDs.contains(itemID) {
-            return
-        }
-        if itemID == nil, !state.reasoningDeltaItemIDs.isEmpty {
-            return
-        }
-        guard let text = completedReasoningText(from: dictionary),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        appendSegment(.reasoning(id: itemID, text: text), marksPrimaryOutput: false, to: &actions, state: &state)
-        if let itemID {
-            state.reasoningDeltaItemIDs.insert(itemID)
-        }
-    }
-
-    private func completedReasoningText(from dictionary: [String: Any]) -> String? {
-        if let part = dictionary["part"] as? [String: Any],
-           let text = reasoningText(from: part) {
-            return text
-        }
-        if let item = dictionary["item"] as? [String: Any] {
-            if let content = item["content"] as? [[String: Any]],
-               let text = reasoningText(from: content) {
-                return text
-            }
-            if let summary = item["summary"] as? [[String: Any]],
-               let text = reasoningText(from: summary) {
-                return text
-            }
-        }
-        return nil
-    }
-
-    private func reasoningText(from part: [String: Any]) -> String? {
-        let partType = ((part["type"] as? String) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        guard partType == "reasoning_text" || partType == "summary_text" else {
-            return nil
-        }
-        let text = (part["text"] as? String) ?? (part["content"] as? String) ?? ""
-        return text.isEmpty ? nil : text
-    }
-
-    private func reasoningText(from parts: [[String: Any]]) -> String? {
-        let text = parts.compactMap(reasoningText(from:)).joined()
-        return text.isEmpty ? nil : text
-    }
-
     private func reduce(
         decodedChunk chunk: ChatCompletionChunk,
         state: inout OpenAICompatibleStreamEventState
@@ -322,19 +139,6 @@ struct OpenAICompatibleStreamEventReducer {
         if let responseID = chunk.id,
            !responseID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             metadata.providerResponseID = responseID
-        }
-        if let usage = chunk.usage {
-            metadata.outputTokenCount = usage.completion_tokens
-            metadata.reasoningOutputTokenCount = usage.completion_tokens_details?.reasoning_tokens
-        }
-        if let timings = chunk.timings {
-            if metadata.outputTokenCount == nil, let predictedN = timings.predicted_n {
-                metadata.outputTokenCount = predictedN
-            }
-            if metadata.tokensPerSecond == nil, let predictedPerSecond = timings.predicted_per_second {
-                metadata.tokensPerSecond = predictedPerSecond
-            }
-            metadata.timeToFirstTokenSeconds = timings.time_to_first_token_seconds
         }
 
         for choice in chunk.choices ?? [] {
@@ -346,7 +150,6 @@ struct OpenAICompatibleStreamEventReducer {
             guard let delta = choice.delta else { continue }
 
             let deltaText = delta.content ?? ""
-
             var reasoningText = delta.reasoning?.text ?? ""
             if reasoningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 reasoningText = delta.reasoning_content ?? ""
@@ -354,7 +157,6 @@ struct OpenAICompatibleStreamEventReducer {
             if !reasoningText.isEmpty {
                 appendSegment(.reasoning(id: nil, text: reasoningText), marksPrimaryOutput: false, to: &actions, state: &state)
             }
-
             if !deltaText.isEmpty {
                 appendOutputTextDelta(deltaText, to: &actions, state: &state)
             }
@@ -498,12 +300,8 @@ struct OpenAICompatibleStreamEventReducer {
 
 private extension String {
     func removingOneLeadingNewline() -> String {
-        if hasPrefix("\r\n") {
-            return String(dropFirst(2))
-        }
-        if hasPrefix("\n") || hasPrefix("\r") {
-            return String(dropFirst())
-        }
+        if hasPrefix("\r\n") { return String(dropFirst(2)) }
+        if hasPrefix("\n") || hasPrefix("\r") { return String(dropFirst()) }
         return self
     }
 }

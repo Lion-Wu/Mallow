@@ -6,20 +6,9 @@
 //
 
 import SwiftUI
-
-struct SettingsAdvancedAPISectionHeader: View {
-    let title: LocalizedStringKey
-
-    var body: some View {
-        #if os(macOS)
-        Text(title)
-            .font(.headline)
-            .textCase(.none)
-        #else
-        Text(title)
-        #endif
-    }
-}
+#if !os(macOS)
+import UIKit
+#endif
 
 struct SettingsAdvancedAPIMetadataRow: View {
     let title: LocalizedStringResource
@@ -65,31 +54,11 @@ struct SettingsAdvancedAPIBooleanToggleField: View {
 struct SettingsAdvancedAPIIntegerField: View {
     let title: LocalizedStringKey
     @Binding var value: Int
-    @State private var draftValue: Int
-    @FocusState private var isFieldFocused: Bool
-
-    init(title: LocalizedStringKey, value: Binding<Int>) {
-        self.title = title
-        _value = value
-        _draftValue = State(initialValue: value.wrappedValue)
-    }
 
     var body: some View {
         #if os(macOS)
         SettingsAdvancedAPILabeledContent(title) {
-            TextField("", value: $draftValue, format: .number)
-                .multilineTextAlignment(.leading)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 180)
-                .focused($isFieldFocused)
-                .onSubmit(commitDraft)
-                .onChange(of: isFieldFocused) { _, isFocused in
-                    if !isFocused { commitDraft() }
-                }
-                .onChange(of: value) { _, newValue in
-                    synchronizeDraft(with: newValue)
-                }
-                .onDisappear(perform: commitDraft)
+            SettingsDraftNumberInput(value: $value, format: .number)
         }
         #else
         VStack(alignment: .leading, spacing: 6) {
@@ -97,31 +66,10 @@ struct SettingsAdvancedAPIIntegerField: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("", value: $draftValue, format: .number)
-                .multilineTextAlignment(.leading)
-                .keyboardType(.numberPad)
-                .focused($isFieldFocused)
-                .onSubmit(commitDraft)
-                .onChange(of: isFieldFocused) { _, isFocused in
-                    if !isFocused { commitDraft() }
-                }
-                .onChange(of: value) { _, newValue in
-                    synchronizeDraft(with: newValue)
-                }
-                .onDisappear(perform: commitDraft)
+            SettingsDraftNumberInput(value: $value, format: .number, keyboardType: .numberPad)
         }
         .padding(.vertical, 4)
         #endif
-    }
-
-    private func commitDraft() {
-        guard draftValue != value else { return }
-        value = draftValue
-    }
-
-    private func synchronizeDraft(with newValue: Int) {
-        guard draftValue != newValue else { return }
-        draftValue = newValue
     }
 }
 
@@ -129,71 +77,15 @@ struct SettingsAdvancedAPIIntegerToggleField: View {
     let title: LocalizedStringKey
     @Binding var enabled: Bool
     @Binding var value: Int
-    @State private var draftValue: Int
-    @FocusState private var isFieldFocused: Bool
-
-    init(title: LocalizedStringKey, enabled: Binding<Bool>, value: Binding<Int>) {
-        self.title = title
-        _enabled = enabled
-        _value = value
-        _draftValue = State(initialValue: value.wrappedValue)
-    }
 
     var body: some View {
-        #if os(macOS)
-        SettingsAdvancedAPILabeledContent(title) {
-            HStack(spacing: 10) {
-                Toggle("", isOn: $enabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-
-                if enabled {
-                    TextField("", value: $draftValue, format: .number)
-                        .multilineTextAlignment(.leading)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 180)
-                        .focused($isFieldFocused)
-                        .onSubmit(commitDraft)
-                        .onChange(of: isFieldFocused) { _, isFocused in
-                            if !isFocused { commitDraft() }
-                        }
-                        .onChange(of: value) { _, newValue in
-                            synchronizeDraft(with: newValue)
-                        }
-                        .onDisappear(perform: commitDraft)
-                }
-            }
+        SettingsAdvancedAPIToggleRow(title: title, isOn: $enabled) {
+            #if os(macOS)
+            SettingsDraftNumberInput(value: $value, format: .number)
+            #else
+            SettingsDraftNumberInput(value: $value, format: .number, keyboardType: .numberPad)
+            #endif
         }
-        #else
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle(title, isOn: $enabled)
-            if enabled {
-                TextField("", value: $draftValue, format: .number)
-                    .multilineTextAlignment(.leading)
-                    .keyboardType(.numberPad)
-                    .focused($isFieldFocused)
-                    .onSubmit(commitDraft)
-                    .onChange(of: isFieldFocused) { _, isFocused in
-                        if !isFocused { commitDraft() }
-                    }
-                    .onChange(of: value) { _, newValue in
-                        synchronizeDraft(with: newValue)
-                    }
-                    .onDisappear(perform: commitDraft)
-            }
-        }
-        .padding(.vertical, 4)
-        #endif
-    }
-
-    private func commitDraft() {
-        guard draftValue != value else { return }
-        value = draftValue
-    }
-
-    private func synchronizeDraft(with newValue: Int) {
-        guard draftValue != newValue else { return }
-        draftValue = newValue
     }
 }
 
@@ -201,71 +93,15 @@ struct SettingsAdvancedAPIDoubleToggleField: View {
     let title: LocalizedStringKey
     @Binding var enabled: Bool
     @Binding var value: Double
-    @State private var draftValue: Double
-    @FocusState private var isFieldFocused: Bool
-
-    init(title: LocalizedStringKey, enabled: Binding<Bool>, value: Binding<Double>) {
-        self.title = title
-        _enabled = enabled
-        _value = value
-        _draftValue = State(initialValue: value.wrappedValue)
-    }
 
     var body: some View {
-        #if os(macOS)
-        SettingsAdvancedAPILabeledContent(title) {
-            HStack(spacing: 10) {
-                Toggle("", isOn: $enabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-
-                if enabled {
-                    TextField("", value: $draftValue, format: .number.precision(.fractionLength(0...3)))
-                        .multilineTextAlignment(.leading)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 180)
-                        .focused($isFieldFocused)
-                        .onSubmit(commitDraft)
-                        .onChange(of: isFieldFocused) { _, isFocused in
-                            if !isFocused { commitDraft() }
-                        }
-                        .onChange(of: value) { _, newValue in
-                            synchronizeDraft(with: newValue)
-                        }
-                        .onDisappear(perform: commitDraft)
-                }
-            }
+        SettingsAdvancedAPIToggleRow(title: title, isOn: $enabled) {
+            #if os(macOS)
+            SettingsDraftNumberInput(value: $value, format: .number.precision(.fractionLength(0...3)))
+            #else
+            SettingsDraftNumberInput(value: $value, format: .number.precision(.fractionLength(0...3)), keyboardType: .decimalPad)
+            #endif
         }
-        #else
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle(title, isOn: $enabled)
-            if enabled {
-                TextField("", value: $draftValue, format: .number.precision(.fractionLength(0...3)))
-                    .multilineTextAlignment(.leading)
-                    .keyboardType(.decimalPad)
-                    .focused($isFieldFocused)
-                    .onSubmit(commitDraft)
-                    .onChange(of: isFieldFocused) { _, isFocused in
-                        if !isFocused { commitDraft() }
-                    }
-                    .onChange(of: value) { _, newValue in
-                        synchronizeDraft(with: newValue)
-                    }
-                    .onDisappear(perform: commitDraft)
-            }
-        }
-        .padding(.vertical, 4)
-        #endif
-    }
-
-    private func commitDraft() {
-        guard draftValue != value else { return }
-        value = draftValue
-    }
-
-    private func synchronizeDraft(with newValue: Double) {
-        guard draftValue != newValue else { return }
-        draftValue = newValue
     }
 }
 
@@ -275,39 +111,98 @@ struct SettingsAdvancedAPIVerbosityControl: View {
     let options: [String]
 
     var body: some View {
+        SettingsAdvancedAPIToggleRow(title: title, isOn: $sampling.verbosityEnabled) {
+            Picker("SETTINGS_VERBOSITY", selection: $sampling.verbosity) {
+                ForEach(options, id: \.self) { option in
+                    Text(option).tag(option)
+                }
+            }
+            #if os(macOS)
+            .labelsHidden()
+            .frame(maxWidth: 260)
+            #endif
+            .pickerStyle(.segmented)
+        }
+    }
+}
+
+private struct SettingsAdvancedAPIToggleRow<Content: View>: View {
+    let title: LocalizedStringKey
+    @Binding var isOn: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
         #if os(macOS)
         SettingsAdvancedAPILabeledContent(title) {
             HStack(spacing: 10) {
-                Toggle("", isOn: $sampling.verbosityEnabled)
+                Toggle("", isOn: $isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)
 
-                if sampling.verbosityEnabled {
-                    Picker("SETTINGS_VERBOSITY", selection: $sampling.verbosity) {
-                        ForEach(options, id: \.self) { option in
-                            Text(option).tag(option)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 260)
+                if isOn {
+                    content()
                 }
             }
         }
         #else
         VStack(alignment: .leading, spacing: 6) {
-            Toggle(title, isOn: $sampling.verbosityEnabled)
-            if sampling.verbosityEnabled {
-                Picker("SETTINGS_VERBOSITY", selection: $sampling.verbosity) {
-                    ForEach(options, id: \.self) { option in
-                        Text(option).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
+            Toggle(title, isOn: $isOn)
+            if isOn {
+                content()
             }
         }
         .padding(.vertical, 4)
         #endif
+    }
+}
+
+private struct SettingsDraftNumberInput<Format: ParseableFormatStyle>: View
+where Format.FormatInput: Equatable, Format.FormatOutput == String {
+    @Binding var value: Format.FormatInput
+    let format: Format
+    #if !os(macOS)
+    let keyboardType: UIKeyboardType
+    #endif
+    @State private var draftValue: Format.FormatInput
+    @FocusState private var isFocused: Bool
+
+    #if os(macOS)
+    init(value: Binding<Format.FormatInput>, format: Format) {
+        _value = value
+        self.format = format
+        _draftValue = State(initialValue: value.wrappedValue)
+    }
+    #else
+    init(value: Binding<Format.FormatInput>, format: Format, keyboardType: UIKeyboardType) {
+        _value = value
+        self.format = format
+        self.keyboardType = keyboardType
+        _draftValue = State(initialValue: value.wrappedValue)
+    }
+    #endif
+
+    var body: some View {
+        TextField("", value: $draftValue, format: format)
+            .multilineTextAlignment(.leading)
+            #if os(macOS)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 180)
+            #else
+            .keyboardType(keyboardType)
+            #endif
+            .focused($isFocused)
+            .onSubmit(commitDraft)
+            .onChange(of: isFocused) { _, focused in
+                if !focused { commitDraft() }
+            }
+            .onChange(of: value) { _, newValue in
+                if draftValue != newValue { draftValue = newValue }
+            }
+            .onDisappear(perform: commitDraft)
+    }
+
+    private func commitDraft() {
+        if draftValue != value { value = draftValue }
     }
 }
 

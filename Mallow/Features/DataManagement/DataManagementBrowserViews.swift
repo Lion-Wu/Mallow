@@ -1,6 +1,5 @@
 import CryptoKit
 import SwiftUI
-import ImageIO
 #if os(macOS)
 import AppKit
 #endif
@@ -63,8 +62,44 @@ private struct DataBrowserSearchField: NSViewRepresentable {
 }
 #endif
 
-private func storageSize(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+private extension Set {
+    mutating func toggle(_ member: Element) {
+        if !insert(member).inserted { remove(member) }
+    }
+}
+
+private struct DataStorageBreakdownRows: View {
+    let bytes: Int64
+    let imageBytes: Int64
+
+    var body: some View {
+        LabeledContent("DATA_STORED_CONTENT", value: formattedStorageSize(bytes))
+        LabeledContent("STORAGE_MESSAGES_AND_CHAT_DATA", value: formattedStorageSize(bytes - imageBytes))
+        LabeledContent("CHAT_IMAGES", value: formattedStorageSize(imageBytes))
+    }
+}
+
+private struct DataSelectableLinkRow<ID: Hashable, Destination: View, Label: View>: View {
+    let id: ID
+    let isSelecting: Bool
+    @Binding var selection: Set<ID>
+    var canSelect = true
+    var disablesContentHitTesting = false
+    @ViewBuilder let destination: () -> Destination
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if isSelecting {
+            DataSelectionRow(isSelected: selection.contains(id)) {
+                selection.toggle(id)
+            } content: {
+                label().allowsHitTesting(!disablesContentHitTesting)
+            }
+            .disabled(!canSelect)
+        } else {
+            NavigationLink(destination: destination, label: label)
+        }
+    }
 }
 
 private struct DataMaintenanceRequest: Identifiable {
@@ -132,9 +167,7 @@ private struct DataMaintenanceControls: ViewModifier {
                     Text(confirmationMessage + "\n\n" + String(localized: "COMMON_IRREVERSIBLE_WARNING", defaultValue: "This action cannot be undone."))
                 }
             }
-            .alert("DATA_MANAGEMENT", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-                Button("COMMON_ACTION_OK", role: .cancel) { model.errorMessage = nil }
-            } message: { Text(model.errorMessage ?? "") }
+            .errorAlert("DATA_MANAGEMENT", message: $model.errorMessage)
     }
 
     private var confirmationMessage: String {
@@ -197,19 +230,13 @@ struct DataChatStorageList: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(chats) { chat in
-                if selecting {
-                    DataSelectionRow(isSelected: selected.contains(chat.id)) {
-                        if !selected.insert(chat.id).inserted { selected.remove(chat.id) }
-                    } content: { chatLabel(chat) }
-                } else {
-                    NavigationLink {
-                        DataChatStorageDetail(chat: chat, model: model, commitEdits: commitEdits)
-                    } label: { chatLabel(chat) }
-                }
+                DataSelectableLinkRow(id: chat.id, isSelecting: selecting, selection: $selected) {
+                    DataChatStorageDetail(chat: chat, model: model, commitEdits: commitEdits)
+                } label: { chatLabel(chat) }
             }
             if let catalog = model.catalog, search.isEmpty, catalog.unassignedMessageBytes > 0 {
                 Section {
-                    LabeledContent("DATA_UNASSIGNED_MESSAGES", value: storageSize(catalog.unassignedMessageBytes))
+                    LabeledContent("DATA_UNASSIGNED_MESSAGES", value: formattedStorageSize(catalog.unassignedMessageBytes))
                 }
             }
         }
@@ -228,7 +255,7 @@ struct DataChatStorageList: View {
     private func chatLabel(_ chat: DataStorageChat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(chat.title).lineLimit(2)
-            Text(storageSize(chat.bytes) + " · " + String(localized: "MESSAGE_LIST", defaultValue: "Messages") + " " + chat.messageCount.formatted())
+            Text(formattedStorageSize(chat.bytes) + " · " + String(localized: "MESSAGE_LIST", defaultValue: "Messages") + " " + chat.messageCount.formatted())
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -249,9 +276,7 @@ private struct DataChatStorageDetail: View {
         Form {
             Section {
                 Text(chat.title).textSelection(.enabled)
-                LabeledContent("DATA_STORED_CONTENT", value: storageSize(currentChat.bytes))
-                LabeledContent("STORAGE_MESSAGES_AND_CHAT_DATA", value: storageSize(currentChat.bytes - currentChat.imageBytes))
-                LabeledContent("CHAT_IMAGES", value: storageSize(currentChat.imageBytes))
+                DataStorageBreakdownRows(bytes: currentChat.bytes, imageBytes: currentChat.imageBytes)
                 LabeledContent("MESSAGE_LIST", value: currentChat.messageCount.formatted())
                 NavigationLink("DATA_ACTION_PREVIEW_CHAT") {
                     DataChatPreviewView(chat: chat, revision: model.catalog?.revision)
@@ -266,7 +291,7 @@ private struct DataChatStorageDetail: View {
                     NavigationLink {
                         DataStoredMessageView(message: message, model: model, commitEdits: commitEdits)
                     } label: {
-                        HStack { Text(message.title).lineLimit(2); Spacer(); Text(storageSize(message.bytes)).foregroundStyle(.secondary) }
+                        HStack { Text(message.title).lineLimit(2); Spacer(); Text(formattedStorageSize(message.bytes)).foregroundStyle(.secondary) }
                     }
                 }
             }
@@ -306,15 +331,9 @@ struct DataAttachmentMessageList: View {
 
     var body: some View {
         List(messages) { message in
-            if selecting {
-                DataSelectionRow(isSelected: selected.contains(message.id)) {
-                    if !selected.insert(message.id).inserted { selected.remove(message.id) }
-                } content: { messageLabel(message).allowsHitTesting(false) }
-            } else {
-                NavigationLink {
-                    DataStoredMessageView(message: message, model: model, commitEdits: commitEdits)
-                } label: { messageLabel(message) }
-            }
+            DataSelectableLinkRow(id: message.id, isSelecting: selecting, selection: $selected, disablesContentHitTesting: true) {
+                DataStoredMessageView(message: message, model: model, commitEdits: commitEdits)
+            } label: { messageLabel(message) }
         }
         .overlay {
             if model.catalog != nil, messages.isEmpty {
@@ -350,7 +369,7 @@ struct DataAttachmentMessageList: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(message.title.isEmpty ? String(localized: "CHAT_IMAGES", defaultValue: "Images") : message.title)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                Text(storageSize(message.imageBytes)).font(.caption).foregroundStyle(.secondary)
+                Text(formattedStorageSize(message.imageBytes)).font(.caption).foregroundStyle(.secondary)
                 if let title = model.catalog?.chats.first(where: { $0.id == message.sessionID })?.title {
                     Text(title).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -423,9 +442,7 @@ private struct DataStoredMessageView: View {
     var body: some View {
         Form {
             Section("STORAGE_USED") {
-                LabeledContent("DATA_STORED_CONTENT", value: storageSize(currentMessage.bytes))
-                LabeledContent("STORAGE_MESSAGES_AND_CHAT_DATA", value: storageSize(currentMessage.bytes - currentMessage.imageBytes))
-                LabeledContent("CHAT_IMAGES", value: storageSize(currentMessage.imageBytes))
+                DataStorageBreakdownRows(bytes: currentMessage.bytes, imageBytes: currentMessage.imageBytes)
             }
             Section(LocalizedStringResource("MESSAGE_TITLE", defaultValue: "Message")) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -445,7 +462,7 @@ private struct DataStoredMessageView: View {
                     }
                     ForEach(details.attachments.sorted { $0.byteCount > $1.byteCount }) { attachment in
                         DataSelectionRow(isSelected: selected.contains(attachment.id)) {
-                            if !selected.insert(attachment.id).inserted { selected.remove(attachment.id) }
+                            selected.toggle(attachment.id)
                         } content: {
                             DataAttachmentPreview(attachment: attachment, snapshot: details.snapshot)
                         }.padding(.vertical, 6)
@@ -475,15 +492,10 @@ private struct DataStoredMessageView: View {
             error = nil
             selected.removeAll()
             do {
-                let snapshot = DataPreviewSnapshot(try await environment.stageDataManagementRead())
                 let id = message.id
-                let expected = model.catalog?.revision
-                let result = try await DataManagementModel.background {
-                    guard try AppDataBackup.sourceRevision(at: snapshot.storeURL) == expected else { throw DataBackupError.dataChanged }
-                    return try DataManagementStore.messageDetails(in: snapshot, id: id)
-                }
-                try Task.checkCancellation()
-                details = result
+                details = try await DataManagementModel.loadVerifiedPreview(
+                    environment: environment, expectedRevision: model.catalog?.revision
+                ) { try DataManagementStore.messageDetails(in: $0, id: id) }
             } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }
@@ -504,19 +516,13 @@ private struct DataAttachmentPreview: View {
             } else if loaded {
                 Label("DATA_PREVIEW_UNAVAILABLE", systemImage: "photo.badge.exclamationmark")
             } else { ProgressView().frame(height: 120) }
-            Text(attachment.mimeType + " · " + storageSize(Int64(attachment.byteCount))).font(.caption).foregroundStyle(.secondary)
+            Text(attachment.mimeType + " · " + formattedStorageSize(Int64(attachment.byteCount))).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
         .task(id: snapshot.storeURL) {
             image = nil
             loaded = false
             let result = try? await DataManagementModel.background {
-                let data = try snapshot.loadImageData(attachment)
-                guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return Optional<CGImage>.none }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 1200
-                ] as CFDictionary)
+                DataManagementStore.thumbnailImage(from: try snapshot.loadImageData(attachment), maxPixelSize: 1200)
             }
             guard !Task.isCancelled else { return }
             image = result
@@ -553,25 +559,19 @@ struct DataModelBrowser: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(items) { item in
-                        if selecting {
-                            DataSelectionRow(isSelected: selected.contains(item.id)) {
-                                toggleSelection(item.id)
-                            } content: { preferenceLabel(item) }
-                        } else {
-                            NavigationLink {
-                                Form {
-                                    Text(item.key).textSelection(.enabled)
-                                    if item.kind == .endpoint { LabeledContent("COMMON_SOURCE", value: item.source) }
-                                    Text(item.displayValue).textSelection(.enabled)
-                                    DataDestructiveButton(LocalizedStringResource("SETTINGS_ACTION_DELETE_SETTING", defaultValue: "Delete Setting"), progressMessage: model.progressMessage(for: .deletePreference)) {
-                                        guard let revision = model.catalog?.revision else { return }
-                                        request = DataMaintenanceRequest(mutation: .deletePreference(item), revision: revision,
-                                            title: String(localized: "SETTINGS_ACTION_DELETE_SETTING", defaultValue: "Delete Setting"), detail: String(localized: "SETTINGS_DELETE_SETTING_DESCRIPTION", defaultValue: "This will delete the selected setting."))
-                                    }
-                                }.formStyle(.grouped).navigationTitle(item.kind.title)
-                                .modifier(DataMaintenanceControls(model: model, request: $request, commitEdits: commitEdits, dismissOnCompletion: true))
-                            } label: { preferenceLabel(item) }
-                        }
+                        DataSelectableLinkRow(id: item.id, isSelecting: selecting, selection: $selected) {
+                            Form {
+                                Text(item.key).textSelection(.enabled)
+                                if item.kind == .endpoint { LabeledContent("COMMON_SOURCE", value: item.source) }
+                                Text(item.displayValue).textSelection(.enabled)
+                                DataDestructiveButton(LocalizedStringResource("SETTINGS_ACTION_DELETE_SETTING", defaultValue: "Delete Setting"), progressMessage: model.progressMessage(for: .deletePreference)) {
+                                    guard let revision = model.catalog?.revision else { return }
+                                    request = DataMaintenanceRequest(mutation: .deletePreference(item), revision: revision,
+                                        title: String(localized: "SETTINGS_ACTION_DELETE_SETTING", defaultValue: "Delete Setting"), detail: String(localized: "SETTINGS_DELETE_SETTING_DESCRIPTION", defaultValue: "This will delete the selected setting."))
+                                }
+                            }.formStyle(.grouped).navigationTitle(item.kind.title)
+                            .modifier(DataMaintenanceControls(model: model, request: $request, commitEdits: commitEdits, dismissOnCompletion: true))
+                        } label: { preferenceLabel(item) }
                     }
                 } header: {
                     selectionHeader(kind.title, ids: Set(items.map(\.id)))
@@ -589,10 +589,6 @@ struct DataModelBrowser: View {
             }.disabled(selected.isEmpty)
         })
         .modifier(DataMaintenanceControls(model: model, request: $batchRequest, commitEdits: commitEdits, onCompletion: { selected.removeAll() }))
-    }
-
-    private func toggleSelection(_ id: String) {
-        if !selected.insert(id).inserted { selected.remove(id) }
     }
 
     private func selectionHeader(_ title: String, ids: Set<String>) -> some View {
@@ -640,7 +636,7 @@ struct DataCleanupReviewView: View {
                             HStack {
                                 Text("STORAGE_ACTION_REVIEW_UNUSED_FILES")
                                 Spacer()
-                                Text(files.count.formatted() + " · " + storageSize(files.reduce(0) { $0 + $1.bytes }))
+                                Text(files.count.formatted() + " · " + formattedStorageSize(files.reduce(0) { $0 + $1.bytes }))
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -694,7 +690,7 @@ private struct DataUnusedFilesView: View {
                 ForEach(files) { file in
                     if selecting {
                         DataSelectionRow(isSelected: selected.contains(file.id)) {
-                            if !selected.insert(file.id).inserted { selected.remove(file.id) }
+                            selected.toggle(file.id)
                         } content: { fileLabel(file) }
                     } else {
                         fileLabel(file)
@@ -714,7 +710,7 @@ private struct DataUnusedFilesView: View {
                 pendingDeletion = files.filter { selected.contains($0.id) }
             }.disabled(selected.isEmpty)
         })
-        .modifier(DataExportPresentation(model: model, source: .unusedFiles))
+        .dataExportPresentation(model: model, source: .unusedFiles)
         .disabled(model.isBusy)
         .alert("DATA_DELETE_CONFIRMATION", isPresented: Binding(
             get: { !pendingDeletion.isEmpty }, set: { if !$0 { pendingDeletion = [] } }
@@ -728,12 +724,7 @@ private struct DataUnusedFilesView: View {
         } message: {
             Text("STORAGE_DELETE_FILES_WARNING")
         }
-        .alert("DATA_MANAGEMENT", isPresented: Binding(
-            get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
-        )) {
-            Button("COMMON_ACTION_OK", role: .cancel) { model.errorMessage = nil }
-        } message: { Text(model.errorMessage ?? "") }
-        .onChange(of: files.map(\.id)) { _, ids in selected.formIntersection(Set(ids)) }
+        .errorAlert("DATA_MANAGEMENT", message: $model.errorMessage)
     }
 
     private func fileLabel(_ file: DataUnusedFile) -> some View {
@@ -745,7 +736,7 @@ private struct DataUnusedFilesView: View {
                 Text("Application Support/" + file.id).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(storageSize(file.bytes)).foregroundStyle(.secondary)
+            Text(formattedStorageSize(file.bytes)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -966,14 +957,10 @@ private struct DataChatPreviewView: View {
         .task(id: revision) {
             error = nil
             do {
-                let snapshot = DataPreviewSnapshot(try await environment.stageDataManagementRead())
                 let id = chat.id
-                let expected = revision
-                let result = try await DataManagementModel.background {
-                    guard try AppDataBackup.sourceRevision(at: snapshot.storeURL) == expected else { throw DataBackupError.dataChanged }
-                    return try DataManagementStore.chatPreview(in: snapshot, id: id)
-                }
-                try Task.checkCancellation()
+                let result = try await DataManagementModel.loadVerifiedPreview(
+                    environment: environment, expectedRevision: revision
+                ) { try DataManagementStore.chatPreview(in: $0, id: id) }
                 preview = result
                 if !result.branches.contains(where: { $0.id == selectedBranch }) {
                     selectedBranch = result.branches.first(where: { $0.id == result.activeLeafID })?.id ?? result.branches.first?.id
@@ -1009,16 +996,9 @@ private struct DataCleanupIssueList: View {
                     Label("DATA_DATABASE_NO_ISSUES", systemImage: "checkmark.circle")
                 }
                 ForEach(issues) { issue in
-                    if selecting {
-                        DataSelectionRow(isSelected: selected.contains(issue.id)) {
-                            if !selected.insert(issue.id).inserted { selected.remove(issue.id) }
-                        } content: { issueLabel(issue) }
-                        .disabled(!issue.canDelete)
-                    } else {
-                        NavigationLink {
-                            DataCleanupIssueView(issue: issue, revision: revision, model: model, commitEdits: commitEdits)
-                        } label: { issueLabel(issue) }
-                    }
+                    DataSelectableLinkRow(id: issue.id, isSelecting: selecting, selection: $selected, canSelect: issue.canDelete) {
+                        DataCleanupIssueView(issue: issue, revision: revision, model: model, commitEdits: commitEdits)
+                    } label: { issueLabel(issue) }
                 }
             }
         }.navigationTitle(issues.first?.reason.title ?? String(localized: "DATA_ISSUES_FOUND", defaultValue: "Issues Found"))
@@ -1077,21 +1057,7 @@ private struct DataCleanupIssueView: View {
 
     var body: some View {
         Form {
-            Section(issue.reason.title) {
-                Text(issue.explanation)
-                ForEach(issue.fields, id: \.self) { field in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(DataRecoveryIssue.fieldTitle(field)).font(.headline)
-                        if let explanation = issue.fieldProblems[field] { Text(explanation).foregroundStyle(.secondary) }
-                        Text(field).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                }
-            }
-            Section(LocalizedStringResource("MESSAGE_TITLE", defaultValue: "Message")) {
-                if let date = issue.date { Text(date, format: .dateTime).font(.caption).foregroundStyle(.secondary) }
-                Text(content ?? issue.name).textSelection(.enabled)
-                if let error { Text(error).foregroundStyle(.red) }
-            }
+            DataRecoveryIssueSections(issue: issue, showRawFieldNames: true, content: content, error: error)
             Section {
                 if issue.reason == .ownership, let id = issue.recordID, issue.entity == "ChatMessage" {
                     Button {
@@ -1117,15 +1083,10 @@ private struct DataCleanupIssueView: View {
             }
             error = nil
             do {
-                let staged = try await environment.stageDataManagementRead()
-                defer { staged.discardInBackground() }
                 let issue = issue
-                let expected = revision
-                content = try await DataManagementModel.background {
-                    let source = staged.directory.appendingPathComponent(staged.contentsName).appendingPathComponent("default.store")
-                    guard try AppDataBackup.sourceRevision(at: source) == expected else { throw DataBackupError.dataChanged }
-                    return try DataManagementStore.issueContent(at: source, issue: issue)
-                }
+                content = try await DataManagementModel.loadVerifiedPreview(
+                    environment: environment, expectedRevision: revision
+                ) { try DataManagementStore.issueContent(at: $0.storeURL, issue: issue) }
             } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }

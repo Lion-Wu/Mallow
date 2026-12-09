@@ -91,7 +91,7 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         resetVisualHistory()
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            self.turnOffTorchIfNeeded()
+            self.setTorchEnabled(false)
             if self.session.isRunning {
                 self.session.stopRunning()
             }
@@ -160,37 +160,24 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
     func toggleFlash() {
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            guard let device = self.currentInput?.device, device.hasTorch else { return }
-            let shouldEnable = !self.isFlashEnabled
-            do {
-                try device.lockForConfiguration()
-                defer { device.unlockForConfiguration() }
-                if shouldEnable {
-                    try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
-                } else {
-                    device.torchMode = .off
-                }
-                DispatchQueue.main.async { [weak self] in
-                    self?.isFlashEnabled = shouldEnable
-                }
-            } catch {
-                self.updateUI(statusMessage: error.localizedDescription, isPreviewVisible: self.session.isRunning)
-            }
+            self.setTorchEnabled(!self.isFlashEnabled, requireTorch: true)
         }
     }
 
-    private func turnOffTorchIfNeeded() {
+    private func setTorchEnabled(_ enabled: Bool, requireTorch: Bool = false) {
         guard let device = currentInput?.device, device.hasTorch else {
-            updateFlashEnabled(false)
+            if !requireTorch { updateFlashEnabled(false) }
             return
         }
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
-            if device.torchMode != .off {
+            if enabled {
+                try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+            } else if device.torchMode != .off {
                 device.torchMode = .off
             }
-            updateFlashEnabled(false)
+            updateFlashEnabled(enabled)
         } catch {
             updateUI(statusMessage: error.localizedDescription, isPreviewVisible: session.isRunning)
         }
@@ -227,8 +214,8 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         sessionQueue.async { [weak self] in
             guard let self else { return }
             let target: AVCaptureDevice.Position = self.currentPosition == .back ? .front : .back
+            guard let device = self.discoverCameras(position: target).first else { return }
             do {
-                guard let device = try self.cameraDevice(position: target) else { return }
                 try self.switchCamera(to: device)
                 self.updateCapabilities()
             } catch {
@@ -244,8 +231,8 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         session.sessionPreset = .hd1280x720
         defer { session.commitConfiguration() }
 
-        refreshAvailableCameras()
-        let device = try preferredCameraDevice().orThrow(VoiceVisionCameraError.noCameraAvailable)
+        availableDevices = discoverCameras()
+        guard let device = preferredCameraDevice() else { throw VoiceVisionCameraError.noCameraAvailable }
         let input = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(input) else { throw VoiceVisionCameraError.unableToAddInput }
         session.addInput(input)
@@ -266,7 +253,7 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
 
     private func switchCamera(to device: AVCaptureDevice) throws {
         let newInput = try AVCaptureDeviceInput(device: device)
-        turnOffTorchIfNeeded()
+        setTorchEnabled(false)
 
         session.beginConfiguration()
         defer { session.commitConfiguration() }
@@ -339,21 +326,19 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
     }
 
     private func updateCapabilities() {
-        refreshAvailableCameras()
+        availableDevices = discoverCameras()
         let options = availableDevices.map {
             CameraOption(id: $0.uniqueID, name: $0.localizedName)
         }
-        let selectedID = currentInput?.device.uniqueID ?? preferredCameraDeviceID(in: availableDevices)
+        let selectedID = currentInput?.device.uniqueID ?? preferredCameraDevice()?.uniqueID
 #if os(iOS)
-        let hasBack = (try? cameraDevice(position: .back)) != nil
-        let hasFront = (try? cameraDevice(position: .front)) != nil
+        let canFlip = !discoverCameras(position: .back).isEmpty && !discoverCameras(position: .front).isEmpty
 #else
-        let hasBack = false
-        let hasFront = false
+        let canFlip = false
 #endif
         let flashAvailable = currentInput?.device.hasTorch == true
         DispatchQueue.main.async { [weak self] in
-            self?.canFlipCamera = hasBack && hasFront
+            self?.canFlipCamera = canFlip
             self?.canUseFlash = flashAvailable
             self?.cameraOptions = options
             self?.selectedCameraID = selectedID
@@ -370,10 +355,6 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         }
     }
 
-    private func refreshAvailableCameras() {
-        availableDevices = cameraDevices()
-    }
-
     private func preferredCameraDevice() -> AVCaptureDevice? {
         if let selectedCameraID,
            let selected = availableDevices.first(where: { $0.uniqueID == selectedCameraID }) {
@@ -385,14 +366,9 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
            availableDevices.contains(where: { $0.uniqueID == preferred.uniqueID }) {
             return preferred
         }
-#endif
-
-#if os(iOS)
-        if let backCamera = try? cameraDevice(position: .back) {
-            return backCamera
-        }
-        if let frontCamera = try? cameraDevice(position: .front) {
-            return frontCamera
+#elseif os(iOS)
+        if let preferred = discoverCameras(position: .back).first ?? discoverCameras(position: .front).first {
+            return preferred
         }
 #endif
 
@@ -404,60 +380,26 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         return availableDevices.first
     }
 
-    private func preferredCameraDeviceID(in devices: [AVCaptureDevice]) -> String? {
-        if let selectedCameraID,
-           devices.contains(where: { $0.uniqueID == selectedCameraID }) {
-            return selectedCameraID
-        }
-
-#if os(macOS)
-        if let preferred = AVCaptureDevice.systemPreferredCamera,
-           devices.contains(where: { $0.uniqueID == preferred.uniqueID }) {
-            return preferred.uniqueID
-        }
-#endif
-
-        return devices.first?.uniqueID
-    }
-
     private func updateSelectedCamera(id: String?) {
         DispatchQueue.main.async { [weak self] in
             self?.selectedCameraID = id
         }
     }
 
-    private func cameraDevice(position: AVCaptureDevice.Position) throws -> AVCaptureDevice? {
+    private static var discoveryDeviceTypes: [AVCaptureDevice.DeviceType] {
 #if os(iOS)
-        let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .builtInDualCamera, .builtInTripleCamera],
-            mediaType: .video,
-            position: position
-        )
-        return discovery.devices.first
+        [.builtInWideAngleCamera, .builtInDualCamera, .builtInTripleCamera]
 #else
-        let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .continuityCamera, .external],
-            mediaType: .video,
-            position: position
-        )
-        return discovery.devices.first
+        [.builtInWideAngleCamera, .continuityCamera, .external]
 #endif
     }
 
-    private func cameraDevices() -> [AVCaptureDevice] {
-#if os(macOS)
+    private func discoverCameras(position: AVCaptureDevice.Position = .unspecified) -> [AVCaptureDevice] {
         AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .continuityCamera, .external],
+            deviceTypes: Self.discoveryDeviceTypes,
             mediaType: .video,
-            position: .unspecified
+            position: position
         ).devices
-#else
-        AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .builtInDualCamera, .builtInTripleCamera],
-            mediaType: .video,
-            position: .unspecified
-        ).devices
-#endif
     }
 
     private static func requestCameraAuthorizationIfNeeded() async -> Bool {
@@ -487,6 +429,21 @@ extension VoiceVisionCameraController: AVCaptureVideoDataOutputSampleBufferDeleg
         }
 
         finishSampleEncoding(sample: frameSampler.encodedAcceptedSample(from: pixelBuffer), generation: generation)
+    }
+}
+
+private enum VoiceVisionCameraError: LocalizedError {
+    case noCameraAvailable
+    case unableToAddInput
+    case unableToAddOutput
+
+    var errorDescription: String? {
+        switch self {
+        case .noCameraAvailable:
+            NSLocalizedString("CAMERA_NOT_FOUND", value: "No camera was found for photo capture.", comment: "Shown when voice vision camera cannot find a camera")
+        case .unableToAddInput, .unableToAddOutput:
+            NSLocalizedString("CAMERA_CAPTURE_FAILED", value: "Camera Capture Failed", comment: "Title shown when the camera cannot be configured")
+        }
     }
 }
 

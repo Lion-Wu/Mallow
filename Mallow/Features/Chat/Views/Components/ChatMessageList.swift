@@ -137,27 +137,15 @@ struct ChatMessageList: View, Equatable {
                 .transition(ChatScrollContentMotion.transition)
             }
 
-            if statusHostID == nil, isRetrying {
-                AssistantAlignedRetryingBubble(
-                    attempt: retryAttempt,
-                    lastError: retryLastError,
-                    maxBubbleWidth: availableMessageWidth
-                )
-                .padding(.bottom, 12)
-                .transition(ChatScrollContentMotion.transition)
-            } else if statusHostID == nil, let longWaitNotice {
-                AssistantAlignedLongWaitBubble(
-                    notice: longWaitNotice,
-                    onRetry: onLongWaitRetry,
-                    maxBubbleWidth: availableMessageWidth
-                )
-                .padding(.bottom, 12)
-                .transition(ChatScrollContentMotion.transition)
-            }
-            ChatAnimatedStatus(isPresented: statusHostID == nil && !isRetrying && longWaitNotice == nil && (isPriming || isToolContinuationLoading)) {
-                AssistantAlignedLoadingBubble(maxBubbleWidth: availableMessageWidth)
-                    .padding(.bottom, 12)
-            }
+            ChatTransientStatusView(
+                retryAttempt: statusHostID == nil && isRetrying ? retryAttempt : nil,
+                retryLastError: statusHostID == nil && isRetrying ? retryLastError : nil,
+                longWaitNotice: statusHostID == nil ? longWaitNotice : nil,
+                isLoading: statusHostID == nil && (isPriming || isToolContinuationLoading),
+                maxBubbleWidth: availableMessageWidth,
+                onLongWaitRetry: onLongWaitRetry,
+                isStandalone: true
+            )
 
             Color.clear
                 .frame(height: messageListBottomInset)

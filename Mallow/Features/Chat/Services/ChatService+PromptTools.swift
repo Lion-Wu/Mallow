@@ -9,8 +9,8 @@ import Foundation
 
 extension ChatService {
     func shouldGatePromptTools() -> Bool {
-        guard configurationProvider.toolUseSettings.isEnabled else { return false }
-        guard let endpoint = activeStreamRequest?.endpoint,
+        guard configurationProvider.toolUseSettings.isEnabled,
+              let endpoint = activeStreamRequest?.endpoint,
               endpoint.toolCallingTransport == .promptProtocol else {
             return false
         }
@@ -24,34 +24,28 @@ extension ChatService {
         }
 
         guard marksPrimaryOutput else {
-            if shouldSuppressPromptToolThinkOpen(piece) {
-                return
-            }
+            if shouldSuppressPromptToolThinkOpen(piece) { return }
             if isPromptToolThinkClose(piece) {
-                promptToolPendingThinkClose = piece
+                stream.promptToolPendingThinkClose = piece
                 return
             }
             emitDelta(piece, marksPrimaryOutput: false)
             return
         }
 
-        if promptToolStreamDecision == .normalAnswer {
+        if stream.promptToolStreamDecision == .normalAnswer {
             emitDelta(piece, marksPrimaryOutput: true)
             return
         }
 
-        promptToolBufferedDeltas.append(.init(
-            piece: piece,
-            marksPrimaryOutput: true
-        ))
-
-        promptToolPrimaryText += piece
+        stream.promptToolBufferedDeltas.append(.init(piece: piece, marksPrimaryOutput: true))
+        stream.promptToolPrimaryText += piece
         updatePromptToolDecision()
 
-        if promptToolStreamDecision == .normalAnswer {
+        if stream.promptToolStreamDecision == .normalAnswer {
             emitPromptToolThinkCloseBeforeAnswerIfNeeded()
             flushPromptToolBufferedDeltas()
-        } else if promptToolStreamDecision == .toolCall {
+        } else if stream.promptToolStreamDecision == .toolCall {
             emitPromptToolPreviewActivity()
         }
     }
@@ -64,13 +58,13 @@ extension ChatService {
         }
 
         if shouldRunToolLoopInsteadOfFinishing() {
-            resetPromptToolGate(preservingOpenThinking: promptToolKeepsThinkOpen)
+            resetPromptToolGate(preservingOpenThinking: stream.promptToolKeepsThinkOpen)
             runPendingToolCallsAndContinue()
             return
         }
 
         let calls = ChatPromptToolProtocol.parseToolCalls(
-            from: promptToolPrimaryText,
+            from: stream.promptToolPrimaryText,
             provider: activeStreamRequest?.endpoint.provider
         )
         if !calls.isEmpty {
@@ -85,38 +79,36 @@ extension ChatService {
     }
 
     func resetPromptToolGate(preservingOpenThinking: Bool = false) {
-        promptToolBufferedDeltas.removeAll(keepingCapacity: true)
-        promptToolPrimaryText = ""
-        promptToolStreamDecision = .undecided
-        promptToolPendingThinkClose = nil
-        promptToolPreviewActivityID = nil
+        stream.promptToolBufferedDeltas.removeAll(keepingCapacity: true)
+        stream.promptToolPrimaryText = ""
+        stream.promptToolStreamDecision = .undecided
+        stream.promptToolPendingThinkClose = nil
+        stream.promptToolPreviewActivityID = nil
         if !preservingOpenThinking {
-            promptToolKeepsThinkOpen = false
+            stream.promptToolKeepsThinkOpen = false
         }
     }
 
     private func updatePromptToolDecision() {
-        guard promptToolStreamDecision == .undecided else { return }
-        let probe = promptToolPrimaryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stream.promptToolStreamDecision == .undecided else { return }
+        let probe = stream.promptToolPrimaryText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !probe.isEmpty else { return }
 
         if ChatPromptToolProtocol.isDefiniteToolCallStart(probe) {
-            promptToolStreamDecision = .toolCall
-            if promptToolPendingThinkClose != nil {
-                promptToolKeepsThinkOpen = true
-                promptToolPendingThinkClose = nil
+            stream.promptToolStreamDecision = .toolCall
+            if stream.promptToolPendingThinkClose != nil {
+                stream.promptToolKeepsThinkOpen = true
+                stream.promptToolPendingThinkClose = nil
             }
             return
         }
-        if ChatPromptToolProtocol.canStillBecomeToolCallStart(probe) {
-            return
-        }
-        promptToolStreamDecision = .normalAnswer
+        if ChatPromptToolProtocol.canStillBecomeToolCallStart(probe) { return }
+        stream.promptToolStreamDecision = .normalAnswer
     }
 
     private func flushPromptToolBufferedDeltas() {
-        let deltas = promptToolBufferedDeltas
-        resetPromptToolGate(preservingOpenThinking: promptToolKeepsThinkOpen)
+        let deltas = stream.promptToolBufferedDeltas
+        resetPromptToolGate(preservingOpenThinking: stream.promptToolKeepsThinkOpen)
         for delta in deltas {
             emitDelta(delta.piece, marksPrimaryOutput: delta.marksPrimaryOutput)
         }
@@ -124,7 +116,7 @@ extension ChatService {
 
     private func runPromptToolCallsIfAllowed(_ calls: [ChatToolCallEnvelope]) {
         appendPendingToolCalls(callsForPromptToolExecution(calls))
-        resetPromptToolGate(preservingOpenThinking: promptToolKeepsThinkOpen)
+        resetPromptToolGate(preservingOpenThinking: stream.promptToolKeepsThinkOpen)
         guard shouldRunToolLoopInsteadOfFinishing() else {
             emitStreamFinishedOnce()
             stopWatchdog()
@@ -134,20 +126,19 @@ extension ChatService {
     }
 
     private func emitPromptToolPreviewActivity() {
-        let activityID = promptToolPreviewActivityID ?? "prompt-tool-\(UUID().uuidString)"
-        promptToolPreviewActivityID = activityID
+        let activityID = stream.promptToolPreviewActivityID ?? "prompt-tool-\(UUID().uuidString)"
+        stream.promptToolPreviewActivityID = activityID
         let call = ChatPromptToolProtocol.parseToolCalls(
-            from: promptToolPrimaryText,
+            from: stream.promptToolPrimaryText,
             provider: activeStreamRequest?.endpoint.provider
         ).first
         let toolName = call?.name ?? "tool_call"
         let title = call.map { activeStreamRequest?.toolRegistry.title(for: $0.name) ?? $0.name }
             ?? NSLocalizedString("TOOLS_GENERATING_CALL", value: "Generating Tool Call", comment: "Tool activity title")
-        let summary: String?
-        if let call {
-            summary = activeStreamRequest?.toolRegistry.summary(for: call)
+        let summary: String? = if let call {
+            activeStreamRequest?.toolRegistry.summary(for: call)
         } else {
-            summary = promptToolPreviewSummary()
+            promptToolPreviewSummary()
         }
         emitToolActivity(.init(
             id: activityID,
@@ -155,17 +146,12 @@ extension ChatService {
             title: title,
             phase: .generating,
             summary: summary,
-            modelRequestPayload: [
-                "partial_tool_call": .string(promptToolPrimaryText)
-            ]
+            modelRequestPayload: ["partial_tool_call": .string(stream.promptToolPrimaryText)]
         ))
     }
 
     private func callsForPromptToolExecution(_ calls: [ChatToolCallEnvelope]) -> [ChatToolCallEnvelope] {
-        guard let previewID = promptToolPreviewActivityID,
-              let first = calls.first else {
-            return calls
-        }
+        guard let previewID = stream.promptToolPreviewActivityID, let first = calls.first else { return calls }
         var output = calls
         output[0] = ChatToolCallEnvelope(
             callID: previewID,
@@ -177,15 +163,12 @@ extension ChatService {
     }
 
     private func promptToolPreviewSummary() -> String {
-        let text = promptToolPrimaryText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count > 420 else { return text }
-        return "...\(text.suffix(420))"
+        let text = stream.promptToolPrimaryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.count > 420 ? "...\(text.suffix(420))" : text
     }
 
     private func shouldSuppressPromptToolThinkOpen(_ piece: String) -> Bool {
-        promptToolKeepsThinkOpen &&
-        piece.trimmingCharacters(in: .whitespacesAndNewlines) == "<think>"
+        stream.promptToolKeepsThinkOpen && piece.trimmingCharacters(in: .whitespacesAndNewlines) == "<think>"
     }
 
     private func isPromptToolThinkClose(_ piece: String) -> Bool {
@@ -193,10 +176,10 @@ extension ChatService {
     }
 
     private func emitPromptToolThinkCloseBeforeAnswerIfNeeded() {
-        guard promptToolKeepsThinkOpen || promptToolPendingThinkClose != nil else { return }
-        let close = promptToolPendingThinkClose ?? "\n</think>\n"
-        promptToolKeepsThinkOpen = false
-        promptToolPendingThinkClose = nil
+        guard stream.promptToolKeepsThinkOpen || stream.promptToolPendingThinkClose != nil else { return }
+        let close = stream.promptToolPendingThinkClose ?? ChatThinkFence.closeLine
+        stream.promptToolKeepsThinkOpen = false
+        stream.promptToolPendingThinkClose = nil
         emitDelta(close, marksPrimaryOutput: false)
     }
 }

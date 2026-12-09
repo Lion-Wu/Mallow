@@ -8,8 +8,6 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
 
     private let commandQueue: MTLCommandQueue
     private let pipelineState: MTLRenderPipelineState
-    private let viewportLayoutLock = NSLock()
-    private var viewportLayout = VoiceMotionViewportLayout.centered
     private var lastTimestamp: CFTimeInterval = 0
 
     @MainActor
@@ -56,12 +54,6 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
         lastTimestamp = 0
     }
 
-    func setViewportLayout(_ layout: VoiceMotionViewportLayout) {
-        viewportLayoutLock.lock()
-        viewportLayout = layout
-        viewportLayoutLock.unlock()
-    }
-
     public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     public func draw(in view: MTKView) {
@@ -77,9 +69,6 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
             lastTimestamp = timestamp
             let snapshot = controller.advance(deltaTime: delta)
             let size = view.drawableSize
-            viewportLayoutLock.lock()
-            let viewportLayout = viewportLayout
-            viewportLayoutLock.unlock()
             var uniforms = VoiceMotionUniforms(
                 resolution: SIMD2(Float(size.width), Float(size.height)),
                 time: snapshot.time,
@@ -100,7 +89,7 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
                     VoiceMotionLayout.phaseSeed,
                     0
                 ),
-                layout: viewportLayout.shaderParameters,
+                layout: VoiceMotionLayout.centeredShaderLayout,
                 connectingInterval: snapshot.connectingInterval
             )
 

@@ -1,7 +1,17 @@
 import Foundation
 import Security
 
-nonisolated struct RawDataExport {
+nonisolated protocol BackgroundDiscardable: Sendable {
+    func discard()
+}
+
+nonisolated extension BackgroundDiscardable {
+    func discardInBackground() {
+        DispatchQueue.global(qos: .utility).async { discard() }
+    }
+}
+
+nonisolated struct RawDataExport: BackgroundDiscardable {
     static let contentsName = "Mallow Data"
 
     let url: URL
@@ -14,7 +24,7 @@ nonisolated struct RawDataExport {
         try stage(sources: sources, keychain: keychain, temporaryDirectory: temporaryDirectory).archive()
     }
 
-    struct StagedSnapshot: Sendable {
+    struct StagedSnapshot: BackgroundDiscardable {
         let directory: URL
         var contentsName: String = RawDataExport.contentsName
 
@@ -38,10 +48,6 @@ nonisolated struct RawDataExport {
         }
 
         func discard() { RawDataExport.remove(directory) }
-
-        func discardInBackground() {
-            DispatchQueue.global(qos: .utility).async { discard() }
-        }
 
         func append(sources: [String: URL]) throws {
             let manager = FileManager.default
@@ -126,15 +132,11 @@ nonisolated struct RawDataExport {
     }
 
     static func applicationSources() throws -> [String: URL] {
-        let manager = FileManager.default
-        let identifier = Bundle.main.bundleIdentifier ?? "Mallow"
-        #if os(macOS)
         // Never archive shared home directories from an unsigned, unsandboxed build.
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        guard home.lastPathComponent == "Data", home.deletingLastPathComponent().lastPathComponent == identifier else {
+        guard DataStorageInspector.hasPrivateContainer else {
             throw CocoaError(.fileReadNoPermission)
         }
-        #endif
+        let manager = FileManager.default
         var sources = StartupPersistentStore.exportSources()
         let journal = StartupPersistentStore.defaultURL.deletingLastPathComponent().appendingPathComponent(DataImportTransaction.fileName)
         if manager.fileExists(atPath: journal.path) { sources["Stores/" + DataImportTransaction.fileName] = journal }
@@ -181,10 +183,6 @@ nonisolated struct RawDataExport {
     }
 
     func discard() { Self.remove(url.deletingLastPathComponent()) }
-
-    func discardInBackground() {
-        DispatchQueue.global(qos: .utility).async { discard() }
-    }
 
     private static func copyStoredFiles(from source: URL, to destination: URL, skipSymbolicLinks: Bool = true) throws {
         try Task.checkCancellation()

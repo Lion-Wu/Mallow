@@ -14,48 +14,19 @@ enum VoiceWorkPresentationPhase: Equatable, Sendable {
 }
 
 struct VoiceWorkSnapshot: Equatable, Sendable {
-    static let idle = VoiceWorkSnapshot(
-        isRealtimeMode: false,
-        isAudioLoading: false,
-        isAudioPlaying: false,
-        isPlaybackRequested: false,
-        hasAudioRequests: false,
-        isChatLoading: false,
-        isChatPriming: false,
-        isWaitingForToolAuthorization: false
-    )
+    static let idle = VoiceWorkSnapshot()
 
-    let isRealtimeMode: Bool
-    let isAudioLoading: Bool
-    let isAudioPlaying: Bool
-    let isPlaybackRequested: Bool
-    let hasAudioRequests: Bool
-    let isChatLoading: Bool
-    let isChatPriming: Bool
-    let isWaitingForToolAuthorization: Bool
-
-    init(
-        isRealtimeMode: Bool,
-        isAudioLoading: Bool,
-        isAudioPlaying: Bool,
-        isPlaybackRequested: Bool,
-        hasAudioRequests: Bool,
-        isChatLoading: Bool,
-        isChatPriming: Bool,
-        isWaitingForToolAuthorization: Bool = false
-    ) {
-        self.isRealtimeMode = isRealtimeMode
-        self.isAudioLoading = isAudioLoading
-        self.isAudioPlaying = isAudioPlaying
-        self.isPlaybackRequested = isPlaybackRequested
-        self.hasAudioRequests = hasAudioRequests
-        self.isChatLoading = isChatLoading
-        self.isChatPriming = isChatPriming
-        self.isWaitingForToolAuthorization = isWaitingForToolAuthorization
-    }
+    var isRealtimeMode = false
+    var isAudioLoading = false
+    var isAudioPlaying = false
+    var isPlaybackRequested = false
+    var hasAudioRequests = false
+    var isChatLoading = false
+    var isChatPriming = false
+    var isWaitingForToolAuthorization = false
 
     var hasVoiceWork: Bool {
-        isRealtimeMode || isPlaybackRequested || isAudioLoading || isAudioPlaying || hasAudioRequests
+        isRealtimeMode || hasActiveVoiceWork
     }
 
     var hasActiveVoiceWork: Bool {
@@ -70,27 +41,18 @@ struct VoiceWorkSnapshot: Equatable, Sendable {
         if isAudioPlaying {
             return .speaking
         }
-        if isChatLoading ||
-            isChatPriming ||
-            isPlaybackRequested ||
-            isAudioLoading ||
-            hasAudioRequests {
+        if isChatLoading || isChatPriming || hasActiveVoiceWork {
             return .loading
         }
         return .idle
     }
 
     var blocksListeningStart: Bool {
-        isPlaybackRequested ||
-            isAudioPlaying ||
-            isAudioLoading ||
-            hasAudioRequests ||
-            isChatLoading ||
-            isChatPriming
+        hasActiveVoiceWork || isChatLoading || isChatPriming
     }
 
     var blocksAutoResume: Bool {
-        isPlaybackRequested || isAudioPlaying || isAudioLoading || hasAudioRequests
+        hasActiveVoiceWork
     }
 
     func loadingStallTimeout(defaultTimeout: TimeInterval, activeAudioRequestTimeout: TimeInterval) -> TimeInterval {

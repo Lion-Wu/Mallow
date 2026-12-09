@@ -8,10 +8,8 @@
 import SwiftUI
 
 #if os(iOS) || os(macOS) || os(visionOS)
-#if os(iOS) || os(visionOS)
+#if os(iOS)
 import UIKit
-#elseif os(macOS)
-import AppKit
 #endif
 
 struct ChatComposerAttachmentButton: View {
@@ -26,11 +24,9 @@ struct ChatComposerAttachmentButton: View {
     let onChooseFiles: @MainActor () -> Void
 
     var body: some View {
-        #if os(iOS) || os(macOS) || os(visionOS)
         if supportsImageInput {
             platformAttachmentButton
         }
-        #endif
     }
 
     @ViewBuilder

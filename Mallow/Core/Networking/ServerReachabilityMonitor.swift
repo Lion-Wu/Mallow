@@ -8,6 +8,12 @@
 import Foundation
 import Network
 
+struct ServerReachabilitySnapshot: Equatable, Sendable {
+    var chatBaseURL: String
+    var ttsBaseURL: String
+    var requiresTTSNetworkService: Bool
+}
+
 private final class TCPProbeResumeGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Error>?
@@ -63,6 +69,8 @@ struct ServerConnectionObservation: Sendable {
 /// Observes network changes and checks endpoints only when their status is needed.
 @MainActor
 final class ServerReachabilityMonitor: ObservableObject {
+    static let shared = ServerReachabilityMonitor(noticePublisher: AppErrorCenter.shared)
+
     enum Service: Hashable {
         case chat, tts
     }
@@ -77,7 +85,7 @@ final class ServerReachabilityMonitor: ObservableObject {
         let task: Task<ProbeResult, Never>
     }
 
-    private let noticePublisher: any AppNoticePublishing
+    private let noticePublisher: AppErrorCenter?
     // These values describe the latest evidence, not a guarantee of API availability.
     @Published private(set) var isChatReachable: Bool?
     @Published private(set) var isTTSReachable: Bool?
@@ -94,7 +102,7 @@ final class ServerReachabilityMonitor: ObservableObject {
     private var pendingServices: Set<Service> = []
     private var isActive = true
 
-    init(noticePublisher: any AppNoticePublishing = NoopAppNoticePublisher.shared) {
+    init(noticePublisher: AppErrorCenter? = nil) {
         self.noticePublisher = noticePublisher
     }
 
@@ -287,21 +295,23 @@ final class ServerReachabilityMonitor: ObservableObject {
             defer {
                 if self.probes[service]?.id == id { self.probes[service] = nil }
             }
+            let probeError: Error?
             do {
                 try await self.tcpProbe(host: endpoint.host, port: endpoint.port)
-                guard !Task.isCancelled, self.probes[service]?.id == id else { return .superseded }
-                guard (self.observationDates[service] ?? .distantPast) <= startedAt else { return .completed }
-                self.observationDates[service] = Date()
-                self.setReachable(true, for: service)
-                self.clearConnectionNotice(for: service)
+                probeError = nil
             } catch is CancellationError {
                 return .superseded
             } catch {
-                guard !Task.isCancelled, self.probes[service]?.id == id else { return .superseded }
-                guard (self.observationDates[service] ?? .distantPast) <= startedAt else { return .completed }
-                self.observationDates[service] = Date()
-                self.setReachable(false, for: service)
-                self.publishConnectionFailure(error, base: base, service: service)
+                probeError = error
+            }
+            guard !Task.isCancelled, self.probes[service]?.id == id else { return .superseded }
+            guard (self.observationDates[service] ?? .distantPast) <= startedAt else { return .completed }
+            self.observationDates[service] = Date()
+            self.setReachable(probeError == nil, for: service)
+            if let probeError {
+                self.publishConnectionFailure(probeError, base: base, service: service)
+            } else {
+                self.clearConnectionNotice(for: service)
             }
             return .completed
         }
@@ -356,7 +366,7 @@ final class ServerReachabilityMonitor: ObservableObject {
     private func publishConnectionFailure(_ error: Error, base: String, service: Service) {
         let category = category(for: service)
         guard shouldPublishNotice(for: category) else { return }
-        noticePublisher.publishCritical(
+        noticePublisher?.publishCritical(
             title: noticeTitle(for: service),
             message: friendlyMessage(for: error, base: base),
             category: category
@@ -365,7 +375,7 @@ final class ServerReachabilityMonitor: ObservableObject {
 
     private func clearConnectionNotice(for service: Service) {
         // Connection recovery must not dismiss an unrelated API or playback error.
-        noticePublisher.clear(category: category(for: service))
+        noticePublisher?.clear(category: category(for: service))
     }
 
     private func hostPort(from base: String, defaultPort: UInt16) -> (host: String, port: UInt16)? {
@@ -468,7 +478,7 @@ final class ServerReachabilityMonitor: ObservableObject {
 
     private func shouldPublishNotice(for category: AppErrorNotice.Category) -> Bool {
         // Avoid re-publishing if the same category is already displayed or was dismissed and not yet resolved.
-        guard !noticePublisher.isDismissed(for: category) else { return false }
-        return !noticePublisher.notices.contains(where: { $0.category == category })
+        guard let noticePublisher, !noticePublisher.isDismissed(for: category) else { return false }
+        return !noticePublisher.notices.contains { $0.category == category }
     }
 }

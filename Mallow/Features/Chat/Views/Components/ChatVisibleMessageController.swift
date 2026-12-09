@@ -21,18 +21,26 @@ final class ChatVisibleMessageController {
         presentation.visibleMessages
     }
 
-    var fingerprintCache: [UUID: ContentFingerprint] {
-        state.fingerprintCache
-    }
+    private(set) var fingerprintCache: [UUID: ContentFingerprint] = [:]
 
     var isHydratingSession: Bool {
         presentation.isHydratingSession
     }
 
-    private var state = ChatVisibleMessageHydrationState()
+    private var stagedVisibleMessages: [ChatMessage] = []
+    private var lastReportedVisibleCount: Int = 0
+    private var lastReportedSessionID: UUID?
+    private var hydratingSession = false
+    private var hydrationTask: Task<Void, Never>?
+    private var pendingRefreshAfterHydration = false
+    private var refreshGeneration = UUID()
     private var pendingRefresh: PendingRefresh?
     private let fingerprintBuilder: FingerprintBuilder
     private var onHydrationStateChange: @MainActor @Sendable (Bool) -> Void = { _ in }
+
+    private var isHydrating: Bool {
+        hydrationTask != nil || hydratingSession
+    }
 
     init(fingerprintBuilder: FingerprintBuilder? = nil) {
         self.fingerprintBuilder = fingerprintBuilder ?? { snapshots in
@@ -57,24 +65,30 @@ final class ChatVisibleMessageController {
         onHydrationStateChange: @MainActor @Sendable @escaping (Bool) -> Void = { _ in }
     ) {
         self.onHydrationStateChange = onHydrationStateChange
-        if !hydrating, state.deferRefreshIfHydrating() {
-            pendingRefresh = PendingRefresh(
-                ownerToken: state.refreshGeneration,
-                orderedMessages: orderedMessages,
-                editingBaseMessageID: editingBaseMessageID,
-                sessionID: sessionID,
-                onVisibleCountChange: onVisibleCountChange
-            )
-            publishStateSnapshot()
-            return
-        }
         if !hydrating {
+            if isHydrating {
+                pendingRefreshAfterHydration = true
+                pendingRefresh = PendingRefresh(
+                    ownerToken: refreshGeneration,
+                    orderedMessages: orderedMessages,
+                    editingBaseMessageID: editingBaseMessageID,
+                    sessionID: sessionID,
+                    onVisibleCountChange: onVisibleCountChange
+                )
+                publishStateSnapshot()
+                return
+            }
+            pendingRefreshAfterHydration = false
             pendingRefresh = nil
         }
 
-        let token = state.nextRefreshToken()
+        let token = UUID()
+        refreshGeneration = token
+        let newVisible = Self.filteredVisibleMessages(from: orderedMessages, editingBaseMessageID: editingBaseMessageID)
+
         if hydrating {
             beginHydration(
+                target: newVisible,
                 orderedMessages: orderedMessages,
                 editingBaseMessageID: editingBaseMessageID,
                 sessionID: sessionID,
@@ -84,76 +98,81 @@ final class ChatVisibleMessageController {
             return
         }
 
-        let newVisible = ChatVisibleMessagesCoordinator.visibleMessages(
-            from: orderedMessages,
-            editingBaseMessageID: editingBaseMessageID
-        )
-
         updateVisibleMessages(newVisible, sessionID: sessionID, token: token, onVisibleCountChange: onVisibleCountChange)
     }
 
     func applyContentFingerprintUpdate(messageID: UUID, fingerprint: ContentFingerprint) {
-        guard state.fingerprintCache[messageID] != fingerprint else { return }
-        state.applyContentFingerprintUpdate(messageID: messageID, fingerprint: fingerprint)
+        guard fingerprintCache[messageID] != fingerprint else { return }
+        if isHydrating {
+            pendingRefreshAfterHydration = true
+        }
+        fingerprintCache[messageID] = fingerprint
         contentStates[messageID]?.update(fingerprint)
     }
 
     func contentState(for messageID: UUID) -> ChatMessageContentState {
         if let existing = contentStates[messageID] { return existing }
-        let content = ChatMessageContentState(fingerprint: state.fingerprintCache[messageID])
+        let content = ChatMessageContentState(fingerprint: fingerprintCache[messageID])
         contentStates[messageID] = content
         return content
     }
 
     func cancelHydration() {
         pendingRefresh = nil
-        state.cancelHydration()
+        hydrationTask?.cancel()
+        hydrationTask = nil
+        hydratingSession = false
+        pendingRefreshAfterHydration = false
+        refreshGeneration = UUID()
         onHydrationStateChange(false)
         publishStateSnapshot()
     }
 
     private func beginHydration(
+        target: [ChatMessage],
         orderedMessages: [ChatMessage],
         editingBaseMessageID: UUID?,
         sessionID: UUID,
         token: UUID,
         onVisibleCountChange: @MainActor @Sendable @escaping (Int) -> Void
     ) {
-        let target = ChatVisibleMessagesCoordinator.visibleMessages(
-            from: orderedMessages,
-            editingBaseMessageID: editingBaseMessageID
-        )
-
         pendingRefresh = nil
-        state.beginHydration(token: token)
+        hydrationTask?.cancel()
+        refreshGeneration = token
+        hydratingSession = true
+        pendingRefreshAfterHydration = false
+        stagedVisibleMessages.removeAll(keepingCapacity: true)
+        fingerprintCache.removeAll(keepingCapacity: true)
         onHydrationStateChange(true)
         publishStateSnapshot()
         MessageRenderCache.shared.clear()
 
-        let snapshots = ChatVisibleMessagesCoordinator.fingerprintSnapshots(from: target)
+        let snapshots = target.map { ($0.id, $0.renderFingerprintSource) }
         let buildFingerprints = fingerprintBuilder
         let fingerprintTask = Task {
             await buildFingerprints(snapshots)
         }
 
-        state.hydrationTask = Task { @MainActor [weak self, target, fingerprintTask, token] in
+        hydrationTask = Task { @MainActor [weak self, target, fingerprintTask, token] in
             guard let self else { return }
             let fingerprints = await fingerprintTask.value
-            guard !Task.isCancelled,
-                  state.shouldApply(token: token) else {
+            guard !Task.isCancelled, refreshGeneration == token else {
                 return
             }
             // Publish one complete ordering. Progressive prefixes repeatedly
             // rebuild layout and are not viewport-based loading.
-            state.appendHydratedMessages(target)
-            state.applyHydratedFingerprints(fingerprints)
+            stagedVisibleMessages.append(contentsOf: target)
+            fingerprintCache = fingerprints.merging(fingerprintCache) { _, newer in newer }
             finalizeVisibleState(targetCount: target.count, sessionID: sessionID, onVisibleCountChange: onVisibleCountChange)
 
-            guard state.finishHydration(token: token) else { return }
+            guard refreshGeneration == token else { return }
+            hydratingSession = false
+            hydrationTask = nil
             onHydrationStateChange(false)
             publishStateSnapshot()
 
-            if state.consumePendingRefreshAfterHydration() {
+            if pendingRefreshAfterHydration {
+                pendingRefreshAfterHydration = false
                 let refresh = pendingRefresh.flatMap { pending in
                     pending.ownerToken == token ? pending : nil
                 } ?? PendingRefresh(
@@ -182,35 +201,31 @@ final class ChatVisibleMessageController {
         token: UUID,
         onVisibleCountChange: @MainActor @Sendable @escaping (Int) -> Void
     ) {
-        let newVisibleCopy = newVisible
-        let plan = ChatVisibleMessagesCoordinator.fingerprintPlan(
-            for: newVisibleCopy,
-            cache: state.fingerprintCache
-        )
+        let visibleIDs = Set(newVisible.map(\.id))
+        let missingSnapshots = newVisible
+            .filter { fingerprintCache[$0.id] == nil }
+            .map { ($0.id, $0.renderFingerprintSource) }
 
-        if plan.missingSnapshots.isEmpty {
-            state.applyVisibleMessagesWithoutMissingFingerprints(
-                newVisibleCopy,
-                visibleIDs: plan.visibleIDs
-            )
-            finalizeVisibleState(targetCount: newVisibleCopy.count, sessionID: sessionID, onVisibleCountChange: onVisibleCountChange)
+        if missingSnapshots.isEmpty {
+            fingerprintCache = Self.prunedFingerprints(fingerprintCache, keepingOnly: visibleIDs)
+            stagedVisibleMessages = newVisible
+            finalizeVisibleState(targetCount: newVisible.count, sessionID: sessionID, onVisibleCountChange: onVisibleCountChange)
             publishStateSnapshot()
             return
         }
 
-        Task { @MainActor [weak self, plan, newVisibleCopy, token] in
+        Task { @MainActor [weak self, visibleIDs, missingSnapshots, newVisible, token] in
             guard let self else { return }
-            let newFingerprints = await fingerprintBuilder(
-                plan.missingSnapshots
-            )
-            guard state.shouldApply(token: token) else { return }
+            let newFingerprints = await fingerprintBuilder(missingSnapshots)
+            guard refreshGeneration == token else { return }
 
-            state.applyVisibleMessagesWithMissingFingerprints(
-                newVisibleCopy,
-                newFingerprints: newFingerprints,
-                visibleIDs: plan.visibleIDs
-            )
-            finalizeVisibleState(targetCount: newVisibleCopy.count, sessionID: sessionID, onVisibleCountChange: onVisibleCountChange)
+            var merged = Self.prunedFingerprints(fingerprintCache, keepingOnly: visibleIDs)
+            for (id, fingerprint) in newFingerprints where merged[id] == nil {
+                merged[id] = fingerprint
+            }
+            fingerprintCache = merged
+            stagedVisibleMessages = newVisible
+            finalizeVisibleState(targetCount: newVisible.count, sessionID: sessionID, onVisibleCountChange: onVisibleCountChange)
             publishStateSnapshot()
         }
     }
@@ -220,7 +235,10 @@ final class ChatVisibleMessageController {
         sessionID: UUID,
         onVisibleCountChange: @MainActor @Sendable (Int) -> Void
     ) {
-        if state.shouldReportVisibleCount(targetCount: targetCount, sessionID: sessionID) {
+        let shouldReport = targetCount != lastReportedVisibleCount || sessionID != lastReportedSessionID
+        lastReportedVisibleCount = targetCount
+        if shouldReport {
+            lastReportedSessionID = sessionID
             onVisibleCountChange(targetCount)
         }
     }
@@ -228,29 +246,47 @@ final class ChatVisibleMessageController {
     private func publishStateSnapshot() {
         let previousStartID = presentation.publishedState.firstRenderedMessageID
         let startID: UUID?
-        if let previousStartID, state.visibleMessages.contains(where: { $0.id == previousStartID }) {
+        if let previousStartID, stagedVisibleMessages.contains(where: { $0.id == previousStartID }) {
             startID = previousStartID
         } else if let previousStartID,
                   let previousIndex = presentation.visibleMessages.firstIndex(where: { $0.id == previousStartID }),
-                  !state.visibleMessages.isEmpty {
+                  !stagedVisibleMessages.isEmpty {
             // A branch can replace the first rendered message. Preserve the
             // expanded history boundary instead of collapsing back to the tail.
-            startID = state.visibleMessages[min(previousIndex, state.visibleMessages.count - 1)].id
+            startID = stagedVisibleMessages[min(previousIndex, stagedVisibleMessages.count - 1)].id
         } else {
-            startID = state.visibleMessages.last(where: \.isUser)?.id ?? state.visibleMessages.last?.id
+            startID = stagedVisibleMessages.last(where: \.isUser)?.id ?? stagedVisibleMessages.last?.id
         }
         let next = PublishedState(
-            visibleMessages: state.visibleMessages,
+            visibleMessages: stagedVisibleMessages,
             firstRenderedMessageID: startID,
-            isHydratingSession: state.isHydratingSession
+            isHydratingSession: hydratingSession
         )
         for (id, content) in contentStates {
-            content.update(state.fingerprintCache[id])
+            content.update(fingerprintCache[id])
         }
         guard !presentation.publishedState.isEquivalent(to: next) else { return }
-        let ids = Set(state.visibleMessages.map(\.id))
+        let ids = Set(stagedVisibleMessages.map(\.id))
         contentStates = contentStates.filter { ids.contains($0.key) }
         presentation.publishedState = next
+    }
+
+    private static func filteredVisibleMessages(
+        from orderedMessages: [ChatMessage],
+        editingBaseMessageID: UUID?
+    ) -> [ChatMessage] {
+        guard let editingBaseMessageID,
+              let index = orderedMessages.firstIndex(where: { $0.id == editingBaseMessageID }) else {
+            return orderedMessages
+        }
+        return Array(orderedMessages.prefix(index))
+    }
+
+    private static func prunedFingerprints(
+        _ cache: [UUID: ContentFingerprint],
+        keepingOnly visibleIDs: Set<UUID>
+    ) -> [UUID: ContentFingerprint] {
+        cache.filter { visibleIDs.contains($0.key) }
     }
 
     nonisolated private static func buildFingerprints(from snapshots: [(UUID, String)]) -> [UUID: ContentFingerprint] {

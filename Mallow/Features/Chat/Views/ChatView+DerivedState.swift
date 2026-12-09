@@ -53,10 +53,6 @@ extension ChatView {
         audioManager.isShowingAudioPlayer && !audioManager.isRealtimeMode && !voiceOverlayVM.isPresented
     }
 
-    var canSendDraft: Bool {
-        sendCoordinator.canSendDraft
-    }
-
     var currentModelSupportsImageInput: Bool {
         viewModel.currentModelSupportsImageInput()
     }

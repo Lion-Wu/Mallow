@@ -203,16 +203,16 @@ extension ChatMessage {
 
     // Import/export projections; these are never stored separately.
     var assistantSegmentsData: Data? {
-        get { Self.encodeAssistantSegments(assistantSegments) }
-        set { assistantSegments = Self.decodeAssistantSegments(from: newValue) }
+        get { Self.encodeList(assistantSegments) }
+        set { assistantSegments = Self.decodeList([ChatAssistantSegment].self, from: newValue) }
     }
     var openAIResponsesConversationItemsData: Data? {
-        get { Self.encodeOpenAIResponsesConversationItems(openAIResponsesConversationItems) }
-        set { openAIResponsesConversationItems = Self.decodeOpenAIResponsesConversationItems(from: newValue) }
+        get { Self.encodeList(openAIResponsesConversationItems, sortedKeys: true) }
+        set { openAIResponsesConversationItems = Self.decodeList([JSONValue].self, from: newValue) }
     }
     var toolActivityPlacementsData: Data? {
-        get { Self.encodeToolActivityPlacements(toolActivityPlacements) }
-        set { toolActivityPlacements = Self.decodeToolActivityPlacements(from: newValue) }
+        get { Self.encodeList(toolActivityPlacements) }
+        set { toolActivityPlacements = Self.decodeList([ChatToolActivityPlacement].self, from: newValue) }
     }
 
     func installDocument(_ data: Data) throws {
@@ -368,16 +368,6 @@ extension ChatMessage {
         }
     }
 
-    private static func encodeToolActivityPlacements(_ placements: [ChatToolActivityPlacement]) -> Data? {
-        guard !placements.isEmpty else { return nil }
-        return try? JSONEncoder().encode(placements)
-    }
-
-    private static func decodeToolActivityPlacements(from data: Data?) -> [ChatToolActivityPlacement] {
-        guard let data, !data.isEmpty else { return [] }
-        return (try? JSONDecoder().decode([ChatToolActivityPlacement].self, from: data)) ?? []
-    }
-
     private func appendAssistantSegment(kind: ChatAssistantSegmentKind, itemID: String?, text: String) {
         guard !text.isEmpty else { return }
         var segments = transientAssistantSegments
@@ -424,26 +414,16 @@ extension ChatMessage {
         assistantSegmentsSynchronizedForPersistence = false
     }
 
-    private static func encodeAssistantSegments(_ segments: [ChatAssistantSegment]) -> Data? {
-        guard !segments.isEmpty else { return nil }
-        return try? JSONEncoder().encode(segments)
-    }
-
-    private static func decodeAssistantSegments(from data: Data?) -> [ChatAssistantSegment] {
-        guard let data, !data.isEmpty else { return [] }
-        return (try? JSONDecoder().decode([ChatAssistantSegment].self, from: data)) ?? []
-    }
-
-    private static func encodeOpenAIResponsesConversationItems(_ items: [JSONValue]) -> Data? {
+    private static func encodeList<T: Encodable>(_ items: [T], sortedKeys: Bool = false) -> Data? {
         guard !items.isEmpty else { return nil }
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
+        if sortedKeys { encoder.outputFormatting = [.sortedKeys] }
         return try? encoder.encode(items)
     }
 
-    private static func decodeOpenAIResponsesConversationItems(from data: Data?) -> [JSONValue] {
+    private static func decodeList<T: Decodable>(_ type: [T].Type, from data: Data?) -> [T] {
         guard let data, !data.isEmpty else { return [] }
-        return (try? JSONDecoder().decode([JSONValue].self, from: data)) ?? []
+        return (try? JSONDecoder().decode(type, from: data)) ?? []
     }
 }
 

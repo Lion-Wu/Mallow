@@ -44,17 +44,27 @@ final class MallowOverlayViewModel: ObservableObject {
     @Published var isPresented: Bool = false
     @Published var state: OverlayState = .listening
     @Published var selectedLanguage: SpeechInputManager.DictationLanguage
-    @Published var showErrorBanner: Bool = false
-    @Published var errorMessage: String?
-    @Published var isVisionCapturePresented: Bool = false
-    @Published var isVisionCaptureRecording: Bool = false
-    @Published var isVisionCaptureSamplingActive: Bool = false
-    @Published var visionCaptureSampleCount: Int = 0
-    @Published var visionCaptureResetID = UUID()
+    @Published var visionCaptureCoordinator = VoiceVisionCaptureCoordinator() {
+        didSet {
+            if hasDetectedSpeechForCurrentVisionCapture,
+               !visionCaptureCoordinator.state.isPresented || !visionCaptureCoordinator.state.isRecording {
+                hasDetectedSpeechForCurrentVisionCapture = false
+            }
+        }
+    }
+    @Published var hasDetectedSpeechForCurrentVisionCapture = false
     @Published var realtimeAssistantSnapshot: RealtimeVoiceAssistantSnapshot?
     @Published var textServiceStatus: RealtimeVoiceServiceStatus?
     @Published var voiceServiceStatus: RealtimeVoiceServiceStatus?
     var isSendSuppressed: Bool = false
+
+    var isVisionCapturePresented: Bool { visionCaptureCoordinator.state.isPresented }
+    var visionCaptureResetID: UUID { visionCaptureCoordinator.state.resetID }
+    var isVisionCaptureSamplingActive: Bool {
+        visionCaptureCoordinator.state.isPresented
+            && visionCaptureCoordinator.state.isRecording
+            && hasDetectedSpeechForCurrentVisionCapture
+    }
 
     var availableLanguages: [SpeechInputManager.DictationLanguage] {
         SpeechInputManager.DictationLanguage.allCases
@@ -73,8 +83,6 @@ final class MallowOverlayViewModel: ObservableObject {
     var sessionCancellables: Set<AnyCancellable> = []
     var onRecognizedFinal: ((String, [ChatImageAttachment]) -> Void)?
     weak var activeChatSession: (any RealtimeMallowSession)?
-    var visionCaptureCoordinator = VoiceVisionCaptureCoordinator()
-    var hasDetectedSpeechForCurrentVisionCapture = false
     var autoResumeEnabled = false
     var recordingStartCoordinator = VoiceRecordingStartCoordinator()
     var isStartingRecording: Bool { recordingStartCoordinator.isStartingRecording }
@@ -122,14 +130,9 @@ final class MallowOverlayViewModel: ObservableObject {
         autoResumeEnabled = false
         isSendSuppressed = false
         resetVisionCaptureSamples()
-        resetVisionCaptureSpeechActivity()
         inputMotionAudioSource.reset()
         outputMotionAudioSource.store(.silent)
-        showErrorBanner = false
-        errorMessage = nil
-        realtimeAssistantSnapshot = nil
-        textServiceStatus = nil
-        voiceServiceStatus = nil
+        clearTransientPresentationState()
         state = .connecting
         withAnimation(overlayAnimation) {
             isPresented = true
@@ -138,27 +141,19 @@ final class MallowOverlayViewModel: ObservableObject {
     }
 
     func dismiss() {
-        interruptActiveWorkOnDismiss()
         autoResumeEnabled = false
-        cancelStartTasks()
-        stopLoadingWatchdog()
-        speechInputManager.setHoldToSpeakActive(false)
-        cancelConnectivityTask()
+        cancelActiveTasksAndWork()
         withAnimation(overlayAnimation) {
             isPresented = false
         }
         state = .listening
-        showErrorBanner = false
-        errorMessage = nil
-        isSendSuppressed = false
-        realtimeAssistantSnapshot = nil
-        textServiceStatus = nil
-        voiceServiceStatus = nil
+        clearTransientPresentationState()
         dismissVisionCapture()
-        resetVisionCaptureSpeechActivity()
         inputMotionAudioSource.reset()
         outputMotionAudioSource.store(.silent)
-        cleanupSession()
+        onRecognizedFinal = nil
+        speechInputManager.stopRecording(finalize: false)
+        sessionCancellables.removeAll()
         activeChatSession = nil
     }
 
@@ -174,9 +169,7 @@ final class MallowOverlayViewModel: ObservableObject {
             handleListeningTap()
         case .error:
             attemptReconnect()
-        case .loading:
-            interruptActiveWorkAndRestartListening()
-        case .speaking:
+        case .loading, .speaking:
             interruptActiveWorkAndRestartListening()
         }
     }
@@ -216,10 +209,6 @@ final class MallowOverlayViewModel: ObservableObject {
         }
     }
 
-    func dismissErrorMessage() {
-        showErrorBanner = false
-    }
-
     func updateLanguage(_ language: SpeechInputManager.DictationLanguage) {
         guard selectedLanguage != language else { return }
         // Defer the publish to avoid mutating @Published properties during view updates.
@@ -242,4 +231,24 @@ final class MallowOverlayViewModel: ObservableObject {
         refreshRealtimeAssistantSnapshot()
     }
 
+    func cancelActiveTasksAndWork(stopRecording: Bool = false) {
+        activeChatSession?.cancelRealtimeVoiceRequest()
+        closeAudioIfVoiceWorkIsActive()
+        cancelStartTasks()
+        stopLoadingWatchdog()
+        cancelConnectivityTask()
+        isSendSuppressed = false
+        speechInputManager.setHoldToSpeakActive(false)
+        if stopRecording {
+            speechInputManager.stopRecording(finalize: false)
+        }
+    }
+
+    func clearTransientPresentationState(clearAssistantSnapshot: Bool = true) {
+        if clearAssistantSnapshot {
+            realtimeAssistantSnapshot = nil
+        }
+        textServiceStatus = nil
+        voiceServiceStatus = nil
+    }
 }

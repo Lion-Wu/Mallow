@@ -44,16 +44,7 @@ struct ChatRequestSourceMessage: Equatable, Sendable {
     }
 }
 
-protocol ChatRequestPayloadProjecting: Sendable {
-    func transformedMessagesForRequest(
-        messages: [ChatRequestSourceMessage],
-        developerPrompt: String?,
-        includeImagesInUserContent: Bool,
-        requestStyle: ChatRequestStyle?
-    ) throws -> [[String: Any]]
-}
-
-struct ChatRequestPayloadProjector: ChatRequestPayloadProjecting, Sendable {
+struct ChatRequestPayloadProjector: Sendable {
     func transformedMessagesForRequest(
         messages: [ChatRequestSourceMessage],
         developerPrompt: String?,

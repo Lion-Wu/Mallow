@@ -30,7 +30,7 @@ struct ChatSidebarPresentationController {
         let lastMessageID: UUID?
         let sidebarPreviewText: String
         let subtitle: String
-        let searchCorpus: String?
+        var searchCorpus: String?
     }
 
     private var cache: [UUID: CacheEntry] = [:]
@@ -40,21 +40,11 @@ struct ChatSidebarPresentationController {
     }
 
     mutating func prune(keeping validSessionIDs: Set<UUID>) {
-        let staleKeys = cache.keys.filter { !validSessionIDs.contains($0) }
-        for key in staleKeys {
-            cache.removeValue(forKey: key)
-        }
+        cache = cache.filter { validSessionIDs.contains($0.key) }
     }
 
     func normalizedQuery(_ rawQuery: String) -> String {
         normalizedSearchText(rawQuery.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    mutating func sessions(
-        matching rawQuery: String,
-        in candidateSessions: [ChatSession]
-    ) -> [ChatSession] {
-        sessions(candidateSessions, matchingNormalizedQuery: normalizedQuery(rawQuery))
     }
 
     mutating func sessions(
@@ -106,7 +96,7 @@ struct ChatSidebarPresentationController {
             let body = searchText(for: message)
             let normalizedBody = normalizedSearchText(body)
             if normalizedBody.contains(normalizedQuery) {
-                let foundRange = searchRange(in: body, query: rawQuery)
+                let foundRange = searchRanges(in: body, query: rawQuery, limit: 1).first
                 return ChatSidebarBodySearchMatch(
                     messageID: message.id,
                     bodyText: body,
@@ -150,26 +140,16 @@ struct ChatSidebarPresentationController {
     }
 
     private mutating func searchCorpus(for session: ChatSession) -> String {
-        let presentation = presentation(for: session)
-        if let cachedCorpus = presentation.searchCorpus {
+        var entry = presentation(for: session)
+        if let cachedCorpus = entry.searchCorpus {
             return cachedCorpus
         }
 
         let messageSearchText = searchMessages(in: session).map { searchText(for: $0) }
-        let searchCorpus = normalizedSearchText(
-            ([session.displayTitle] + messageSearchText).joined(separator: "\n")
-        )
-
-        let updatedEntry = CacheEntry(
-            title: presentation.title,
-            lastMessageAt: presentation.lastMessageAt,
-            lastMessageID: presentation.lastMessageID,
-            sidebarPreviewText: presentation.sidebarPreviewText,
-            subtitle: presentation.subtitle,
-            searchCorpus: searchCorpus
-        )
-        cache[session.id] = updatedEntry
-        return searchCorpus
+        let corpus = normalizedSearchText(([session.displayTitle] + messageSearchText).joined(separator: "\n"))
+        entry.searchCorpus = corpus
+        cache[session.id] = entry
+        return corpus
     }
 
     private func searchText(for message: ChatMessage) -> String {
@@ -184,19 +164,6 @@ struct ChatSidebarPresentationController {
         text
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
             .lowercased()
-    }
-
-    private func searchRange(in text: String, query: String) -> NSRange? {
-        let nsText = text as NSString
-        guard nsText.length > 0 else { return nil }
-
-        let foundRange = nsText.range(
-            of: query,
-            options: [.caseInsensitive, .diacriticInsensitive],
-            range: NSRange(location: 0, length: nsText.length)
-        )
-        guard foundRange.location != NSNotFound, foundRange.length > 0 else { return nil }
-        return foundRange
     }
 
     private func searchAnchorY(in text: String, foundRange: NSRange?) -> Double {
@@ -259,7 +226,8 @@ struct ChatSidebarPresentationController {
         ) ?? text.endIndex
 
         var snippet = String(text[contextStart..<contextEnd])
-        snippet = singleLineSnippet(snippet).trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !snippet.isEmpty else { return nil }
 
         if contextStart > text.startIndex {
@@ -269,15 +237,10 @@ struct ChatSidebarPresentationController {
             snippet += "…"
         }
 
-        let emphasizedRanges = searchRanges(in: snippet, query: query)
-        return SidebarSessionPreview(text: snippet, emphasizedRanges: emphasizedRanges)
+        return SidebarSessionPreview(text: snippet, emphasizedRanges: searchRanges(in: snippet, query: query))
     }
 
-    private func singleLineSnippet(_ text: String) -> String {
-        text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-    }
-
-    private func searchRanges(in text: String, query: String) -> [NSRange] {
+    private func searchRanges(in text: String, query: String, limit: Int? = nil) -> [NSRange] {
         let nsText = text as NSString
         guard nsText.length > 0 else { return [] }
 
@@ -292,6 +255,7 @@ struct ChatSidebarPresentationController {
             guard foundRange.location != NSNotFound, foundRange.length > 0 else { break }
 
             ranges.append(foundRange)
+            if let limit, ranges.count >= limit { break }
             let nextLocation = foundRange.location + foundRange.length
             searchRange = NSRange(location: nextLocation, length: max(0, nsText.length - nextLocation))
         }

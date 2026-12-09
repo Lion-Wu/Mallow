@@ -51,7 +51,7 @@ final class ChatTextRequestRuntimeTests: XCTestCase {
         XCTAssertEqual(assistant.finishReason, "completed")
     }
 
-    func testCancelCurrentRequestReturnsAssistantIDForBranchRestoreAndClearsRuntimeState() {
+    func testCancelCurrentRequestClearsRuntimeStateAndFinalizesStoppedAssistant() {
         let runtime = makeRuntime()
         let session = ChatSession(title: "Example Conversation")
         let assistant = ChatMessage(content: "partial", isUser: false)
@@ -64,7 +64,7 @@ final class ChatTextRequestRuntimeTests: XCTestCase {
             finishedAt: TestDate.reference
         )
 
-        XCTAssertNil(completion.assistantMessageIDForBranchRestore)
+        XCTAssertEqual(completion.interruptedMessage?.id, assistant.id)
         XCTAssertFalse(runtime.hasActiveTextRequest)
         XCTAssertNil(runtime.currentAssistantMessageID)
         XCTAssertNil(runtime.pendingAssistantParentMessageID)
@@ -74,32 +74,29 @@ final class ChatTextRequestRuntimeTests: XCTestCase {
 
     func testNewRequestRetryScopeStartsAtFirstRetryAfterEarlierRequestRecovered() {
         let runtime = makeRuntime()
-        var states: [ChatStreamRetryStatusController.PublishedState] = []
+        var states: [ChatStreamRetryState] = []
         runtime.bindRetryState { states.append($0) }
 
-        _ = runtime.planRetry(
+        _ = runtime.retry.planRetry(
             after: URLError(.timedOut),
-            errorText: "first request failed",
-            hasAssistantMessage: false
+            errorText: "first request failed"
         )
-        runtime.clearRetryStateAfterProgressIfNeeded()
-        _ = runtime.planRetry(
+        runtime.retry.clearStateAfterProgressIfNeeded()
+        _ = runtime.retry.planRetry(
             after: URLError(.timedOut),
-            errorText: "first request failed again",
-            hasAssistantMessage: true
+            errorText: "first request failed again"
         )
 
-        runtime.beginRequestRetryScope()
+        runtime.retry.reset()
 
         XCTAssertEqual(
             states.last,
             .init(isRetrying: false, retryAttempt: 0, retryLastError: nil)
         )
 
-        let continuationRetry = runtime.planRetry(
+        let continuationRetry = runtime.retry.planRetry(
             after: URLError(.timedOut),
-            errorText: "continuation failed",
-            hasAssistantMessage: true
+            errorText: "continuation failed"
         )
         XCTAssertEqual(continuationRetry.state.retryAttempt, 1)
         XCTAssertEqual(continuationRetry.state.retryLastError, "continuation failed")

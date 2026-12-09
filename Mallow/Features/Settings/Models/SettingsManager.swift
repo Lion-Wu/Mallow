@@ -8,9 +8,42 @@
 import Foundation
 import SwiftData
 
+enum SettingsDefaults {
+    static let serverAddress = "http://localhost:9880"
+    static let textLang = "auto"
+    static let promptLang = "auto"
+    static let modelLanguage = "auto"
+    static let autoSplit = "cut0"
+    static let apiURL = "http://localhost:1234"
+    static let enableStreaming = true
+    static let developerModeEnabled = false
+    static let hapticFeedbackEnabled = true
+    static let apiAdvancedSettings = APIAdvancedSettings.defaults
+}
+
+struct ChatModelCatalogReadiness: Equatable {
+    let apiURL: String
+    let apiKey: String
+    let formatPreference: ChatAPIFormatPreference
+    let modelIDs: [String]
+
+    func matches(settings: ChatSettings, format: ChatAPIFormatPreference) -> Bool {
+        ChatAPIEndpointResolver.normalizedAPIBaseKey(apiURL) == ChatAPIEndpointResolver.normalizedAPIBaseKey(settings.apiURL)
+            && apiKey.trimmingCharacters(in: .whitespacesAndNewlines) == settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            && formatPreference == format
+    }
+}
+
 struct SettingsWriteFailure: Identifiable {
     let id = UUID()
     let message: String
+}
+
+struct PendingStoredPreferences {
+    var developerModeEnabled: Bool?
+    var hapticFeedbackEnabled: Bool?
+    var apiAdvancedSettings: APIAdvancedSettings?
+    var toolUseSettings: ToolUseSettings?
 }
 
 // MARK: - Settings Manager (SwiftData-backed)
@@ -33,7 +66,9 @@ final class SettingsManager: ObservableObject {
     @Published var toolUseSettings: ToolUseSettings
     @Published private(set) var settingsWriteFailure: SettingsWriteFailure?
 
-    lazy var chatModelCapabilities = makeChatModelCapabilityController()
+    var chatModelCapabilities: SettingsChatModelCapabilityController {
+        SettingsChatModelCapabilityController(manager: self)
+    }
 
     // Voice server preset list and selection state.
     @Published var voiceServerPresets: [VoiceServerPreset] = []
@@ -55,17 +90,15 @@ final class SettingsManager: ObservableObject {
     @Published var presetApplyStatus: TTSPresetApplyStatus = .idle
 
     let persistence = SettingsPersistenceController()
-    var pendingDeveloperModeEnabled: Bool?
-    var pendingHapticFeedbackEnabled: Bool?
-    var pendingAPIAdvancedSettings: APIAdvancedSettings?
-    var pendingToolUseSettings: ToolUseSettings?
-    let chatAPIKeyStore = ChatAPIKeyStore()
+    var pendingPreferences = PendingStoredPreferences()
+    let chatAPIKeyStore: ChatAPIKeyStore
     let modelCatalogController = SettingsModelCatalogController(noticePublisher: AppErrorCenter.shared)
     let presetApplyController = SettingsPresetApplyController()
     var onPersistentStoreReadFailure: ((Error) -> Void)?
     var isCoalescingPersistenceWrites = false
 
-    private init() {
+    init(chatAPIKeyStore: ChatAPIKeyStore = ChatAPIKeyStore()) {
+        self.chatAPIKeyStore = chatAPIKeyStore
         // Initialise with defaults until `attach(context:)` loads persisted data.
         self.serverSettings = ServerSettings(
             serverAddress: SettingsDefaults.serverAddress,
@@ -86,7 +119,9 @@ final class SettingsManager: ObservableObject {
         self.toolUseSettings = ToolUseSettings.defaults
         self.settingsWriteFailure = nil
 
-        bindPresetApplyStatusUpdates()
+        presetApplyController.onStatusChange = { [weak self] status in
+            self?.presetApplyStatus = status
+        }
     }
 
     func reportSettingsWriteFailure(_ error: Error) {
@@ -96,5 +131,4 @@ final class SettingsManager: ObservableObject {
     func clearSettingsWriteFailure() {
         settingsWriteFailure = nil
     }
-
 }

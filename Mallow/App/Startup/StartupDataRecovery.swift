@@ -49,7 +49,7 @@ struct DataRecoveryCategory: Identifiable, Sendable {
     var issues: [DataRecoveryIssue] = []
 }
 
-struct DataRecoveryPlan: Identifiable, Sendable {
+struct DataRecoveryPlan: Identifiable, BackgroundDiscardable {
     let id: UUID
     let storeURL: URL
     let container: ModelContainer
@@ -58,10 +58,6 @@ struct DataRecoveryPlan: Identifiable, Sendable {
     var recoveredCount: Int { categories.reduce(0) { $0 + $1.recovered } }
 
     func discard() { StartupDataRecovery.discard(container: container, directory: directory) }
-
-    func discardInBackground() {
-        DispatchQueue.global(qos: .utility).async { discard() }
-    }
 }
 
 /// The application always uses one fixed persistent store.
@@ -366,10 +362,7 @@ nonisolated enum StartupDataRecovery {
                     message.activeChildMessageID = nil
                 }
             }
-            let latest = surviving.max(by: ChatMessageBranchResolver.stableMessageOrder)
-            session.lastMessageID = latest?.id
-            session.lastMessageAt = latest?.createdAt
-            session.sidebarPreviewText = ChatSession.sidebarPreviewText(for: latest)
+            session.rebuildSidebarSummary(from: surviving)
         }
 
         try recover("AppSettings", title: String(localized: "SETTINGS_TITLE", defaultValue: "Settings"), make: AppSettingsStore.recover)

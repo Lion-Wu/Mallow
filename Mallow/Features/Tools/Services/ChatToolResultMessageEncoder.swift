@@ -125,17 +125,18 @@ enum ChatToolResultMessageEncoder {
         previousResponseID: String?,
         outputItems: [[String: Any]]
     ) -> [[String: Any]] {
+        let outputs = results.map { result in
+            [
+                "type": "function_call_output",
+                "call_id": result.callID,
+                "output": result.outputJSONString
+            ]
+        }
         if previousResponseID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-            return results.map { result in
-                [
-                    "type": "function_call_output",
-                    "call_id": result.callID,
-                    "output": result.outputJSONString
-                ]
-            }
+            return outputs
         }
 
-        var payload = openAIResponsesConversationPayload(from: originalPayload)
+        var payload = originalPayload
         appendOpenAIResponsesOutputItems(outputItems, to: &payload)
         let existingCallIDs = Set(payload.compactMap { $0["call_id"] as? String })
         payload.append(contentsOf: calls.compactMap { call in
@@ -148,18 +149,8 @@ enum ChatToolResultMessageEncoder {
                 "arguments": call.argumentsJSON
             ]
         })
-        payload.append(contentsOf: results.map { result in
-            [
-                "type": "function_call_output",
-                "call_id": result.callID,
-                "output": result.outputJSONString
-            ]
-        })
+        payload.append(contentsOf: outputs)
         return payload
-    }
-
-    private static func openAIResponsesConversationPayload(from payload: [[String: Any]]) -> [[String: Any]] {
-        payload
     }
 
     private static func appendOpenAIResponsesOutputItems(

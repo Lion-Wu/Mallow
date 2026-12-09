@@ -3,27 +3,43 @@
 import SwiftUI
 #if os(iOS)
 import UIKit
+typealias VoiceVisionPlatformView = UIView
 #elseif os(macOS)
 import AppKit
+typealias VoiceVisionPlatformView = NSView
 #endif
 @preconcurrency import AVFoundation
 
-#if os(iOS)
-struct VoiceVisionCameraPreview: UIViewRepresentable {
+struct VoiceVisionCameraPreview {
     let controller: VoiceVisionCameraController
 
-    func makeUIView(context: Context) -> VoiceVisionPreviewView {
+    @MainActor
+    private func makePreviewView() -> VoiceVisionPreviewView {
         let view = VoiceVisionPreviewView()
         view.connect(controller: controller)
         return view
     }
+}
+
+#if os(iOS)
+extension VoiceVisionCameraPreview: UIViewRepresentable {
+    func makeUIView(context: Context) -> VoiceVisionPreviewView { makePreviewView() }
 
     func updateUIView(_ uiView: VoiceVisionPreviewView, context: Context) {
         uiView.controller?.refreshPreviewRotation()
     }
 }
+#elseif os(macOS)
+extension VoiceVisionCameraPreview: NSViewRepresentable {
+    func makeNSView(context: Context) -> VoiceVisionPreviewView { makePreviewView() }
 
-final class VoiceVisionPreviewView: UIView {
+    func updateNSView(_ nsView: VoiceVisionPreviewView, context: Context) {
+        nsView.controller?.refreshPreviewRotation()
+    }
+}
+#endif
+
+final class VoiceVisionPreviewView: VoiceVisionPlatformView {
     private let previewLayer = AVCaptureVideoPreviewLayer()
     private(set) weak var controller: VoiceVisionCameraController?
 
@@ -37,81 +53,53 @@ final class VoiceVisionPreviewView: UIView {
         configure()
     }
 
+    #if os(iOS)
     override func layoutSubviews() {
         super.layoutSubviews()
-        previewLayer.frame = bounds
-        controller?.refreshPreviewRotation()
+        handleLayout()
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil else { return }
-        controller?.connectPreview(previewLayer)
+        handleWindowChange()
     }
-
-    func connect(controller: VoiceVisionCameraController) {
-        self.controller = controller
-        controller.connectPreview(previewLayer)
-    }
-
-    private func configure() {
-        backgroundColor = .black
-        layer.addSublayer(previewLayer)
-        previewLayer.videoGravity = .resizeAspectFill
-    }
-}
-#elseif os(macOS)
-struct VoiceVisionCameraPreview: NSViewRepresentable {
-    let controller: VoiceVisionCameraController
-
-    func makeNSView(context: Context) -> VoiceVisionPreviewView {
-        let view = VoiceVisionPreviewView()
-        view.connect(controller: controller)
-        return view
-    }
-
-    func updateNSView(_ nsView: VoiceVisionPreviewView, context: Context) {
-        nsView.controller?.refreshPreviewRotation()
-    }
-}
-
-final class VoiceVisionPreviewView: NSView {
-    private let previewLayer = AVCaptureVideoPreviewLayer()
-    private(set) weak var controller: VoiceVisionCameraController?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        configure()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        configure()
-    }
-
+    #elseif os(macOS)
     override func layout() {
         super.layout()
-        previewLayer.frame = bounds
-        controller?.refreshPreviewRotation()
+        handleLayout()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
-        controller?.connectPreview(previewLayer)
+        handleWindowChange()
     }
+    #endif
 
     func connect(controller: VoiceVisionCameraController) {
         self.controller = controller
         controller.connectPreview(previewLayer)
     }
 
+    private func handleLayout() {
+        previewLayer.frame = bounds
+        controller?.refreshPreviewRotation()
+    }
+
+    private func handleWindowChange() {
+        guard window != nil else { return }
+        controller?.connectPreview(previewLayer)
+    }
+
     private func configure() {
+        previewLayer.videoGravity = .resizeAspectFill
+        #if os(iOS)
+        backgroundColor = .black
+        layer.addSublayer(previewLayer)
+        #elseif os(macOS)
         wantsLayer = true
         layer = previewLayer
-        previewLayer.videoGravity = .resizeAspectFill
+        #endif
     }
 }
-#endif
 
 #endif

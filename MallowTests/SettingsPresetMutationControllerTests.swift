@@ -6,62 +6,76 @@ import XCTest
 final class SettingsPresetMutationControllerTests: XCTestCase {
     func testChatServerCreatePersistsAPIKeyAndDeleteClearsSelectedKey() throws {
         let harness = try makeHarness()
-        var savedKeys: [(String, UUID)] = []
-        var deletedKeys: [UUID] = []
-        var selectedID: UUID?
+        var storedKeys: [String: String] = [:]
+        var savedKeys: [(String, String)] = []
+        var deletedAccounts: [String] = []
+        let apiKeyStore = ChatAPIKeyStore(
+            service: "test.service",
+            loadString: { _, account in storedKeys[account] },
+            saveString: { value, _, account in
+                storedKeys[account] = value
+                savedKeys.append((value, account))
+                return .success(())
+            },
+            deleteString: { _, account in
+                storedKeys.removeValue(forKey: account)
+                deletedAccounts.append(account)
+                return .success(())
+            }
+        )
+        let manager = SettingsManager(chatAPIKeyStore: apiKeyStore)
+        XCTAssertTrue(manager.attach(context: harness.context))
+        let initialPresetID = try XCTUnwrap(manager.selectedChatServerPresetID)
 
-        let preset = SettingsPresetMutationController.createChatServerPreset(
-            name: "Local",
+        manager.chatSettings = ChatSettings(
             apiURL: "http://localhost:1234",
             selectedModel: "model-a",
-            apiFormatPreference: .openAIResponses,
-            apiKey: "secret",
-            context: harness.context,
-            saveAPIKey: { savedKeys.append(($0, $1)) },
-            save: harness.save
+            apiKey: "secret"
         )
-        selectedID = preset.id
-        harness.appSettings.selectedChatServerPresetID = preset.id
+        let preset = try XCTUnwrap(manager.createChatServerPreset(name: "Local"))
+        let expectedAccount = apiKeyStore.account(forChatServerPresetID: preset.id)
+        XCTAssertEqual(savedKeys.last?.0, "secret")
+        XCTAssertEqual(savedKeys.last?.1, expectedAccount)
+        XCTAssertEqual(storedKeys[expectedAccount], "secret")
 
-        XCTAssertEqual(savedKeys.first?.0, "secret")
-        XCTAssertEqual(savedKeys.first?.1, preset.id)
+        manager.selectChatServerPreset(preset.id)
+        XCTAssertEqual(manager.selectedChatServerPresetID, preset.id)
+        XCTAssertEqual(harness.appSettings.selectedChatServerPresetID, preset.id)
 
-        let didDelete = SettingsPresetMutationController.deleteChatServerPreset(
-            id: preset.id,
-            presets: [preset],
-            selectedID: &selectedID,
-            appSettings: harness.appSettings,
-            context: harness.context,
-            deleteAPIKey: { deletedKeys.append($0) },
-            save: harness.save
-        )
+        manager.deleteChatServerPreset(preset.id)
+        XCTAssertFalse(manager.chatServerPresets.contains(where: { $0.id == preset.id }))
+        XCTAssertEqual(manager.selectedChatServerPresetID, initialPresetID)
+        XCTAssertEqual(harness.appSettings.selectedChatServerPresetID, initialPresetID)
+        XCTAssertEqual(manager.chatSettings.apiKey, "")
+        XCTAssertNil(storedKeys[expectedAccount])
+        XCTAssertEqual(deletedAccounts, [expectedAccount])
 
-        XCTAssertTrue(didDelete)
-        XCTAssertNil(selectedID)
+        manager.deleteChatServerPreset(initialPresetID)
+        XCTAssertTrue(manager.chatServerPresets.isEmpty)
+        XCTAssertNil(manager.selectedChatServerPresetID)
         XCTAssertNil(harness.appSettings.selectedChatServerPresetID)
-        XCTAssertEqual(deletedKeys, [preset.id])
     }
 
     func testVoicePresetSelectAndUpdateUseStoreRules() throws {
         let harness = try makeHarness()
-        let preset = SettingsPresetMutationController.createVoicePreset(
-            name: "Narrator",
-            promptLang: "en",
+        let preset = SettingsPresetStore.insert(
+            VoicePreset(name: "Narrator", promptLang: "en"),
             context: harness.context,
             save: harness.save
         )
         var selectedID: UUID?
 
-        XCTAssertTrue(SettingsPresetMutationController.selectVoicePreset(
+        XCTAssertTrue(SettingsPresetStore.select(
             id: preset.id,
             selectedID: &selectedID,
             appSettings: harness.appSettings,
+            selectionKeyPath: \.selectedPresetID,
             save: harness.save
         ))
         XCTAssertEqual(selectedID, preset.id)
         XCTAssertEqual(harness.appSettings.selectedPresetID, preset.id)
 
-        XCTAssertTrue(SettingsPresetMutationController.updateVoicePreset(
+        XCTAssertTrue(VoicePresetStore.update(
             id: preset.id,
             name: "Updated",
             refAudioPath: "/tmp/ref.wav",
@@ -69,7 +83,7 @@ final class SettingsPresetMutationControllerTests: XCTestCase {
             promptLang: nil,
             gptWeightsPath: nil,
             sovitsWeightsPath: nil,
-            presets: [preset],
+            in: [preset],
             save: harness.save
         ))
         XCTAssertEqual(preset.name, "Updated")
@@ -80,7 +94,7 @@ final class SettingsPresetMutationControllerTests: XCTestCase {
 
     func testSystemPromptSelectAndModeSpecificUpdateStaySeparated() throws {
         let harness = try makeHarness()
-        let normal = SettingsPresetMutationController.createSystemPromptPreset(
+        let normal = SystemPromptPresetStore.create(
             mode: SystemPromptPresetStore.normalMode,
             name: "Normal",
             context: harness.context,
@@ -88,19 +102,20 @@ final class SettingsPresetMutationControllerTests: XCTestCase {
         )
         var selectedNormalID: UUID?
 
-        XCTAssertTrue(SettingsPresetMutationController.selectNormalSystemPromptPreset(
+        XCTAssertTrue(SettingsPresetStore.select(
             id: normal.id,
             selectedID: &selectedNormalID,
             appSettings: harness.appSettings,
+            selectionKeyPath: \.selectedNormalSystemPromptPresetID,
             save: harness.save
         ))
         XCTAssertEqual(harness.appSettings.selectedNormalSystemPromptPresetID, normal.id)
 
-        XCTAssertTrue(SettingsPresetMutationController.updateNormalSystemPromptPreset(
+        XCTAssertTrue(SystemPromptPresetStore.updateNormalPreset(
             id: normal.id,
             name: "Normal Updated",
             prompt: "normal prompt",
-            presets: [normal],
+            in: [normal],
             save: harness.save
         ))
         XCTAssertEqual(normal.mode, SystemPromptPresetStore.normalMode)

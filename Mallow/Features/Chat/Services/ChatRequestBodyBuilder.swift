@@ -7,22 +7,7 @@
 
 import Foundation
 
-protocol ChatRequestBodyBuilding: Sendable {
-    func buildRequestBodyData(
-        model: String,
-        messagePayload: [[String: Any]],
-        developerPrompt: String?,
-        endpoint: ChatAPIEndpointCandidate,
-        apiAdvancedSettings: APIAdvancedSettings,
-        toolUseSettings: ToolUseSettings,
-        toolDefinitions: [ChatToolDefinition],
-        previousResponseID: String?,
-        thinkingCapability: ModelThinkingCapability?,
-        thinkingOption: ModelThinkingOption?
-    ) throws -> Data
-}
-
-struct ChatRequestBodyBuilder: ChatRequestBodyBuilding, Sendable {
+struct ChatRequestBodyBuilder: Sendable {
     private let advancedConfigurationApplier: ChatRequestAdvancedConfigurationApplier
     private let thinkingConfigurationApplier: ChatRequestThinkingConfigurationApplier
 
@@ -62,10 +47,9 @@ struct ChatRequestBodyBuilder: ChatRequestBodyBuilding, Sendable {
            let maximum = thinkingCapability?.maxOutputTokens {
             requestBody["max_tokens"] = maximum
         }
-        advancedConfigurationApplier.apply(to: &requestBody, model: model, endpoint: endpoint, settings: settings)
+        advancedConfigurationApplier.apply(to: &requestBody, endpoint: endpoint, settings: settings)
         thinkingConfigurationApplier.apply(
             to: &requestBody,
-            model: model,
             endpoint: endpoint,
             settings: settings,
             thinkingCapability: thinkingCapability,

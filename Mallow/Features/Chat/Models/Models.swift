@@ -14,7 +14,16 @@ enum ChatProvider: String, Codable, Sendable {
     case unknown = "unknown"
 
     var displayName: String {
-        ChatProviderDescriptorRegistry.displayName(for: self)
+        switch self {
+        case .openAI:
+            NSLocalizedString("PROVIDER_OPENAI", value: "OpenAI", comment: "Provider display name")
+        case .anthropic:
+            NSLocalizedString("PROVIDER_ANTHROPIC", value: "Anthropic", comment: "Provider display name")
+        case .lmStudio:
+            NSLocalizedString("PROVIDER_LM_STUDIO", value: "LM Studio", comment: "Provider display name")
+        case .unknown:
+            NSLocalizedString("COMMON_UNKNOWN", value: "Unknown", comment: "Provider display name")
+        }
     }
 }
 
@@ -80,6 +89,29 @@ enum ChatAPIFormatPreference: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    var displayName: String {
+        switch self {
+        case .automatic:
+            NSLocalizedString("COMMON_AUTOMATIC", value: "Automatic", comment: "Automatic API format preference")
+        case .openAIResponses:
+            NSLocalizedString("API_FORMAT_OPENAI_RESPONSES", value: "OpenAI Responses", comment: "API format preference")
+        case .openAIChatCompletions:
+            NSLocalizedString("API_FORMAT_OPENAI_CHAT_COMPLETIONS", value: "OpenAI Chat Completions", comment: "API format preference")
+        case .anthropic, .lmStudio:
+            providerHint?.displayName
+                ?? NSLocalizedString("COMMON_AUTOMATIC", value: "Automatic", comment: "Automatic API format preference")
+        }
+    }
+}
+
+struct ChatAPIFormatOption: Identifiable, Sendable {
+    let preference: ChatAPIFormatPreference
+    var id: String { preference.rawValue }
+    var displayName: String { preference.displayName }
+}
+
+enum ChatProviderDescriptorRegistry {
+    static let apiFormatOptions: [ChatAPIFormatOption] = ChatAPIFormatPreference.allCases.map(ChatAPIFormatOption.init)
 }
 
 struct ChatAPIEndpointCandidate: Hashable, Sendable {

@@ -122,9 +122,8 @@ extension GlobalAudioManager {
         if !p.isMeteringEnabled { p.isMeteringEnabled = true }
         p.updateMeters()
         let levels: VoiceAudioLevels
-        if let timeline = audioMotionTimelines[
-            safe: currentPlayingIndex
-        ] ?? nil {
+        if audioMotionTimelines.indices.contains(currentPlayingIndex),
+           let timeline = audioMotionTimelines[currentPlayingIndex] {
             levels = timeline.levels(at: p.currentTime)
         } else {
             let power = p.averagePower(forChannel: 0)
@@ -145,8 +144,6 @@ extension GlobalAudioManager {
 
         if newTime + 0.0005 >= currentTime {
             currentTime = newTime
-        } else {
-            currentTime = max(currentTime, newTime)
         }
 
         lastObservedPlaybackTime = p.currentTime

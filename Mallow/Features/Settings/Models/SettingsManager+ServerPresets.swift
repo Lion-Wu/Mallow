@@ -35,10 +35,8 @@ extension SettingsManager {
 
         guard settingsChanged || presetChanged else { return true }
 
-        guard entity != nil, context != nil else {
-            if settingsChanged {
-                serverSettings = nextSettings
-            }
+        guard let entity, context != nil else {
+            if settingsChanged { serverSettings = nextSettings }
             return true
         }
 
@@ -48,19 +46,14 @@ extension SettingsManager {
             selectedPreset.updatedAt = Date()
         }
 
-        var persistentStateChanged = false
-        if let entity {
-            if entity.serverAddress != serverAddress {
-                entity.serverAddress = serverAddress
-                persistentStateChanged = true
-            }
-            if entity.textLang != textLang {
-                entity.textLang = textLang
-                persistentStateChanged = true
-            }
-            if presetChanged {
-                persistentStateChanged = true
-            }
+        var persistentStateChanged = presetChanged
+        if entity.serverAddress != serverAddress {
+            entity.serverAddress = serverAddress
+            persistentStateChanged = true
+        }
+        if entity.textLang != textLang {
+            entity.textLang = textLang
+            persistentStateChanged = true
         }
 
         if persistentStateChanged {
@@ -72,9 +65,7 @@ extension SettingsManager {
                 return false
             }
         }
-        if settingsChanged {
-            serverSettings = nextSettings
-        }
+        if settingsChanged { serverSettings = nextSettings }
         if presetChanged {
             voiceServerPresets = voiceServerPresets.sorted { $0.updatedAt > $1.updatedAt }
         }
@@ -113,9 +104,7 @@ extension SettingsManager {
         guard settingsChanged || presetChanged else { return true }
 
         guard let entity, context != nil else {
-            if settingsChanged {
-                chatSettings = nextSettings
-            }
+            if settingsChanged { chatSettings = nextSettings }
             return true
         }
 
@@ -142,16 +131,13 @@ extension SettingsManager {
             selectedPreset.updatedAt = Date()
         }
 
-        var persistentStateChanged = false
+        var persistentStateChanged = presetChanged
         if entity.apiURL != apiURL {
             entity.apiURL = apiURL
             persistentStateChanged = true
         }
         if entity.selectedModel != selectedModel {
             entity.selectedModel = selectedModel
-            persistentStateChanged = true
-        }
-        if presetChanged {
             persistentStateChanged = true
         }
 
@@ -173,9 +159,7 @@ extension SettingsManager {
         }
 
         // Publish only after both persistent stores accepted the transaction.
-        if settingsChanged {
-            chatSettings = nextSettings
-        }
+        if settingsChanged { chatSettings = nextSettings }
         if presetChanged {
             chatServerPresets = chatServerPresets.sorted { $0.updatedAt > $1.updatedAt }
         }
@@ -184,42 +168,37 @@ extension SettingsManager {
 
     func createVoiceServerPreset(name: String = String(localized: "PRESET_TITLE_NEW", defaultValue: "New Preset")) -> VoiceServerPreset? {
         guard let context else { return nil }
-        let preset = SettingsVoiceServerRuntime.createPreset(
-            name: name,
-            serverSettings: serverSettings,
+        let preset = SettingsPresetStore.insert(
+            VoiceServerPreset(name: name, serverAddress: serverSettings.serverAddress),
             context: context,
             save: saveContext(label:)
         )
-        voiceServerPresets = (voiceServerPresets + [preset]).sorted {
-            $0.updatedAt > $1.updatedAt
-        }
+        voiceServerPresets = (voiceServerPresets + [preset]).sorted { $0.updatedAt > $1.updatedAt }
         return preset
     }
 
     func deleteVoiceServerPreset(_ id: UUID) {
         guard let context else { return }
         let previousSelectedID = selectedVoiceServerPresetID
-        guard SettingsVoiceServerRuntime.deletePreset(
+        guard SettingsPresetStore.delete(
             id: id,
-            presets: voiceServerPresets,
+            from: voiceServerPresets,
             selectedID: &selectedVoiceServerPresetID,
             appSettings: entity,
+            selectionKeyPath: \.selectedVoiceServerPresetID,
             context: context,
             save: { _ in }
         ) else { return }
 
         let remainingPresets = voiceServerPresets.filter { $0.id != id }
         var nextSettings = serverSettings
-        if previousSelectedID == id, let entity {
-            _ = SettingsVoiceServerRuntime.applySelectedPresetToServerSettings(
-                presets: remainingPresets,
-                selectedID: selectedVoiceServerPresetID,
-                serverSettings: &nextSettings,
-                persistServerSettings: { settings in
-                    entity.serverAddress = settings.serverAddress
-                    entity.textLang = settings.textLang
-                }
-            )
+        if previousSelectedID == id, let entity,
+           let preset = SettingsPresetStore.selected(in: remainingPresets, id: selectedVoiceServerPresetID) {
+            nextSettings = ServerSettings(serverAddress: preset.serverAddress, textLang: serverSettings.textLang)
+            if nextSettings != serverSettings {
+                entity.serverAddress = nextSettings.serverAddress
+                entity.textLang = nextSettings.textLang
+            }
         }
 
         do {
@@ -232,40 +211,23 @@ extension SettingsManager {
         }
 
         voiceServerPresets = remainingPresets
-        if nextSettings != serverSettings {
-            serverSettings = nextSettings
-        }
-    }
-
-    func updateVoiceServerPreset(
-        id: UUID,
-        name: String? = nil
-    ) {
-        guard context != nil else { return }
-        if SettingsVoiceServerRuntime.updatePreset(
-            id: id,
-            name: name,
-            presets: voiceServerPresets,
-            save: saveContext(label:)
-        ) {
-            voiceServerPresets = voiceServerPresets.sorted { $0.updatedAt > $1.updatedAt }
-        }
+        if nextSettings != serverSettings { serverSettings = nextSettings }
     }
 
     func selectVoiceServerPreset(_ id: UUID?) {
-        guard context != nil, let e = entity else { return }
-        _ = SettingsVoiceServerRuntime.selectPreset(
-            id: id,
-            selectedID: &selectedVoiceServerPresetID,
-            appSettings: e,
-            presets: voiceServerPresets,
-            serverSettings: &serverSettings,
-            persistServerSettings: { settings in
-                e.serverAddress = settings.serverAddress
-                e.textLang = settings.textLang
-            },
-            save: saveContext(label:)
-        )
+        guard context != nil, let entity else { return }
+        guard selectedVoiceServerPresetID != id else { return }
+        selectedVoiceServerPresetID = id
+        entity.selectedVoiceServerPresetID = id
+        if let preset = SettingsPresetStore.selected(in: voiceServerPresets, id: id) {
+            let nextSettings = ServerSettings(serverAddress: preset.serverAddress, textLang: serverSettings.textLang)
+            if nextSettings != serverSettings {
+                serverSettings = nextSettings
+                entity.serverAddress = nextSettings.serverAddress
+                entity.textLang = nextSettings.textLang
+            }
+        }
+        saveContext(label: "select voice server preset")
     }
 
     func createChatServerPreset(name: String = String(localized: "PRESET_TITLE_NEW", defaultValue: "New Preset")) -> ChatServerPreset? {
@@ -303,9 +265,7 @@ extension SettingsManager {
             return nil
         }
 
-        chatServerPresets = (chatServerPresets + [preset]).sorted {
-            $0.updatedAt > $1.updatedAt
-        }
+        chatServerPresets = (chatServerPresets + [preset]).sorted { $0.updatedAt > $1.updatedAt }
         return preset
     }
 
@@ -313,28 +273,25 @@ extension SettingsManager {
         guard let context else { return }
         let previousSelectedID = selectedChatServerPresetID
         let previousAPIKey = chatAPIKeyStore.load(for: id)
-        guard ChatServerPresetStore.delete(
+        guard SettingsPresetStore.delete(
             id: id,
             from: chatServerPresets,
             selectedID: &selectedChatServerPresetID,
             appSettings: entity,
+            selectionKeyPath: \.selectedChatServerPresetID,
             context: context,
             save: { _ in }
         ) else { return }
 
         let remainingPresets = chatServerPresets.filter { $0.id != id }
         var nextSettings = chatSettings
-        if previousSelectedID == id, let entity {
-            _ = SettingsChatServerRuntime.applySelectedPresetToChatSettings(
-                presets: remainingPresets,
-                selectedID: selectedChatServerPresetID,
-                chatSettings: &nextSettings,
-                apiKeyStore: chatAPIKeyStore,
-                persistChatSettings: { settings in
-                    entity.apiURL = settings.apiURL
-                    entity.selectedModel = settings.selectedModel
-                }
-            )
+        if previousSelectedID == id, let entity,
+           let preset = SettingsPresetStore.selected(in: remainingPresets, id: selectedChatServerPresetID) {
+            nextSettings = chatSettings(for: preset)
+            if nextSettings != chatSettings {
+                entity.apiURL = nextSettings.apiURL
+                entity.selectedModel = nextSettings.selectedModel
+            }
         }
 
         let keyWriteResult = chatAPIKeyStore.write("", for: id)
@@ -359,65 +316,46 @@ extension SettingsManager {
         }
 
         chatServerPresets = remainingPresets
-        if nextSettings != chatSettings {
-            chatSettings = nextSettings
-        }
-    }
-
-    func updateChatServerPreset(
-        id: UUID,
-        name: String? = nil,
-        apiFormatPreference: ChatAPIFormatPreference? = nil
-    ) {
-        guard context != nil else { return }
-        if SettingsChatServerRuntime.updatePreset(
-            id: id,
-            name: name,
-            apiFormatPreference: apiFormatPreference,
-            presets: chatServerPresets,
-            save: saveContext(label:)
-        ) {
-            chatServerPresets = chatServerPresets.sorted { $0.updatedAt > $1.updatedAt }
-        }
+        if nextSettings != chatSettings { chatSettings = nextSettings }
     }
 
     func selectChatServerPreset(_ id: UUID?) {
-        guard context != nil, let e = entity else { return }
-        _ = SettingsChatServerRuntime.selectPreset(
-            id: id,
-            selectedID: &selectedChatServerPresetID,
-            appSettings: e,
-            presets: chatServerPresets,
-            chatSettings: &chatSettings,
-            apiKeyStore: chatAPIKeyStore,
-            persistChatSettings: { settings in
-                e.apiURL = settings.apiURL
-                e.selectedModel = settings.selectedModel
-            },
-            save: saveContext(label:)
-        )
+        guard context != nil, let entity else { return }
+        guard selectedChatServerPresetID != id else { return }
+        selectedChatServerPresetID = id
+        entity.selectedChatServerPresetID = id
+        if let preset = SettingsPresetStore.selected(in: chatServerPresets, id: id) {
+            let nextSettings = chatSettings(for: preset)
+            if nextSettings != chatSettings {
+                chatSettings = nextSettings
+                entity.apiURL = nextSettings.apiURL
+                entity.selectedModel = nextSettings.selectedModel
+            }
+        }
+        saveContext(label: "select chat server preset")
     }
 
     func applySelectedChatServerPresetToChatSettings() {
-        SettingsChatServerRuntime.applySelectedPresetToChatSettings(
-            presets: chatServerPresets,
-            selectedID: selectedChatServerPresetID,
-            chatSettings: &chatSettings,
-            apiKeyStore: chatAPIKeyStore,
-            persistChatSettings: { [unowned self] settings in
-                self.saveChatSettings(settings)
-            }
-        )
+        guard let preset = selectedChatServerPreset else { return }
+        let nextSettings = chatSettings(for: preset)
+        guard nextSettings != chatSettings else { return }
+        chatSettings = nextSettings
+        saveChatSettings(nextSettings)
     }
 
     func applySelectedVoiceServerPresetToServerSettings() {
-        SettingsVoiceServerRuntime.applySelectedPresetToServerSettings(
-            presets: voiceServerPresets,
-            selectedID: selectedVoiceServerPresetID,
-            serverSettings: &serverSettings,
-            persistServerSettings: { [unowned self] settings in
-                self.saveServerSettings(settings)
-            }
+        guard let preset = selectedVoiceServerPreset else { return }
+        let nextSettings = ServerSettings(serverAddress: preset.serverAddress, textLang: serverSettings.textLang)
+        guard nextSettings != serverSettings else { return }
+        serverSettings = nextSettings
+        saveServerSettings(nextSettings)
+    }
+
+    private func chatSettings(for preset: ChatServerPreset) -> ChatSettings {
+        ChatSettings(
+            apiURL: preset.apiURL,
+            selectedModel: preset.selectedModel,
+            apiKey: chatAPIKeyStore.load(for: preset.id)
         )
     }
 }

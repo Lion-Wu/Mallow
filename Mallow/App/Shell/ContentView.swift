@@ -23,64 +23,32 @@ struct ChatSessionNavigationRoute: Hashable {
 }
 
 struct ContentView: View {
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
     @EnvironmentObject var appEnvironment: AppEnvironment
-    @EnvironmentObject var audioManager: GlobalAudioManager
-    @EnvironmentObject var settingsManager: SettingsManager
-    @EnvironmentObject var chatSessionsViewModel: ChatSessionsViewModel
-    @EnvironmentObject var errorCenter: AppErrorCenter
-    @EnvironmentObject var voiceOverlayViewModel: MallowOverlayViewModel
-
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    #endif
     #if os(iOS) || os(tvOS)
+    @EnvironmentObject var settingsManager: SettingsManager
     @State private var iosNavigationPath: [ChatSessionNavigationRoute] = []
     @State private var isIOSSettingsPresented = false
     #endif
+    #if !os(visionOS)
+    @EnvironmentObject var chatSessionsViewModel: ChatSessionsViewModel
+    @EnvironmentObject var voiceOverlayViewModel: MallowOverlayViewModel
+    #endif
+    #if os(macOS)
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    #endif
 
     var body: some View {
-        Group {
         #if os(macOS)
-            macContent
+        macContent
         #elseif os(visionOS)
-            visionContent
+        VisionRootView()
         #else
-            iosContent
+        iosContent
         #endif
-        }
-        .alert(LocalizedStringResource("DATA_SAVING_ISSUE", defaultValue: "Data Saving Issue"), isPresented: persistenceWriteFailureAlertBinding) {
-            Button("COMMON_ACTION_OK") {
-                chatSessionsViewModel.clearPersistenceWriteFailure()
-            }
-        } message: {
-            Text(chatSessionsViewModel.persistenceWriteFailure?.message ?? "")
-        }
     }
-
-    private var persistenceWriteFailureAlertBinding: Binding<Bool> {
-        Binding(
-            get: { chatSessionsViewModel.persistenceWriteFailure != nil },
-            set: { isPresented in
-                if !isPresented {
-                    chatSessionsViewModel.clearPersistenceWriteFailure()
-                }
-            }
-        )
-    }
-
-    #if os(macOS)
-    private func openSettingsWindow() {
-        guard let app = NSApp else { return }
-        app.activate(ignoringOtherApps: true)
-
-        let selectors = ["showSettingsWindow:", "showPreferencesWindow:"]
-        for name in selectors {
-            let selector = Selector(name)
-            if app.responds(to: selector) {
-                app.sendAction(selector, to: nil, from: nil)
-                break
-            }
-        }
-    }
-    #endif
 }
 
 private extension ContentView {
@@ -95,7 +63,10 @@ private extension ContentView {
                     onConversationTap: { conversation in
                         chatSessionsViewModel.selectedSession = conversation
                     },
-                    onOpenSettings: { openSettingsWindow() }
+                    onOpenSettings: {
+                        NSApp?.activate(ignoringOtherApps: true)
+                        openSettings()
+                    }
                 )
             } detail: {
                 let activeSession = chatSessionsViewModel.selectedSession ?? chatSessionsViewModel.draftSession
@@ -115,13 +86,10 @@ private extension ContentView {
                 }
             }
         }
-        .overlay(voiceOverlayLayer)
         .background {
-#if os(macOS)
             WindowAccessor { window in
                 appEnvironment.realtimeVoiceWindowController.registerMainWindow(window)
             }
-#endif
         }
     }
 #endif
@@ -171,7 +139,13 @@ private extension ContentView {
         .sheet(isPresented: $isIOSSettingsPresented) {
             SettingsView(settingsManager: settingsManager)
         }
-        .overlay(voiceOverlayLayer)
+        .overlay {
+            if voiceOverlayViewModel.isPresented {
+                RealtimeVoiceOverlayView(viewModel: voiceOverlayViewModel)
+                    .transition(.opacity.combined(with: .scale))
+                    .zIndex(2000)
+            }
+        }
     }
 
     private func iosSession(with sessionID: UUID) -> ChatSession {
@@ -200,40 +174,11 @@ private extension ContentView {
         }
         AppHaptics.trigger(.selection)
     }
-
 #endif
-
-#if os(visionOS)
-    @ViewBuilder
-    var visionContent: some View {
-        VisionRootView()
-            .environmentObject(appEnvironment)
-            .environmentObject(audioManager)
-            .environmentObject(settingsManager)
-            .environmentObject(chatSessionsViewModel)
-            .environmentObject(errorCenter)
-            .environmentObject(voiceOverlayViewModel)
-    }
-#endif
-
-    @ViewBuilder
-    private var voiceOverlayLayer: some View {
-#if os(macOS)
-        EmptyView()
-#elseif os(visionOS)
-        EmptyView()
-#else
-        if voiceOverlayViewModel.isPresented {
-            RealtimeVoiceOverlayView(viewModel: voiceOverlayViewModel)
-                .transition(.opacity.combined(with: .scale))
-                .zIndex(2000)
-        }
-#endif
-    }
-
 }
 
-#Preview {
+@MainActor
+private func makeContentViewPreview(isVoicePresented: Bool = false) -> some View {
     let speechManager = SpeechInputManager()
     let audioManager = GlobalAudioManager.shared
     let settingsManager = SettingsManager.shared
@@ -260,6 +205,7 @@ private extension ContentView {
         configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
     )
     _ = chatSessions.attach(context: container.mainContext)
+    appEnvironment.voiceOverlayViewModel.isPresented = isVoicePresented
 
     return ContentView()
         .modelContainer(container)
@@ -270,48 +216,15 @@ private extension ContentView {
         .environmentObject(speechManager)
         .environmentObject(AppErrorCenter.shared)
         .environmentObject(appEnvironment.voiceOverlayViewModel)
+}
+
+#Preview {
+    makeContentViewPreview()
 }
 
 #if os(visionOS)
 #Preview("Vision Voice Session") {
-    let speechManager = SpeechInputManager()
-    let audioManager = GlobalAudioManager.shared
-    let settingsManager = SettingsManager.shared
-    let reachabilityMonitor = ServerReachabilityMonitor.shared
-    let chatSessions = ChatSessionsViewModel(
-        settingsManager: settingsManager,
-        reachability: reachabilityMonitor,
-        audioManager: audioManager
-    )
-    let appEnvironment = AppEnvironment(
-        audioManager: audioManager,
-        settingsManager: settingsManager,
-        chatSessionsViewModel: chatSessions,
-        speechInputManager: speechManager,
-        errorCenter: AppErrorCenter.shared,
-        reachabilityMonitor: reachabilityMonitor
-    )
-    let container = try! ModelContainer(
-        for: Schema([
-            ChatSession.self,
-            ChatMessage.self,
-            AppSettings.self
-        ], version: StartupPersistentStore.version),
-        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
-    )
-    _ = chatSessions.attach(context: container.mainContext)
-
-    appEnvironment.voiceOverlayViewModel.isPresented = true
-
-    return ContentView()
-        .modelContainer(container)
-        .environmentObject(appEnvironment)
-        .environmentObject(appEnvironment.audioManager)
-        .environmentObject(appEnvironment.settingsManager)
-        .environmentObject(chatSessions)
-        .environmentObject(speechManager)
-        .environmentObject(AppErrorCenter.shared)
-        .environmentObject(appEnvironment.voiceOverlayViewModel)
+    makeContentViewPreview(isVoicePresented: true)
 }
 #endif
 

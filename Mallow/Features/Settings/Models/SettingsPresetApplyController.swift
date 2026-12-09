@@ -7,34 +7,68 @@
 
 import Foundation
 
-@MainActor
-final class SettingsPresetApplyController {
-    typealias StatusPublisher = @MainActor @Sendable (TTSPresetApplyStatus) -> Void
-    typealias ApplyOperation = @MainActor (TTSPresetApplyRequest, @escaping StatusPublisher) async -> Void
+struct TTSPresetApplyStatus: Equatable {
+    var isApplying = false
+    var isRetrying = false
+    var retryAttempt = 0
+    var retryLastError: String?
+    var lastError: String?
+    var lastAppliedAt: Date?
+    var lastSucceeded = false
 
-    var onStatusChange: ((TTSPresetApplyStatus) -> Void)?
-    var connectionReporter: @MainActor @Sendable (ServerConnectionObservation) -> Void = { _ in } {
-        didSet { coordinator.connectionReporter = connectionReporter }
+    static let idle = TTSPresetApplyStatus()
+
+    func starting() -> TTSPresetApplyStatus {
+        TTSPresetApplyStatus(isApplying: true)
     }
 
-    private let coordinator: TTSPresetApplyCoordinator
+    func updatingRetry(_ retryStatus: TTSPresetApplyRetryStatus?) -> TTSPresetApplyStatus {
+        var next = self
+        next.isRetrying = retryStatus != nil
+        next.retryAttempt = retryStatus?.retryAttempt ?? 0
+        next.retryLastError = retryStatus?.lastErrorDescription
+        return next
+    }
 
-    private let applyOperation: ApplyOperation
+    func recordingFailure(_ message: String, at date: Date) -> TTSPresetApplyStatus {
+        var next = updatingRetry(nil)
+        next.isApplying = false
+        next.lastError = message
+        next.lastAppliedAt = date
+        next.lastSucceeded = false
+        return next
+    }
+
+    func recordingSuccess(at date: Date) -> TTSPresetApplyStatus {
+        var next = updatingRetry(nil)
+        next.isApplying = false
+        next.lastError = nil
+        next.lastAppliedAt = date
+        next.lastSucceeded = true
+        return next
+    }
+}
+
+@MainActor
+final class SettingsPresetApplyController {
+    var onStatusChange: ((TTSPresetApplyStatus) -> Void)?
+    var connectionReporter: @MainActor @Sendable (ServerConnectionObservation) -> Void = { _ in }
+
+    private let presetApplyService: TTSPresetApplyService
+    private let now: @Sendable () -> Date
     private(set) var status: TTSPresetApplyStatus
     private var didApplyOnLaunch = false
     private var generation = UUID()
     private var activeTask: Task<Void, Never>?
 
     init(
+        presetApplyService: TTSPresetApplyService = TTSPresetApplyService(),
         initialStatus: TTSPresetApplyStatus = .idle,
-        applyOperation: ApplyOperation? = nil
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
-        let coordinator = TTSPresetApplyCoordinator(initialStatus: initialStatus)
-        self.coordinator = coordinator
+        self.presetApplyService = presetApplyService
         self.status = initialStatus
-        self.applyOperation = applyOperation ?? { request, publish in
-            await coordinator.apply(request, publish: publish)
-        }
+        self.now = now
     }
 
     func applyOnLaunchIfNeeded(makeRequest: () -> TTSPresetApplyRequest?) async {
@@ -44,16 +78,36 @@ final class SettingsPresetApplyController {
     }
 
     func apply(_ request: TTSPresetApplyRequest?) async {
-        guard let request, activeTask == nil else { return }
+        guard let request, activeTask == nil, !status.isApplying else { return }
 
         let generation = generation
-        let applyOperation = applyOperation
         let task = Task { [weak self] in
-            guard !Task.isCancelled else { return }
-            await applyOperation(request) { [weak self] status in
-                guard let self, self.generation == generation else { return }
-                self.update(status)
+            guard !Task.isCancelled, let self else { return }
+            self.update(self.status.starting())
+
+            do {
+                let report = self.connectionReporter
+                try await self.presetApplyService.apply(
+                    request,
+                    connectionReporter: { await report($0) }
+                ) { [weak self] retryStatus in
+                    await MainActor.run {
+                        guard let self, self.generation == generation else { return }
+                        self.update(self.status.updatingRetry(retryStatus))
+                    }
+                }
+            } catch let applyError as TTSPresetApplyError {
+                guard self.generation == generation else { return }
+                self.update(self.status.recordingFailure(applyError.settingsMessage, at: self.now()))
+                return
+            } catch {
+                guard self.generation == generation else { return }
+                self.update(self.status.recordingFailure(error.localizedDescription, at: self.now()))
+                return
             }
+
+            guard self.generation == generation else { return }
+            self.update(self.status.recordingSuccess(at: self.now()))
         }
         activeTask = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
@@ -65,7 +119,6 @@ final class SettingsPresetApplyController {
         activeTask?.cancel()
         activeTask = nil
         didApplyOnLaunch = false
-        coordinator.reset()
         update(.idle)
     }
 

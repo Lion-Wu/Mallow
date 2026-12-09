@@ -13,38 +13,21 @@ struct ChatBufferedResponseParseResult {
     let metadata: ChatResponseMetadata
 }
 
-protocol ChatBufferedResponseParsing {
-    func parse(_ data: Data, style: ChatRequestStyle) -> ChatBufferedResponseParseResult
-}
+struct ChatBufferedResponseParser: Sendable {
+    private let textExtractor: ChatResponseTextExtractor
 
-struct ChatBufferedResponseParser: ChatBufferedResponseParsing {
-    private let metadataExtractor: ChatResponseMetadataExtracting
-    private let textExtractor: ChatResponseTextExtracting
-
-    init(
-        metadataExtractor: ChatResponseMetadataExtracting = ChatResponseMetadataExtractor(),
-        textExtractor: ChatResponseTextExtracting = ChatResponseTextExtractor()
-    ) {
-        self.metadataExtractor = metadataExtractor
+    init(textExtractor: ChatResponseTextExtractor = ChatResponseTextExtractor()) {
         self.textExtractor = textExtractor
     }
 
     func parse(_ data: Data, style: ChatRequestStyle) -> ChatBufferedResponseParseResult {
-        guard !data.isEmpty else { return .empty }
-        guard let raw = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !raw.isEmpty else {
+        guard !data.isEmpty,
+              let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let first = raw.first, first == "{" || first == "[",
+              let dictionary = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] else {
             return .empty
         }
-        guard let first = raw.first, first == "{" || first == "[" else {
-            // Likely SSE frames (`event:` / `data:`), not a plain JSON response body.
-            return .empty
-        }
-        guard let object = try? JSONSerialization.jsonObject(with: data, options: []),
-              let dictionary = object as? [String: Any] else {
-            return .empty
-        }
-        let metadata = metadataExtractor.extractResponseMetadata(from: dictionary, style: style)
+        let metadata = ChatResponseMetadata.extract(from: dictionary, style: style)
 
         if let errorObject = dictionary["error"] as? [String: Any],
            let message = errorObject["message"] as? String {
@@ -60,21 +43,17 @@ struct ChatBufferedResponseParser: ChatBufferedResponseParsing {
             }
         }
 
-        let recoveredText: String?
-        switch style {
+        let recoveredText: String? = switch style {
         case .lmStudioRESTV1:
-            recoveredText = textExtractor.extractLMStudioAssistantText(from: dictionary)
+            textExtractor.extractLMStudioAssistantText(from: dictionary)
         case .openAIResponses, .openAIChatCompletions:
-            recoveredText = textExtractor.extractOpenAIAssistantText(from: dictionary)
+            textExtractor.extractOpenAIAssistantText(from: dictionary)
         case .anthropicMessages:
-            recoveredText = textExtractor.extractAnthropicAssistantText(from: dictionary)
+            textExtractor.extractAnthropicAssistantText(from: dictionary)
         }
 
-        if let text = recoveredText {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return ChatBufferedResponseParseResult(text: trimmed, errorMessage: nil, metadata: metadata)
-            }
+        if let text = recoveredText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return ChatBufferedResponseParseResult(text: text, errorMessage: nil, metadata: metadata)
         }
 
         return ChatBufferedResponseParseResult(text: nil, errorMessage: nil, metadata: metadata)

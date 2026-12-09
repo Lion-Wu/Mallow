@@ -54,30 +54,12 @@ nonisolated enum ChatImageQuickLookSupport {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased() ?? ""
 
-        if let type = UTType(mimeType: normalized),
-           let fileExtension = type.preferredFilenameExtension,
+        let canonical = normalized == "image/jpg" ? "image/jpeg" : normalized
+        if let fileExtension = UTType(mimeType: canonical)?.preferredFilenameExtension,
            !fileExtension.isEmpty {
             return fileExtension
         }
-
-        switch normalized {
-        case "image/jpeg", "image/jpg":
-            return "jpg"
-        case "image/png":
-            return "png"
-        case "image/gif":
-            return "gif"
-        case "image/webp":
-            return "webp"
-        case "image/heic", "image/heif":
-            return "heic"
-        case "image/tiff":
-            return "tiff"
-        case "image/bmp":
-            return "bmp"
-        default:
-            return "jpg"
-        }
+        return "jpg"
     }
 }
 #endif

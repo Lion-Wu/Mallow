@@ -63,27 +63,36 @@ struct AppleSpeechVoiceOption: Identifiable, Equatable {
 @MainActor
 final class SettingsViewModel: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
-    let suppression = SettingsViewModelSuppressionController()
+    private var syncDepth = 0
     private var didSyncAfterStoreLoad = false
+    private var editingContextID: ObjectIdentifier?
+
+    var isSynchronizingFromManager: Bool { syncDepth > 0 }
+
+    func performSynchronized(_ body: () -> Void) {
+        syncDepth += 1
+        defer { syncDepth -= 1 }
+        body()
+    }
 
     // MARK: - Settings
     // Text entry is kept as a UI draft and committed on submit/focus loss/settings close.
     // This avoids synchronous SwiftData/Keychain work for every typed character.
-    @Published var serverAddress: String
-    @Published var textLang: String
+    @Published var serverAddress = ""
+    @Published var textLang = ""
 
-    @Published var apiURL: String
-    @Published var selectedModel: String {
+    @Published var apiURL = ""
+    @Published var selectedModel = "" {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
+            guard !isSynchronizingFromManager else { return }
             commitChatServerEdits()
         }
     }
-    @Published var chatAPIKey: String
+    @Published var chatAPIKey = ""
 
-    @Published var enableStreaming: Bool {
+    @Published var enableStreaming = true {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
+            guard !isSynchronizingFromManager else { return }
             saveVoiceSettings()
             if enableStreaming {
                 // Force `cut0` when streaming is enabled.
@@ -91,9 +100,9 @@ final class SettingsViewModel: ObservableObject {
             }
         }
     }
-    @Published var ttsProvider: TTSProvider {
+    @Published var ttsProvider: TTSProvider = .gptSoVITS {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
+            guard !isSynchronizingFromManager else { return }
             saveVoiceSettings()
             if ttsProvider == .personalVoice {
                 activatePersonalVoiceProvider()
@@ -102,13 +111,13 @@ final class SettingsViewModel: ObservableObject {
     }
     @Published var appleSpeechVoiceIdentifier: String? {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
+            guard !isSynchronizingFromManager else { return }
             saveVoiceSettings()
         }
     }
     @Published var personalVoiceIdentifier: String? {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
+            guard !isSynchronizingFromManager else { return }
             saveVoiceSettings()
         }
     }
@@ -116,30 +125,32 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var personalVoiceAuthorizationStatus: AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus
     @Published private(set) var isRequestingPersonalVoiceAuthorization = false
 
-    @Published var autoSplit: String {
+    @Published var autoSplit = SettingsDefaults.autoSplit {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
-            saveModelSettings()
+            guard !isSynchronizingFromManager else { return }
+            settingsManager.updateModelSettings(
+                modelId: settingsManager.modelSettings.modelId,
+                language: settingsManager.modelSettings.language,
+                autoSplit: autoSplit
+            )
         }
     }
-    @Published var modelId: String { didSet { if !suppression.isActive(.autoSaves) { saveModelSettings() } } }
-    @Published var language: String { didSet { if !suppression.isActive(.autoSaves) { saveModelSettings() } } }
-    @Published var hapticFeedbackEnabled: Bool {
+    @Published var hapticFeedbackEnabled = true {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
-            saveHapticFeedbackSettings()
+            guard !isSynchronizingFromManager else { return }
+            settingsManager.updateHapticFeedbackEnabled(hapticFeedbackEnabled)
         }
     }
-    @Published var apiAdvancedSettings: APIAdvancedSettings {
+    @Published var apiAdvancedSettings: APIAdvancedSettings = .defaults {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
-            saveAPIAdvancedSettings()
+            guard !isSynchronizingFromManager else { return }
+            settingsManager.updateAPIAdvancedSettings(apiAdvancedSettings)
         }
     }
-    @Published var toolUseSettings: ToolUseSettings {
+    @Published var toolUseSettings: ToolUseSettings = .defaults {
         didSet {
-            guard !suppression.isActive(.autoSaves) else { return }
-            saveToolUseSettings()
+            guard !isSynchronizingFromManager else { return }
+            settingsManager.updateToolUseSettings(toolUseSettings)
         }
     }
 
@@ -157,140 +168,93 @@ final class SettingsViewModel: ObservableObject {
     // MARK: - Preset bindings for the UI
     typealias PresetSummary = SettingsPresetSummary
 
-    // MARK: - Voice server presets
+    // Voice server presets
     @Published var voiceServerPresetList: [PresetSummary] = []
     @Published var selectedVoiceServerPresetID: UUID? {
         didSet {
-            if !suppression.isActive(.voiceServerPresetDidSet) {
-                commitVoiceServerEdits()
-                presetBindingController.selectVoiceServerPreset(selectedVoiceServerPresetID)
-                refreshFromSettingsManager()
-            }
+            guard !isSynchronizingFromManager else { return }
+            commitVoiceServerEdits()
+            settingsManager.selectVoiceServerPreset(selectedVoiceServerPresetID)
+            refreshFromSettingsManager()
         }
     }
-    @Published var voiceServerPresetName: String = ""
+    @Published var voiceServerPresetName = ""
 
-    // MARK: - Chat server presets
+    // Chat server presets
     @Published var chatServerPresetList: [PresetSummary] = []
     @Published var selectedChatServerPresetID: UUID? {
         didSet {
-            if !suppression.isActive(.chatServerPresetDidSet) {
-                commitChatServerEdits()
-                presetBindingController.selectChatServerPreset(selectedChatServerPresetID)
-                refreshFromSettingsManager()
-            }
+            guard !isSynchronizingFromManager else { return }
+            commitChatServerEdits()
+            settingsManager.selectChatServerPreset(selectedChatServerPresetID)
+            refreshFromSettingsManager()
         }
     }
-    @Published var chatServerPresetName: String = ""
+    @Published var chatServerPresetName = ""
     @Published var selectedChatAPIFormatPreference: ChatAPIFormatPreference = .automatic {
         didSet {
-            guard !suppression.isActive(.saveChatServerPresetFormat) else { return }
+            guard !isSynchronizingFromManager else { return }
             commitChatServerEdits()
         }
     }
 
+    // Voice presets
     @Published var presetList: [PresetSummary] = []
     @Published var selectedPresetID: UUID? {
         didSet {
-            if !suppression.isActive(.voicePresetDidSet) {
-                commitVoicePresetEdits()
-                presetBindingController.selectVoicePreset(selectedPresetID, apply: true)
-                // Reload the preset fields after switching selection.
-                loadSelectedPresetFields()
-            }
+            guard !isSynchronizingFromManager else { return }
+            commitVoicePresetEdits()
+            settingsManager.selectPreset(selectedPresetID, apply: true)
+            syncVoicePresetFromManager()
         }
     }
+    @Published var presetName = ""
+    @Published var presetRefAudioPath = ""
+    @Published var presetPromptText = ""
+    @Published var presetPromptLang = SettingsDefaults.promptLang
+    @Published var presetGPTWeightsPath = ""
+    @Published var presetSoVITSWeightsPath = ""
 
-    @Published var presetName: String = ""
-    @Published var presetRefAudioPath: String = ""
-    @Published var presetPromptText: String = ""
-    @Published var presetPromptLang: String = "auto"
-    @Published var presetGPTWeightsPath: String = ""
-    @Published var presetSoVITSWeightsPath: String = ""
-
-    // MARK: - System prompt presets (normal / voice are separate)
-
+    // System prompt presets (normal / voice are separate)
     @Published var normalSystemPromptPresetList: [PresetSummary] = []
     @Published var selectedNormalSystemPromptPresetID: UUID? {
         didSet {
-            if !suppression.isActive(.normalSystemPromptDidSet) {
-                commitNormalSystemPromptEdits()
-                presetBindingController.selectNormalSystemPromptPreset(selectedNormalSystemPromptPresetID)
-                loadSelectedNormalSystemPromptPresetFields()
-            }
+            guard !isSynchronizingFromManager else { return }
+            commitNormalSystemPromptEdits()
+            settingsManager.selectNormalSystemPromptPreset(selectedNormalSystemPromptPresetID)
+            syncNormalSystemPromptFromManager()
         }
     }
-    @Published var normalSystemPromptPresetName: String = ""
-    @Published var normalSystemPromptPrompt: String = ""
+    @Published var normalSystemPromptPresetName = ""
+    @Published var normalSystemPromptPrompt = ""
 
     @Published var voiceSystemPromptPresetList: [PresetSummary] = []
     @Published var selectedVoiceSystemPromptPresetID: UUID? {
         didSet {
-            if !suppression.isActive(.voiceSystemPromptDidSet) {
-                commitVoiceSystemPromptEdits()
-                presetBindingController.selectVoiceSystemPromptPreset(selectedVoiceSystemPromptPresetID)
-                loadSelectedVoiceSystemPromptPresetFields()
-            }
+            guard !isSynchronizingFromManager else { return }
+            commitVoiceSystemPromptEdits()
+            settingsManager.selectVoiceSystemPromptPreset(selectedVoiceSystemPromptPresetID)
+            syncVoiceSystemPromptFromManager()
         }
     }
-    @Published var voiceSystemPromptPresetName: String = ""
-    @Published var voiceSystemPromptPrompt: String = ""
+    @Published var voiceSystemPromptPresetName = ""
+    @Published var voiceSystemPromptPrompt = ""
 
     // MARK: - Dependency
     let settingsManager: SettingsManager
-    private var editingContextID: ObjectIdentifier?
-    let presetBindingController: SettingsPresetBindingController
-
-    func withSuppressed(
-        _ flag: SettingsViewModelSuppressionController.Flag,
-        perform body: () -> Void
-    ) {
-        suppression.withSuppressed(flag, perform: body)
-    }
-
-    func withSuppressed(
-        _ flags: [SettingsViewModelSuppressionController.Flag],
-        perform body: () -> Void
-    ) {
-        suppression.withSuppressed(flags, perform: body)
-    }
 
     // MARK: - Init
-    init(
-        settingsManager: SettingsManager = .shared
-    ) {
+    init(settingsManager: SettingsManager = .shared) {
         self.settingsManager = settingsManager
-        self.presetBindingController = SettingsPresetBindingController(settingsManager: settingsManager)
-        // Seed values from the current in-memory state. A later SwiftData attach may update the manager,
-        // so we also listen for the first post-load signal and resync.
-        serverAddress = ""
-        textLang = ""
-
-        apiURL = ""
-        selectedModel = ""
-        chatAPIKey = ""
-        selectedChatAPIFormatPreference = .automatic
-
-        selectedVoiceServerPresetID = nil
-
-        enableStreaming = true
-        ttsProvider = .gptSoVITS
-        appleSpeechVoiceIdentifier = nil
-        personalVoiceIdentifier = nil
-        personalVoiceAuthorizationStatus = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
-
-        autoSplit = "cut0"
-        modelId = ""
-        language = "auto"
-        hapticFeedbackEnabled = true
-        apiAdvancedSettings = .defaults
-        toolUseSettings = .defaults
+        self.personalVoiceAuthorizationStatus = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
 
         refreshFromSettingsManager()
         bindModelCatalogUpdates()
         bindInitialStoreSync()
         bindAppleSpeechVoiceChanges()
     }
+
+    // MARK: - Model capabilities
 
     var shouldShowUnknownModelImageInputToggle: Bool {
         let model = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -338,9 +302,20 @@ final class SettingsViewModel: ObservableObject {
         objectWillChange.send()
     }
 
-    var toolUseStatusMessage: String? {
-        nil
+    var isSelectedUnknownModelImageInputEnabled: Bool {
+        let model = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else { return false }
+        return settingsManager.chatModelCapabilities.imageInputManualOverride(for: model) == true
     }
+
+    func setSelectedUnknownModelImageInputEnabled(_ enabled: Bool) {
+        let model = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else { return }
+        settingsManager.chatModelCapabilities.setImageInputManualOverride(enabled, for: model)
+        objectWillChange.send()
+    }
+
+    // MARK: - OpenAI Responses stateful endpoints
 
     var openAIResponsesStatefulEndpoint: ChatAPIEndpointCandidate? {
         let trimmedAPIURL = apiURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -351,28 +326,20 @@ final class SettingsViewModel: ObservableObject {
         let styleHint = selectedChatAPIFormatPreference.requestStyleHint
             ?? settingsManager.chatModelCapabilities.detectedRequestStyle(for: trimmedAPIURL)
         return DefaultChatEndpointResolver()
-            .streamingCandidates(
-                for: trimmedAPIURL,
-                providerHint: providerHint,
-                styleHint: styleHint
-            )
+            .streamingCandidates(for: trimmedAPIURL, providerHint: providerHint, styleHint: styleHint)
             .first(where: ToolUseSettings.supportsProviderContinuationIDPreference)
     }
 
     var currentOpenAIResponsesStatefulEndpointURL: String? {
-        guard let endpoint = openAIResponsesStatefulEndpoint else { return nil }
-        return ToolUseSettings.providerContinuationIDPreferenceKey(for: endpoint)
+        openAIResponsesStatefulEndpoint.flatMap(ToolUseSettings.providerContinuationIDPreferenceKey(for:))
     }
 
     var isCurrentOpenAIResponsesStatefulEndpointEnabled: Bool {
-        guard let endpoint = openAIResponsesStatefulEndpoint else { return false }
-        return toolUseSettings.isOpenAIResponsesStatefulChatEnabled(for: endpoint)
+        openAIResponsesStatefulEndpoint.map { toolUseSettings.isOpenAIResponsesStatefulChatEnabled(for: $0) } ?? false
     }
 
     var openAIResponsesStatefulEndpointURLs: [String] {
-        ToolUseSettings.normalizedOpenAIResponsesStatefulEndpointURLs(
-            toolUseSettings.openAIResponsesStatefulEndpointURLs
-        )
+        ToolUseSettings.normalizedOpenAIResponsesStatefulEndpointURLs(toolUseSettings.openAIResponsesStatefulEndpointURLs)
     }
 
     func enableStatefulChatForCurrentOpenAIResponsesEndpoint() {
@@ -386,20 +353,6 @@ final class SettingsViewModel: ObservableObject {
         var next = toolUseSettings
         next.removeOpenAIResponsesStatefulEndpointURL(endpointURL)
         toolUseSettings = next
-    }
-
-    var isSelectedUnknownModelImageInputEnabled: Bool {
-        let model = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty else { return false }
-        return settingsManager.chatModelCapabilities.imageInputManualOverride(for: model) == true
-    }
-
-    func setSelectedUnknownModelImageInputEnabled(_ enabled: Bool) {
-        let model = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty else { return }
-        // Persist explicit per-model choice for unknown-capability models.
-        settingsManager.chatModelCapabilities.setImageInputManualOverride(enabled, for: model)
-        objectWillChange.send()
     }
 
     // MARK: - Networking (List Models)
@@ -424,7 +377,7 @@ final class SettingsViewModel: ObservableObject {
                 let settings = self.settingsManager.chatSettings
                 guard ChatAPIEndpointResolver.normalizedAPIBaseKey(self.apiURL) == ChatAPIEndpointResolver.normalizedAPIBaseKey(settings.apiURL),
                       self.chatAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) == settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                self.withSuppressed(.autoSaves) {
+                self.performSynchronized {
                     self.selectedModel = settings.selectedModel
                 }
             }
@@ -436,9 +389,8 @@ final class SettingsViewModel: ObservableObject {
         let s = settingsManager.serverSettings
         let c = settingsManager.chatSettings
         let v = settingsManager.voiceSettings
-        let m = settingsManager.modelSettings
 
-        withSuppressed(.autoSaves) {
+        performSynchronized {
             serverAddress = s.serverAddress
             textLang = s.textLang
 
@@ -453,17 +405,15 @@ final class SettingsViewModel: ObservableObject {
             hapticFeedbackEnabled = settingsManager.hapticFeedbackEnabled
             apiAdvancedSettings = settingsManager.apiAdvancedSettings
             toolUseSettings = settingsManager.toolUseSettings
+            autoSplit = settingsManager.modelSettings.autoSplit
 
-            autoSplit = m.autoSplit
-            modelId = m.modelId
-            language = m.language
+            syncVoiceServerPresetFromManager()
+            syncChatServerPresetFromManager()
+            syncVoicePresetFromManager()
+            syncNormalSystemPromptFromManager()
+            syncVoiceSystemPromptFromManager()
         }
 
-        reloadVoiceServerPresetListAndSelection()
-        reloadChatServerPresetListAndSelection()
-        reloadPresetListAndSelection()
-        loadSelectedPresetFields()
-        reloadSystemPromptPresetListsAndSelections()
         refreshAvailableAppleSpeechVoices()
     }
 
@@ -471,10 +421,7 @@ final class SettingsViewModel: ObservableObject {
         settingsManager.$presets
             .receive(on: RunLoop.main)
             .sink { [weak self] presets in
-                guard let self else { return }
-                guard !self.didSyncAfterStoreLoad else { return }
-                // Presets are only loaded from SwiftData after the model context is attached.
-                guard !presets.isEmpty else { return }
+                guard let self, !self.didSyncAfterStoreLoad, !presets.isEmpty else { return }
                 self.didSyncAfterStoreLoad = true
                 self.refreshFromSettingsManager()
             }
@@ -489,6 +436,8 @@ final class SettingsViewModel: ObservableObject {
             }
             .store(in: &cancellables)
     }
+
+    // MARK: - Apple Speech & Personal Voice
 
     func refreshAvailableAppleSpeechVoices() {
         personalVoiceAuthorizationStatus = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
@@ -543,8 +492,7 @@ final class SettingsViewModel: ObservableObject {
 
     @discardableResult
     func commitVoiceServerEdits() -> Bool {
-        guard !suppression.isActive(.autoSaves),
-              !suppression.isActive(.saveVoiceServerPreset) else { return true }
+        guard !isSynchronizingFromManager else { return true }
         let didCommit = settingsManager.commitSelectedVoiceServerSettings(
             name: voiceServerPresetName,
             serverAddress: serverAddress,
@@ -554,22 +502,14 @@ final class SettingsViewModel: ObservableObject {
             refreshFromSettingsManager()
             return false
         }
-        let presets = presetBindingController.voiceServerBinding().presets
-        if voiceServerPresetList != presets {
-            voiceServerPresetList = presets
-        }
+        let presets = SettingsPresetStore.summaries(from: settingsManager.voiceServerPresets)
+        if voiceServerPresetList != presets { voiceServerPresetList = presets }
         return true
-    }
-
-    func saveToolUseSettings() {
-        settingsManager.updateToolUseSettings(toolUseSettings)
     }
 
     @discardableResult
     func commitChatServerEdits() -> Bool {
-        guard !suppression.isActive(.autoSaves),
-              !suppression.isActive(.saveChatServerPreset),
-              !suppression.isActive(.saveChatServerPresetFormat) else { return true }
+        guard !isSynchronizingFromManager else { return true }
         let didCommit = settingsManager.commitSelectedChatServerSettings(
             name: chatServerPresetName,
             apiURL: apiURL,
@@ -581,10 +521,8 @@ final class SettingsViewModel: ObservableObject {
             refreshFromSettingsManager()
             return false
         }
-        let presets = presetBindingController.chatServerBinding().presets
-        if chatServerPresetList != presets {
-            chatServerPresetList = presets
-        }
+        let presets = SettingsPresetStore.summaries(from: settingsManager.chatServerPresets)
+        if chatServerPresetList != presets { chatServerPresetList = presets }
         return true
     }
 
@@ -600,7 +538,15 @@ final class SettingsViewModel: ObservableObject {
         commitVoiceSystemPromptEdits()
     }
 
-    func saveVoiceSettings() {
+    func resetDeveloperSettingsToDefaults() {
+        performSynchronized {
+            apiAdvancedSettings = .defaults
+            toolUseSettings = toolUseSettings.resettingDeveloperRequestPolicyToDefaults()
+        }
+        settingsManager.resetDeveloperSettingsToDefaults()
+    }
+
+    private func saveVoiceSettings() {
         settingsManager.updateVoiceSettings(
             enableStreaming: enableStreaming,
             provider: ttsProvider,
@@ -608,36 +554,4 @@ final class SettingsViewModel: ObservableObject {
             personalVoiceIdentifier: personalVoiceIdentifier
         )
     }
-
-    func saveHapticFeedbackSettings() {
-        settingsManager.updateHapticFeedbackEnabled(hapticFeedbackEnabled)
-    }
-
-    func saveAPIAdvancedSettings() {
-        settingsManager.updateAPIAdvancedSettings(apiAdvancedSettings)
-    }
-
-    func resetAPIAdvancedSettingsToDefaults() {
-        withSuppressed(.autoSaves) {
-            apiAdvancedSettings = .defaults
-        }
-        settingsManager.resetAPIAdvancedSettingsToDefaults()
-    }
-
-    func resetDeveloperSettingsToDefaults() {
-        withSuppressed(.autoSaves) {
-            apiAdvancedSettings = .defaults
-            toolUseSettings = toolUseSettings.resettingDeveloperRequestPolicyToDefaults()
-        }
-        settingsManager.resetDeveloperSettingsToDefaults()
-    }
-
-    func saveModelSettings() {
-        settingsManager.updateModelSettings(
-            modelId: modelId,
-            language: language,
-            autoSplit: autoSplit
-        )
-    }
-
 }

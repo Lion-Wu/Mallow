@@ -18,27 +18,13 @@ struct LMStudioChatStreamEvent: Decodable {
     let output: String?
     let reason: String?
     let metadata: LMStudioChatStreamToolFailureMetadata?
-    let stats: LMStudioChatStreamStats?
     let response_id: String?
     let error: LMStudioChatStreamErrorPayload?
     let result: LMStudioChatStreamResult?
     let response: LMStudioChatStreamCompletedResponse?
 
     private enum CodingKeys: String, CodingKey {
-        case type
-        case content
-        case delta
-        case text
-        case output_text
-        case tool
-        case output
-        case reason
-        case metadata
-        case stats
-        case response_id
-        case error
-        case result
-        case response
+        case type, content, delta, text, output_text, tool, output, reason, metadata, response_id, error, result, response
     }
 
     init(from decoder: Decoder) throws {
@@ -55,7 +41,6 @@ struct LMStudioChatStreamEvent: Decodable {
         response_id = Self.decodeLooseText(from: container, forKey: .response_id)
 
         metadata = try? container.decodeIfPresent(LMStudioChatStreamToolFailureMetadata.self, forKey: .metadata)
-        stats = try? container.decodeIfPresent(LMStudioChatStreamStats.self, forKey: .stats)
         error = try? container.decodeIfPresent(LMStudioChatStreamErrorPayload.self, forKey: .error)
         result = try? container.decodeIfPresent(LMStudioChatStreamResult.self, forKey: .result)
         response = try? container.decodeIfPresent(LMStudioChatStreamCompletedResponse.self, forKey: .response)
@@ -68,37 +53,11 @@ struct LMStudioChatStreamEvent: Decodable {
         if let direct = try? container.decodeIfPresent(String.self, forKey: key) {
             return direct
         }
-        if let fallback = try? container.decodeIfPresent(AnyDecodable.self, forKey: key) {
-            let flattened = flattenLooseValue(fallback.value)
+        if let fallback = try? container.decodeIfPresent(JSONValue.self, forKey: key) {
+            let flattened = fallback.flattenedText(preferredKeys: ["content", "text", "delta", "output_text", "message", "value"])
             return flattened.isEmpty ? nil : flattened
         }
         return nil
-    }
-
-    private static func flattenLooseValue(_ value: Any) -> String {
-        if let text = value as? String {
-            return text
-        }
-        if let number = value as? NSNumber {
-            return number.stringValue
-        }
-        if let object = value as? [String: AnyDecodable] {
-            for key in ["content", "text", "delta", "output_text", "message", "value"] {
-                if let candidate = object[key] {
-                    let flattened = flattenLooseValue(candidate.value)
-                    if !flattened.isEmpty {
-                        return flattened
-                    }
-                }
-            }
-            return object.keys.sorted().compactMap { key in
-                object[key].map { flattenLooseValue($0.value) }
-            }.joined()
-        }
-        if let array = value as? [Any] {
-            return array.map(flattenLooseValue).joined()
-        }
-        return ""
     }
 }
 
@@ -109,10 +68,7 @@ struct LMStudioChatStreamErrorPayload: Decodable {
     let param: String?
 
     private enum CodingKeys: String, CodingKey {
-        case type
-        case message
-        case code
-        case param
+        case type, message, code, param
     }
 
     init(from decoder: Decoder) throws {
@@ -146,34 +102,11 @@ struct LMStudioChatStreamToolFailureMetadata: Decodable {
 
 struct LMStudioChatStreamResult: Decodable {
     let output: [LMStudioChatStreamOutputItem]?
-    let stats: LMStudioChatStreamStats?
     let response_id: String?
     let model_instance_id: String?
 
-    var primaryMessageText: String {
-        guard let output else { return "" }
-        for item in output {
-            let normalizedType = item.normalizedType
-            if normalizedType == "reasoning" || normalizedType == "tool_call" || normalizedType == "invalid_tool_call" {
-                continue
-            }
-            let text = item.contentText
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                return text
-            }
-        }
-        return ""
-    }
-
-    var reasoningText: String {
-        guard let output else { return "" }
-        return output
-            .filter { $0.normalizedType == "reasoning" }
-            .map(\.contentText)
-            .joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    var primaryMessageText: String { output?.primaryMessageText ?? "" }
+    var reasoningText: String { output?.reasoningText ?? "" }
 }
 
 struct LMStudioChatStreamCompletedResponse: Decodable {
@@ -181,27 +114,28 @@ struct LMStudioChatStreamCompletedResponse: Decodable {
     let output_text: String?
     let content: String?
     let text: String?
-    let stats: LMStudioChatStreamStats?
     let response_id: String?
 
     var primaryMessageText: String {
-        if let output_text, !output_text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return output_text
+        for candidate in [output_text, text, content] {
+            if let candidate, !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return candidate
+            }
         }
-        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return text
-        }
-        if let content, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return content
-        }
-        guard let output else { return "" }
-        for item in output {
+        return output?.primaryMessageText ?? ""
+    }
+
+    var reasoningText: String { output?.reasoningText ?? "" }
+}
+
+private extension Array where Element == LMStudioChatStreamOutputItem {
+    var primaryMessageText: String {
+        for item in self {
             let normalizedType = item.normalizedType
             if normalizedType == "reasoning" || normalizedType == "tool_call" || normalizedType == "invalid_tool_call" {
                 continue
             }
-            let text = item.contentText
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = item.contentText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
                 return text
             }
@@ -210,20 +144,11 @@ struct LMStudioChatStreamCompletedResponse: Decodable {
     }
 
     var reasoningText: String {
-        guard let output else { return "" }
-        return output
-            .filter { $0.normalizedType == "reasoning" }
+        filter { $0.normalizedType == "reasoning" }
             .map(\.contentText)
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
-}
-
-struct LMStudioChatStreamStats: Decodable {
-    let total_output_tokens: Double?
-    let reasoning_output_tokens: Double?
-    let tokens_per_second: Double?
-    let time_to_first_token_seconds: Double?
 }
 
 struct LMStudioChatStreamOutputItem: Decodable {
@@ -237,11 +162,7 @@ struct LMStudioChatStreamOutputItem: Decodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type
-        case content
-        case text
-        case value
-        case message
+        case type, content, text, value, message
     }
 
     init(from decoder: Decoder) throws {
@@ -261,8 +182,8 @@ struct LMStudioChatStreamOutputItem: Decodable {
             contentText = parts.compactMap(\.primaryText).joined()
             return
         }
-        if let fallback = try? container.decode(AnyDecodable.self, forKey: .content) {
-            contentText = LMStudioChatStreamOutputItem.flattenUnknownContent(fallback.value)
+        if let fallback = try? container.decode(JSONValue.self, forKey: .content) {
+            contentText = fallback.flattenedText(preferredKeys: ["text", "content"])
             return
         }
         if let directText = try? container.decode(String.self, forKey: .text) {
@@ -273,34 +194,12 @@ struct LMStudioChatStreamOutputItem: Decodable {
             contentText = directValue
             return
         }
-        if let fallback = try? container.decode(AnyDecodable.self, forKey: .message) {
-            contentText = LMStudioChatStreamOutputItem.flattenUnknownContent(fallback.value)
+        if let fallback = try? container.decode(JSONValue.self, forKey: .message) {
+            contentText = fallback.flattenedText(preferredKeys: ["text", "content"])
             return
         }
 
         contentText = ""
-    }
-
-    private static func flattenUnknownContent(_ value: Any) -> String {
-        if let text = value as? String {
-            return text
-        }
-        if let number = value as? NSNumber {
-            return number.stringValue
-        }
-        if let object = value as? [String: AnyDecodable] {
-            if let text = object["text"]?.stringValue, !text.isEmpty {
-                return text
-            }
-            if let text = object["content"]?.stringValue, !text.isEmpty {
-                return text
-            }
-            return object.values.map { flattenUnknownContent($0.value) }.joined()
-        }
-        if let array = value as? [Any] {
-            return array.map(flattenUnknownContent).joined()
-        }
-        return ""
     }
 }
 
@@ -311,12 +210,8 @@ struct LMStudioChatStreamOutputContent: Decodable {
     let value: String?
 
     var primaryText: String? {
-        for candidate in [text, content, value] {
-            guard let candidate else { continue }
-            if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return candidate
-            }
-        }
-        return nil
+        [text, content, value]
+            .compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }

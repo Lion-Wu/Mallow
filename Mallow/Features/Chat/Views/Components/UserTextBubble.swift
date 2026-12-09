@@ -33,14 +33,14 @@ struct UserTextBubble: View {
                     onRemove: nil,
                     horizontalAlignment: .trailing
                 )
-                .frame(maxWidth: contentMaxWidthForUser(availableWidth: maxBubbleWidth), alignment: .trailing)
+                .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .trailing)
             }
 
             if !display.isEmpty {
                 Text(highlightedUserText(display))
                     .fixedSize(horizontal: false, vertical: true)
                     .bubbleStyle(isUser: true)
-                    .frame(maxWidth: contentMaxWidthForUser(availableWidth: maxBubbleWidth), alignment: .trailing)
+                    .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .trailing)
             }
 
             if text.count > maxCharacters {
@@ -50,7 +50,7 @@ struct UserTextBubble: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .padding(.top, 2)
-                .frame(maxWidth: contentMaxWidthForUser(availableWidth: maxBubbleWidth), alignment: .trailing)
+                .frame(maxWidth: contentMaxWidthForAssistant(availableWidth: maxBubbleWidth), alignment: .trailing)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

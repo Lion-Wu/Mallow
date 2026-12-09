@@ -51,7 +51,6 @@ final class ToolUseSettingsCodecTests: XCTestCase {
         var disabledRequestBody: [String: Any] = [:]
         ChatRequestAdvancedConfigurationApplier().apply(
             to: &disabledRequestBody,
-            model: "test-model",
             endpoint: remoteEndpoint,
             settings: disabledAdvancedSettings
         )
@@ -60,7 +59,6 @@ final class ToolUseSettingsCodecTests: XCTestCase {
         var enabledRequestBody: [String: Any] = [:]
         ChatRequestAdvancedConfigurationApplier().apply(
             to: &enabledRequestBody,
-            model: "test-model",
             endpoint: remoteEndpoint,
             settings: advancedSettings
         )

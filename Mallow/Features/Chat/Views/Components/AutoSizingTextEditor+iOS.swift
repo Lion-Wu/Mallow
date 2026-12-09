@@ -20,7 +20,7 @@ struct AutoSizingTextEditor: UIViewRepresentable {
     var maxPastedImages: Int = .max
     var onOverflowChange: (Bool) -> Void = { _ in }
     var onCommit: () -> Void = {}
-    var onPasteImages: ([(data: Data, mimeType: String?)]) -> Void = { _ in }
+    var onPasteImages: ([Data]) -> Void = { _ in }
 
     private func scheduleStateUpdate(
         measuredHeight: CGFloat,
@@ -162,7 +162,7 @@ struct AutoSizingTextEditor: UIViewRepresentable {
 
         var allowsImagePasting: Bool = true
         var maxPastedImages: Int = .max
-        var onPasteImages: ([(data: Data, mimeType: String?)]) -> Void = { _ in }
+        var onPasteImages: ([Data]) -> Void = { _ in }
 
         override var text: String! {
             didSet {
@@ -222,7 +222,9 @@ struct AutoSizingTextEditor: UIViewRepresentable {
             let pasteboard = UIPasteboard.general
             let providers = pasteboard.itemProviders
             let indexedImageProviders = providers.enumerated().compactMap { index, provider in
-                Self.itemProviderMayContainImage(provider) ? IndexedImageProvider(itemIndex: index, provider: provider) : nil
+                ChatImageAttachmentImporter.itemProviderMayContainImage(provider)
+                    ? IndexedImageProvider(itemIndex: index, provider: provider)
+                    : nil
             }
             guard !indexedImageProviders.isEmpty else {
                 super.paste(sender)
@@ -286,91 +288,18 @@ struct AutoSizingTextEditor: UIViewRepresentable {
             return false
         }
 
-        private static func importedImages(from providers: [NSItemProvider]) async -> [(data: Data, mimeType: String?)] {
-            var imported: [(data: Data, mimeType: String?)] = []
+        private static func importedImages(from providers: [NSItemProvider]) async -> [Data] {
+            var imported: [Data] = []
             imported.reserveCapacity(providers.count)
 
             for provider in providers {
                 guard !Task.isCancelled else { return imported }
-
-                let imageType = provider.registeredTypeIdentifiers
-                    .compactMap(UTType.init)
-                    .first(where: { $0.conforms(to: .image) })
-
-                guard let imageType,
-                      let data = try? await provider.loadDataRepresentationAsync(forTypeIdentifier: imageType.identifier),
-                      !data.isEmpty else {
-                    guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-                          let fileURL = try? await provider.loadFileURLAsync(),
-                          let payload = importedImageFilePayload(from: fileURL) else {
-                        continue
-                    }
-
-                    imported.append(payload)
-                    continue
+                if let data = await ChatImageAttachmentImporter.loadRawImageData(from: provider) {
+                    imported.append(data)
                 }
-
-                imported.append(PastedImagePayloadNormalizer.normalize(data: data, mimeTypeHint: imageType.preferredMIMEType))
             }
 
             return imported
-        }
-
-        private static func itemProviderMayContainImage(_ provider: NSItemProvider) -> Bool {
-            if itemProviderHasInlineImageData(provider) {
-                return true
-            }
-
-            guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else {
-                return false
-            }
-
-            guard let suggestedName = provider.suggestedName,
-                  !suggestedName.isEmpty else {
-                return true
-            }
-
-            let pathExtension = URL(fileURLWithPath: suggestedName).pathExtension
-            guard !pathExtension.isEmpty,
-                  let suggestedType = UTType(filenameExtension: pathExtension) else {
-                return false
-            }
-
-            return suggestedType.conforms(to: .image)
-        }
-
-        private static func itemProviderHasInlineImageData(_ provider: NSItemProvider) -> Bool {
-            provider.registeredTypeIdentifiers
-                .compactMap(UTType.init)
-                .contains(where: { $0.conforms(to: .image) })
-        }
-
-        private static func importedImageFilePayload(from fileURL: URL) -> (data: Data, mimeType: String?)? {
-            let didStartSecurityScope = fileURL.startAccessingSecurityScopedResource()
-            defer {
-                if didStartSecurityScope {
-                    fileURL.stopAccessingSecurityScopedResource()
-                }
-            }
-
-            if let contentType = (try? fileURL.resourceValues(forKeys: [.contentTypeKey]))?.contentType,
-               !contentType.conforms(to: .image) {
-                return nil
-            }
-
-            guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
-                return nil
-            }
-
-            let contentType = (try? fileURL.resourceValues(forKeys: [.contentTypeKey]))?.contentType
-            if contentType == nil, PastedImagePayloadNormalizer.sniffedMIMEType(from: data) == nil {
-                return nil
-            }
-
-            return PastedImagePayloadNormalizer.normalize(
-                data: data,
-                mimeTypeHint: contentType?.preferredMIMEType
-            )
         }
     }
 }

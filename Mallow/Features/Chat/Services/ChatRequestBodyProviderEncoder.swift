@@ -7,19 +7,6 @@
 
 import Foundation
 
-struct ChatRequestBodyEncodingContext {
-    let model: String
-    let messagePayload: [[String: Any]]
-    let developerPrompt: String?
-    let endpoint: ChatAPIEndpointCandidate
-    let apiAdvancedSettings: APIAdvancedSettings
-    let previousResponseID: String?
-}
-
-protocol ChatRequestBodyProviderEncoding {
-    func makeBaseRequestBody(_ context: ChatRequestBodyEncodingContext) -> [String: Any]
-}
-
 enum ChatRequestBodyProviderEncoder {
     static func supportsPreviousResponseContinuation(_ endpoint: ChatAPIEndpointCandidate) -> Bool {
         switch endpoint.style {
@@ -27,9 +14,7 @@ enum ChatRequestBodyProviderEncoder {
             return true
         case .openAIResponses:
             return ToolUseSettings.supportsProviderContinuationIDPreference(for: endpoint)
-        case .openAIChatCompletions:
-            return false
-        case .anthropicMessages:
+        case .openAIChatCompletions, .anthropicMessages:
             return false
         }
     }
@@ -58,117 +43,57 @@ enum ChatRequestBodyProviderEncoder {
         apiAdvancedSettings: APIAdvancedSettings,
         previousResponseID: String? = nil
     ) -> [String: Any] {
-        let context = ChatRequestBodyEncodingContext(
-            model: model,
-            messagePayload: messagePayload,
-            developerPrompt: developerPrompt,
-            endpoint: endpoint,
-            apiAdvancedSettings: apiAdvancedSettings.sanitized,
-            previousResponseID: previousResponseID
-        )
-        return encoder(for: endpoint).makeBaseRequestBody(context)
-    }
+        let settings = apiAdvancedSettings.sanitized
+        let continuationID = normalizedPreviousResponseID(previousResponseID, endpoint: endpoint)
 
-    private static func encoder(for endpoint: ChatAPIEndpointCandidate) -> ChatRequestBodyProviderEncoding {
         switch endpoint.style {
-        case .openAIResponses, .openAIChatCompletions:
-            return OpenAICompatibleRequestBodyEncoder()
-        case .lmStudioRESTV1:
-            return LMStudioRESTRequestBodyEncoder()
-        case .anthropicMessages:
-            return AnthropicMessagesRequestBodyEncoder()
-        }
-    }
-
-}
-
-private struct OpenAICompatibleRequestBodyEncoder: ChatRequestBodyProviderEncoding {
-    func makeBaseRequestBody(_ context: ChatRequestBodyEncodingContext) -> [String: Any] {
-        if context.endpoint.style == .openAIResponses {
-            let input = ChatRequestBodyProviderEncoder.isPreviousResponseContinuation(
-                previousResponseID: context.previousResponseID,
-                endpoint: context.endpoint
-            )
-            ? ChatProviderMessagePayloadEncoder.openAIResponsesLatestUserInput(from: context.messagePayload)
-            : ChatProviderMessagePayloadEncoder.openAIResponsesInput(
-                from: context.messagePayload,
-                includeInstructionMessages: false
-            )
-            var requestBody: [String: Any] = [
-                "model": context.model,
-                "stream": true,
-                "input": input
-            ]
-            if let instructions = ChatProviderMessagePayloadEncoder.openAIInstructions(
-                from: context.messagePayload,
-                developerPrompt: context.developerPrompt
-            ) {
+        case .openAIResponses:
+            let input = continuationID != nil
+                ? ChatProviderMessagePayloadEncoder.openAIResponsesLatestUserInput(from: messagePayload)
+                : ChatProviderMessagePayloadEncoder.openAIResponsesInput(from: messagePayload, includeInstructionMessages: false)
+            var requestBody: [String: Any] = ["model": model, "stream": true, "input": input]
+            if let instructions = ChatProviderMessagePayloadEncoder.openAIInstructions(from: messagePayload, developerPrompt: developerPrompt) {
                 requestBody["instructions"] = instructions
             }
             return requestBody
-        }
 
-        return [
-            "model": context.model,
-            "stream": true,
-            "stream_options": ["include_usage": true],
-            "messages": ChatProviderMessagePayloadEncoder.openAIChatCompletionsMessages(
-                from: context.messagePayload,
-                developerPrompt: context.developerPrompt
-            )
-        ]
-    }
-}
+        case .openAIChatCompletions:
+            return [
+                "model": model,
+                "stream": true,
+                "stream_options": ["include_usage": true],
+                "messages": ChatProviderMessagePayloadEncoder.openAIChatCompletionsMessages(
+                    from: messagePayload,
+                    developerPrompt: developerPrompt
+                )
+            ]
 
-private struct LMStudioRESTRequestBodyEncoder: ChatRequestBodyProviderEncoding {
-    func makeBaseRequestBody(_ context: ChatRequestBodyEncodingContext) -> [String: Any] {
-        let previousResponseID = context.previousResponseID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isPreviousResponseContinuation = ChatRequestBodyProviderEncoder.isPreviousResponseContinuation(
-            previousResponseID: previousResponseID,
-            endpoint: context.endpoint
-        )
-        let lmStudioInput: Any
-        if isPreviousResponseContinuation {
-            lmStudioInput = ChatProviderMessagePayloadEncoder.lmStudioRESTLatestUserInput(
-                from: context.messagePayload
-            )
-        } else {
-            lmStudioInput = ChatProviderMessagePayloadEncoder.lmStudioRESTInput(
-                from: context.messagePayload
-            )
-        }
-        var requestBody: [String: Any] = [
-            "model": context.model,
-            "stream": true,
-            "input": lmStudioInput
-        ]
-        if isPreviousResponseContinuation, let previousResponseID {
-            requestBody["previous_response_id"] = previousResponseID
-        }
-        if !isPreviousResponseContinuation,
-           let prompt = context.developerPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !prompt.isEmpty {
-            requestBody["system_prompt"] = prompt
-        }
-        return requestBody
-    }
-}
+        case .lmStudioRESTV1:
+            let lmStudioInput = continuationID != nil
+                ? ChatProviderMessagePayloadEncoder.lmStudioRESTLatestUserInput(from: messagePayload)
+                : ChatProviderMessagePayloadEncoder.lmStudioRESTInput(from: messagePayload)
+            var requestBody: [String: Any] = ["model": model, "stream": true, "input": lmStudioInput]
+            if let continuationID {
+                requestBody["previous_response_id"] = continuationID
+            } else if let prompt = developerPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
+                requestBody["system_prompt"] = prompt
+            }
+            return requestBody
 
-private struct AnthropicMessagesRequestBodyEncoder: ChatRequestBodyProviderEncoding {
-    func makeBaseRequestBody(_ context: ChatRequestBodyEncodingContext) -> [String: Any] {
-        var requestBody: [String: Any] = [
-            "model": context.model,
-            "stream": true,
-            "max_tokens": context.apiAdvancedSettings.anthropicMaxTokensEnabled
-                ? context.apiAdvancedSettings.anthropicMaxTokens
-                : APIAdvancedSettings.anthropicDefaultMaxTokens,
-            "messages": ChatProviderMessagePayloadEncoder.anthropicMessagesInput(from: context.messagePayload)
-        ]
-        if let prompt = context.developerPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !prompt.isEmpty {
-            requestBody["system"] = prompt
+        case .anthropicMessages:
+            var requestBody: [String: Any] = [
+                "model": model,
+                "stream": true,
+                "max_tokens": settings.anthropicMaxTokensEnabled
+                    ? settings.anthropicMaxTokens
+                    : APIAdvancedSettings.anthropicDefaultMaxTokens,
+                "messages": ChatProviderMessagePayloadEncoder.anthropicMessagesInput(from: messagePayload)
+            ]
+            if let prompt = developerPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
+                requestBody["system"] = prompt
+            }
+            return requestBody
         }
-        return requestBody
     }
 }
 
@@ -350,35 +275,15 @@ enum ChatProviderMessagePayloadEncoder {
                 continue
             }
 
-            var collectedText = ""
-            var collectedImages: [[String: Any]] = []
-
-            if let text = item["content"] as? String {
-                collectedText = text
-            } else if let parts = item["content"] as? [[String: Any]] {
-                for part in parts {
-                    let partType = ((part["type"] as? String) ?? "").lowercased()
-                    if partType == "text" {
-                        if let text = part["text"] as? String {
-                            collectedText += text
-                        }
-                    } else if let dataURL = imageDataURL(from: part) {
-                        collectedImages.append([
-                            "type": "image",
-                            "data_url": dataURL
-                        ])
-                    }
-                }
-            }
-
-            let trimmedText = collectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let extracted = textAndImages(from: item)
+            let trimmedText = extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedText.isEmpty {
                 let speaker = role == "assistant" ? "Assistant" : "User"
                 transcriptLines.append(isSingleUserMessage ? trimmedText : "\(speaker): \(trimmedText)")
             }
 
-            if role == "user", index == lastUserPayloadIndex, !collectedImages.isEmpty {
-                latestUserImages = collectedImages
+            if role == "user", index == lastUserPayloadIndex, !extracted.images.isEmpty {
+                latestUserImages = extracted.images
             }
         }
 

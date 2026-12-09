@@ -9,90 +9,41 @@ import Foundation
 
 extension SettingsManager {
     func reloadAndRepairPresetStoresAfterAttach() throws {
-        guard let context else { return }
+        guard let context, let entity else { return }
+        let defaultName = String(localized: "COMMON_DEFAULT", defaultValue: "Default")
 
-        voiceServerPresets = try VoiceServerPresetStore.fetch(from: context)
-        ensureDefaultVoiceServerPresetIfNeeded()
-        ensureSelectedVoiceServerPresetIsValid()
+        voiceServerPresets = try SettingsPresetStore.fetch(VoiceServerPreset.self, from: context)
+        selectedVoiceServerPresetID = bootstrapPresetStore(
+            presets: &voiceServerPresets,
+            appSettings: entity,
+            selectionKeyPath: \.selectedVoiceServerPresetID
+        ) {
+            VoiceServerPreset(name: defaultName, serverAddress: entity.serverAddress)
+        }
         applySelectedVoiceServerPresetToServerSettings()
 
-        chatServerPresets = try ChatServerPresetStore.fetch(from: context)
-        ensureDefaultChatServerPresetIfNeeded()
-        ensureSelectedChatServerPresetIsValid()
+        chatServerPresets = try SettingsPresetStore.fetch(ChatServerPreset.self, from: context)
+        selectedChatServerPresetID = bootstrapPresetStore(
+            presets: &chatServerPresets,
+            appSettings: entity,
+            selectionKeyPath: \.selectedChatServerPresetID
+        ) {
+            ChatServerPreset(name: defaultName, apiURL: entity.apiURL, selectedModel: entity.selectedModel)
+        }
         applySelectedChatServerPresetToChatSettings()
 
-        presets = try VoicePresetStore.fetch(from: context)
-        ensureDefaultPresetIfNeeded()
-        ensureSelectedPresetIsValid()
-
-        systemPromptPresets = try SystemPromptPresetStore.fetch(from: context)
-        ensureDefaultSystemPromptPresetsForModesIfNeeded()
-
-        selectedPresetID = entity?.selectedPresetID ?? presets.first?.id
-        selectedChatServerPresetID = entity?.selectedChatServerPresetID ?? chatServerPresets.first?.id
-        selectedVoiceServerPresetID = entity?.selectedVoiceServerPresetID ?? voiceServerPresets.first?.id
-
-        ensureSystemPromptSelectionsAreValid()
-        selectedNormalSystemPromptPresetID = entity?.selectedNormalSystemPromptPresetID ?? selectedNormalSystemPromptPresetID
-        selectedVoiceSystemPromptPresetID = entity?.selectedVoiceSystemPromptPresetID ?? selectedVoiceSystemPromptPresetID
-    }
-
-    func ensureDefaultChatServerPresetIfNeeded() {
-        guard let context, let e = entity else { return }
-        selectedChatServerPresetID = ChatServerPresetStore.ensureDefaultIfNeeded(
-            presets: &chatServerPresets,
-            appSettings: e,
-            context: context,
-            save: saveContext(label:)
-        )
-    }
-
-    func ensureDefaultVoiceServerPresetIfNeeded() {
-        guard let context, let e = entity else { return }
-        selectedVoiceServerPresetID = VoiceServerPresetStore.ensureDefaultIfNeeded(
-            presets: &voiceServerPresets,
-            appSettings: e,
-            context: context,
-            save: saveContext(label:)
-        )
-    }
-
-    func ensureSelectedChatServerPresetIsValid() {
-        guard context != nil, let e = entity else { return }
-        selectedChatServerPresetID = ChatServerPresetStore.validSelectionID(
-            in: chatServerPresets,
-            appSettings: e,
-            save: saveContext(label:)
-        )
-    }
-
-    func ensureSelectedVoiceServerPresetIsValid() {
-        guard context != nil, let e = entity else { return }
-        selectedVoiceServerPresetID = VoiceServerPresetStore.validSelectionID(
-            in: voiceServerPresets,
-            appSettings: e,
-            save: saveContext(label:)
-        )
-    }
-
-    func ensureDefaultPresetIfNeeded() {
-        guard let context, let e = entity else { return }
-        selectedPresetID = VoicePresetStore.ensureDefaultIfNeeded(
+        presets = try SettingsPresetStore.fetch(VoicePreset.self, from: context)
+        selectedPresetID = bootstrapPresetStore(
             presets: &presets,
-            appSettings: e,
-            promptLang: SettingsDefaults.promptLang,
-            context: context,
-            save: saveContext(label:)
-        )
-    }
+            appSettings: entity,
+            selectionKeyPath: \.selectedPresetID
+        ) {
+            VoicePreset(name: defaultName, promptLang: SettingsDefaults.promptLang)
+        }
 
-    func ensureSelectedPresetIsValid() {
-        guard context != nil, let e = entity else { return }
-        selectedPresetID = VoicePresetStore.validSelectionID(
-            in: presets,
-            appSettings: e,
-            save: saveContext(label:)
-        )
+        systemPromptPresets = try SettingsPresetStore.fetch(SystemPromptPreset.self, from: context)
+        ensureDefaultSystemPromptPresetsForModesIfNeeded()
+        ensureSystemPromptSelectionsAreValid()
     }
 
     func ensureDefaultSystemPromptPresetsForModesIfNeeded() {
@@ -124,5 +75,28 @@ extension SettingsManager {
         if repair.didRepairPersistedSelection {
             saveContext(label: "repair system prompt selections")
         }
+    }
+
+    private func bootstrapPresetStore<Preset: SettingsPresetModel>(
+        presets: inout [Preset],
+        appSettings: AppSettings,
+        selectionKeyPath: ReferenceWritableKeyPath<AppSettings, UUID?>,
+        makeDefault: () -> Preset
+    ) -> UUID? {
+        guard let context else { return nil }
+        _ = SettingsPresetStore.ensureDefaultIfNeeded(
+            presets: &presets,
+            appSettings: appSettings,
+            selectionKeyPath: selectionKeyPath,
+            context: context,
+            save: saveContext(label:),
+            makeDefault: makeDefault
+        )
+        return SettingsPresetStore.validSelectionID(
+            in: presets,
+            appSettings: appSettings,
+            selectionKeyPath: selectionKeyPath,
+            save: saveContext(label:)
+        ) ?? presets.first?.id
     }
 }

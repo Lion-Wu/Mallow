@@ -5,6 +5,7 @@
 //  Created by Lion Wu on 2025/9/21.
 //
 
+import AVFoundation
 import Foundation
 
 struct TTSRequestContext: Equatable, Sendable {
@@ -17,19 +18,50 @@ struct TTSRequestContext: Equatable, Sendable {
 @MainActor
 extension GlobalAudioManager {
 
-    // MARK: - URL Builder
-    func constructTTSURL(from rawAddress: String) -> URL? {
-        TTSConfigurationResolver(mediaType: mediaType).constructTTSURL(from: rawAddress)
-    }
-
-    func constructTTSURL() -> URL? {
-        constructTTSURL(from: currentTTSSettingsSnapshot().serverAddress)
-    }
-
+    // MARK: - Configuration
     func makeTTSConfiguration(isRealtime: Bool) -> TTSSynthesisConfiguration? {
-        TTSConfigurationResolver(mediaType: mediaType).makeConfiguration(
-            snapshot: currentTTSSettingsSnapshot(),
-            isRealtime: isRealtime
+        let snapshot = currentTTSSettingsSnapshot()
+        if snapshot.provider.usesAppleSpeechSynthesizer {
+            let voiceIdentifier: String?
+            switch snapshot.provider {
+            case .appleSpeech:
+                voiceIdentifier = snapshot.appleSpeechVoiceIdentifier
+            case .personalVoice:
+                guard let selectedVoice = snapshot.personalVoiceIdentifier,
+                      !selectedVoice.isEmpty else {
+                    return nil
+                }
+                voiceIdentifier = selectedVoice
+            case .gptSoVITS:
+                voiceIdentifier = nil
+            }
+            return TTSSynthesisConfiguration(
+                provider: snapshot.provider,
+                appleSpeechVoiceIdentifier: voiceIdentifier,
+                usesStreamingSegments: snapshot.enableStreaming
+            )
+        }
+
+        let serverAddress = snapshot.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !serverAddress.isEmpty else { return nil }
+        let normalized = serverAddress.contains("://") ? serverAddress : "http://\(serverAddress)"
+        guard var comps = URLComponents(string: normalized) else { return nil }
+        var path = comps.path
+        while path.hasSuffix("/") { path.removeLast() }
+        comps.path = path + "/tts"
+        guard let url = comps.url else { return nil }
+
+        let splitMethod = (isRealtime || snapshot.enableStreaming) ? "cut0" : snapshot.autoSplit
+        return TTSSynthesisConfiguration(
+            serverAddress: serverAddress,
+            url: url,
+            textLanguage: snapshot.textLanguage,
+            referenceAudioPath: snapshot.referenceAudioPath,
+            promptText: snapshot.promptText,
+            promptLanguage: snapshot.promptLanguage,
+            textSplitMethod: splitMethod,
+            mediaType: mediaType,
+            usesStreamingSegments: snapshot.enableStreaming
         )
     }
 
@@ -85,61 +117,39 @@ extension GlobalAudioManager {
             return
         }
         cancelScheduledTTSAutoRetry(for: index)
+
+        let context = TTSRequestContext(
+            segmentText: segmentText,
+            index: index,
+            generationID: currentGenerationID,
+            advanceSequenceOnSuccess: advanceSequenceOnSuccess
+        )
+
         guard let configuration = makeTTSConfiguration(isRealtime: isRealtimeMode) else {
-            handleTTSFailure(
-                .fatal,
-                segmentText: segmentText,
-                index: index,
-                generationID: currentGenerationID,
-                advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                lastErrorMessage: invalidTTSConfigurationMessage()
-            )
+            handleTTSFailure(.fatal, context: context, lastErrorMessage: invalidTTSConfigurationMessage())
             return
         }
         currentTTSConfiguration = configuration
         inFlightIndexes.insert(index)
         refreshPlaybackLoadState()
 
-        let genAtRequest = currentGenerationID
         if configuration.provider.usesAppleSpeechSynthesizer {
-            startAppleSpeechSynthesis(
-                for: segmentText,
-                index: index,
-                generationID: genAtRequest,
-                advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                configuration: configuration
-            )
+            startAppleSpeechSynthesis(context: context, configuration: configuration)
             return
         }
 
         let request: URLRequest
         do {
-            request = try TTSRequestBuilder.makeRequest(
-                for: segmentText,
-                configuration: configuration
-            )
+            request = try TTSRequestBuilder.makeRequest(for: segmentText, configuration: configuration)
         } catch {
             inFlightIndexes.remove(index)
-            handleTTSFailure(
-                .fatal,
-                segmentText: segmentText,
-                index: index,
-                generationID: genAtRequest,
-                advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                lastErrorMessage: error.localizedDescription
-            )
+            handleTTSFailure(.fatal, context: context, lastErrorMessage: error.localizedDescription)
             refreshPlaybackLoadState()
             concludeRealtimeIfIdle()
             return
         }
 
         let requestID = UUID()
-        let context = TTSRequestContext(
-            segmentText: segmentText,
-            index: index,
-            generationID: genAtRequest,
-            advanceSequenceOnSuccess: advanceSequenceOnSuccess
-        )
         let connectionReporter = connectionReporter
         let transport = NetworkDataRequest(
             id: requestID,
@@ -170,60 +180,33 @@ extension GlobalAudioManager {
                     baseURL: configuration.serverAddress, errorCode: error.code
                 ))
             }
-            guard let self = self else { return }
+            guard let self else { return }
             DispatchQueue.main.async {
                 guard self.activeDataRequests[index]?.id == requestID else { return }
                 self.activeDataRequests.removeValue(forKey: index)
-                guard genAtRequest == self.currentGenerationID else { return }
+                guard context.generationID == self.currentGenerationID else { return }
                 if self.ttsRequestIssue?.kind == .longWait,
                    self.ttsRequestIssue?.segmentIndex == index {
                     self.ttsRequestIssue = nil
                 }
 
-                defer {
-                    self.inFlightIndexes.remove(index)
-                    self.refreshPlaybackLoadState()
-                    if self.isRealtimeMode {
-                        self.processRealtimeQueueIfNeeded()
-                    }
-                    self.concludeRealtimeIfIdle()
-                }
+                defer { self.finishInFlightTTSRequest(at: index) }
 
                 if let err = error as NSError? {
                     if err.domain == NSURLErrorDomain && err.code == NSURLErrorCancelled {
                         return
                     }
                     let message = self.formatTTSNetworkError(err, serverAddress: configuration.serverAddress)
-                    self.handleTTSFailure(
-                        .transient,
-                        segmentText: segmentText,
-                        index: index,
-                        generationID: genAtRequest,
-                        advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                        lastErrorMessage: message
-                    )
+                    self.handleTTSFailure(.transient, context: context, lastErrorMessage: message)
                     return
                 }
 
                 if let failure = TTSHTTPResponseValidator.failure(for: resp, data: data) {
-                    self.handleTTSFailure(
-                        failure.disposition,
-                        segmentText: segmentText,
-                        index: index,
-                        generationID: genAtRequest,
-                        advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                        lastErrorMessage: failure.message
-                    )
+                    self.handleTTSFailure(failure.disposition, context: context, lastErrorMessage: failure.message)
                     return
                 }
 
-                self.acceptSynthesizedAudio(
-                    data,
-                    segmentText: segmentText,
-                    index: index,
-                    generationID: genAtRequest,
-                    advanceSequenceOnSuccess: advanceSequenceOnSuccess
-                )
+                self.acceptSynthesizedAudio(data, context: context)
             }
         }
         activeDataRequests[index] = transport
@@ -231,88 +214,77 @@ extension GlobalAudioManager {
     }
 
     private func startAppleSpeechSynthesis(
-        for segmentText: String,
-        index: Int,
-        generationID: UUID,
-        advanceSequenceOnSuccess: Bool,
+        context: TTSRequestContext,
         configuration: TTSSynthesisConfiguration
     ) {
         let requestID = UUID()
         let session = AppleSpeechSynthesisSession.start(
-            text: segmentText,
+            text: context.segmentText,
             voiceIdentifier: configuration.appleSpeechVoiceIdentifier,
             provider: configuration.provider
         ) { [weak self] result in
             guard let self else { return }
             self.activeAppleSpeechSessions.removeValue(forKey: requestID)
-            guard generationID == self.currentGenerationID else { return }
+            guard context.generationID == self.currentGenerationID else { return }
 
-            defer {
-                self.inFlightIndexes.remove(index)
-                self.refreshPlaybackLoadState()
-                if self.isRealtimeMode {
-                    self.processRealtimeQueueIfNeeded()
-                }
-                self.concludeRealtimeIfIdle()
-            }
+            defer { self.finishInFlightTTSRequest(at: context.index) }
 
             switch result {
             case .success(let data):
-                self.acceptSynthesizedAudio(
-                    data,
-                    segmentText: segmentText,
-                    index: index,
-                    generationID: generationID,
-                    advanceSequenceOnSuccess: advanceSequenceOnSuccess
-                )
+                self.acceptSynthesizedAudio(data, context: context)
             case .failure(.cancelled):
                 return
             case .failure(let error):
-                self.handleTTSFailure(
-                    error.disposition,
-                    segmentText: segmentText,
-                    index: index,
-                    generationID: generationID,
-                    advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                    lastErrorMessage: error.localizedDescription
-                )
+                self.handleTTSFailure(error.disposition, context: context, lastErrorMessage: error.localizedDescription)
             }
         }
         activeAppleSpeechSessions[requestID] = session
     }
 
-    private func acceptSynthesizedAudio(
-        _ data: Data,
-        segmentText: String,
-        index: Int,
-        generationID: UUID,
-        advanceSequenceOnSuccess: Bool
-    ) {
-        do {
-            let chunk = try TTSAudioChunkDecoder.decode(data)
-            clearTTSAutoRetry(for: index)
-            if ttsRequestIssue?.segmentIndex == index {
-                ttsRequestIssue = nil
-            }
-            audioChunks[index] = chunk.data
-            audioMotionTimelines[index] = nil
-            chunkDurations[index] = chunk.duration
-            scheduleAudioMotionTimeline(
-                for: chunk.data,
-                at: index,
-                generationID: generationID
-            )
-        } catch {
+    private func finishInFlightTTSRequest(at index: Int) {
+        inFlightIndexes.remove(index)
+        refreshPlaybackLoadState()
+        if isRealtimeMode {
+            processRealtimeQueueIfNeeded()
+        }
+        concludeRealtimeIfIdle()
+    }
+
+    private func acceptSynthesizedAudio(_ data: Data, context: TTSRequestContext) {
+        let index = context.index
+        guard !data.isEmpty else {
             handleTTSFailure(
-                error.disposition,
-                segmentText: segmentText,
-                index: index,
-                generationID: generationID,
-                advanceSequenceOnSuccess: advanceSequenceOnSuccess,
-                lastErrorMessage: error.message
+                .transient,
+                context: context,
+                lastErrorMessage: NSLocalizedString("AUDIO_ERROR_NO_DATA", value: "No data received", comment: "Shown when the TTS server returns an empty body")
             )
             return
         }
+
+        let duration: TimeInterval
+        do {
+            duration = max(0, try AVAudioPlayer(data: data).duration)
+        } catch {
+            handleTTSFailure(
+                .content,
+                context: context,
+                lastErrorMessage: NSLocalizedString("AUDIO_ERROR_UNPLAYABLE", value: "Received audio data could not be played.", comment: "Shown when AVAudioPlayer fails to read TTS audio data")
+            )
+            return
+        }
+
+        clearTTSAutoRetry(for: index)
+        if ttsRequestIssue?.segmentIndex == index {
+            ttsRequestIssue = nil
+        }
+        audioChunks[index] = data
+        audioMotionTimelines[index] = nil
+        chunkDurations[index] = duration
+        scheduleAudioMotionTimeline(
+            for: data,
+            at: index,
+            generationID: context.generationID
+        )
         recalcTotalDuration()
         refreshPlaybackLoadState()
 
@@ -322,18 +294,8 @@ extension GlobalAudioManager {
         }
 
         if index == currentPlayingIndex {
-            let shouldAutoplay = isPlaybackRequested
-            let resumeTime: TimeInterval? = {
-                if let seek = seekTime { return seek }
-                return isBuffering ? currentTime : nil
-            }()
-
-            playAudioChunk(
-                at: index,
-                fromTime: resumeTime,
-                shouldPlay: shouldAutoplay
-            )
-
+            let resumeTime: TimeInterval? = seekTime ?? (isBuffering ? currentTime : nil)
+            playAudioChunk(at: index, fromTime: resumeTime, shouldPlay: isPlaybackRequested)
             seekTime = nil
         }
 
@@ -342,12 +304,11 @@ extension GlobalAudioManager {
         }
 
         if !isRealtimeMode,
-           advanceSequenceOnSuccess,
+           context.advanceSequenceOnSuccess,
            index == currentChunkIndex {
             currentChunkIndex = index + 1
             refreshPlaybackLoadState()
             sendNextSegment()
         }
     }
-
 }

@@ -121,7 +121,7 @@ struct RealtimeVoiceControlCircle: View {
             viewModel.performHoldToTalkAccessibilityAction()
         }
         .onDisappear {
-            teardown()
+            resetInteractionState()
         }
         .onChange(of: viewModel.state) { oldState, newState in
             handleStateChange(from: oldState, to: newState)
@@ -141,11 +141,6 @@ struct RealtimeVoiceControlCircle: View {
             .onEnded { _ in
                 handleCircleDragEnded()
             }
-    }
-
-    private func teardown() {
-        cancelPendingLongPressTrigger()
-        resetInteractionState()
     }
 
     private func interactionDiameter(
@@ -193,12 +188,7 @@ struct RealtimeVoiceControlCircle: View {
             triggerTapAction()
         }
 
-        endCirclePressVisualState()
-
-        didTriggerCircleLongPress = false
-        shouldSuppressCircleTapOnEnd = false
-        circleGestureCancelled = false
-        circlePressOrigin = nil
+        resetInteractionState()
     }
 
     private func beginCirclePress(at start: CGPoint) {
@@ -231,7 +221,7 @@ struct RealtimeVoiceControlCircle: View {
             guard !circleGestureCancelled else { return }
             guard !didTriggerCircleLongPress else { return }
             shouldSuppressCircleTapOnEnd = true
-            didTriggerCircleLongPress = triggerLongPressAction(viewModel: viewModel)
+            didTriggerCircleLongPress = triggerLongPressAction()
         }
     }
 
@@ -252,10 +242,8 @@ struct RealtimeVoiceControlCircle: View {
         viewModel.handleCircleTap()
     }
 
-    private func triggerLongPressAction(
-        viewModel: MallowOverlayViewModel?
-    ) -> Bool {
-        guard let viewModel, viewModel.state == .listening else { return false }
+    private func triggerLongPressAction() -> Bool {
+        guard viewModel.state == .listening else { return false }
         AppHaptics.trigger(.selection)
         viewModel.handleCircleLongPressBegan()
         return true
@@ -265,34 +253,24 @@ struct RealtimeVoiceControlCircle: View {
         from oldState: MallowOverlayViewModel.OverlayState,
         to newState: MallowOverlayViewModel.OverlayState
     ) {
-        let wasError: Bool = {
-            if case .error = oldState { return true }
-            return false
-        }()
-        let isError: Bool = {
-            if case .error = newState { return true }
-            return false
-        }()
-
-        if !wasError && isError {
+        switch (oldState, newState) {
+        case (.error, .listening), (.error, .speaking):
+            AppHaptics.trigger(.success)
+        case (.error, _):
+            break
+        case (_, .error):
             AppHaptics.trigger(.error)
-        } else if wasError {
-            switch newState {
-            case .listening, .speaking:
-                AppHaptics.trigger(.success)
-            case .connecting, .loading, .error:
-                break
-            }
+        default:
+            break
         }
     }
 
     private func resetInteractionState() {
         cancelPendingLongPressTrigger()
-        isCirclePressed = false
+        endCirclePressVisualState()
         didTriggerCircleLongPress = false
         shouldSuppressCircleTapOnEnd = false
         circleGestureCancelled = false
         circlePressOrigin = nil
-        pressedCircleBaseSize = nil
     }
 }

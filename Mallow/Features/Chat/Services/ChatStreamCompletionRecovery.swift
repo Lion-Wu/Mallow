@@ -31,8 +31,8 @@ enum ChatStreamCompletionRecovery {
         hasPendingToolCalls: Bool,
         activeStyle: ChatRequestStyle,
         pendingLMStudioStreamErrorMessage: String?,
-        bufferedResponseParser: ChatBufferedResponseParsing,
-        streamPayloadExtractor: ChatStreamPayloadExtracting
+        bufferedResponseParser: ChatBufferedResponseParser,
+        streamPayloadExtractor: ChatStreamPayloadExtractor
     ) -> Decision {
         if isCancelled {
             return Decision(metadata: nil, outcome: .ignore)

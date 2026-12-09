@@ -17,7 +17,7 @@ extension ChatService {
         )
 
         let body = (try? JSONSerialization.jsonObject(with: requestBodyData)) as? [String: Any]
-        pendingResponseMetadata.generationRound = ChatGenerationRound(
+        stream.pendingResponseMetadata.generationRound = ChatGenerationRound(
             id: UUID(), requestStyle: endpoint.style,
             requestedModel: body?["model"] as? String ?? configurationProvider.modelIdentifier,
             requestURL: endpoint.chatURL.absoluteString,
@@ -27,55 +27,56 @@ extension ChatService {
                     .mapValues(JSONValue.normalized)
             }
         )
-        deliverResponseMetadata(pendingResponseMetadata)
+        deliverResponseMetadata(stream.pendingResponseMetadata)
         let task = session.dataTask(with: request)
         activeStreamRequest = ChatActiveStreamRequest(task: task, endpoint: endpoint, toolRegistry: toolRegistry)
 
-        isToolContinuationStarting = false
+        stream.isToolContinuationStarting = false
         updateLongWaitNotice(nil)
-        beginBackgroundExecutionForCurrentRequest()
+        backgroundExecutionCoordinator?.begin()
         startWatchdog()
 
         task.resume()
     }
 
-    func resetStreamState() {
-        beginNewStreamCallbackEpoch()
-        cancelActiveToolExecution()
-        sawAnyAssistantToken = false
-        sawAnyPrimaryAssistantToken = false
-        lmStudioSawAnyReasoningToken = false
-        newFormatActive = false
-        sentThinkOpen = false
-        sentThinkClose = false
-        isInsideLegacyThinkTag = false
-        shouldTrimNextLegacyThinkLeadingNewline = false
-        legacyThinkTagBuffer = ""
-        streamFinishedEmitted = false
-        lastProcessedSSESequenceNumber = nil
-        reasoningDeltaItemIDs.removeAll(keepingCapacity: true)
-        outputTextDeltaItemIDs.removeAll(keepingCapacity: true)
-        openAIResponsesStreamItemState = .init()
-        anthropicStreamState = .init()
-        anthropicAssistantContentAccumulator.reset()
-        sseParser.reset()
+    func resetStreamState(mode: StreamState.ResetMode) {
+        switch mode {
+        case .full:
+            beginNewStreamCallbackEpoch()
+            cancelActiveToolExecution()
+            Task { await toolAuthorizationCoordinator.cancelAll() }
+        case .activeRequestRetry:
+            finishGenerationRound(outcome: "error")
+            beginStreamCallbackAttempt(invalidatingCurrentAttempt: true)
+            activeStreamRequest?.task.cancel()
+            activeStreamRequest = nil
+            stopWatchdog()
+        case .toolContinuation:
+            // A tool continuation starts a new stream stage, but the completed stage's
+            // queued callbacks (notably its persisted function-call output) remain valid.
+            // Failed HTTP retries use the invalidating reset path instead.
+            beginStreamCallbackAttempt(invalidatingCurrentAttempt: false)
+        }
+        stream.reset(mode: mode)
         updateLongWaitNotice(nil)
-        httpStatusCode = nil
-        errorResponseData.removeAll(keepingCapacity: true)
-        successResponseData.removeAll(keepingCapacity: true)
-        pendingLMStudioStreamErrorMessage = nil
-        pendingResponseMetadata = .empty
-        toolCallAccumulator.reset()
-        openAIResponsesOutputItems.removeAll(keepingCapacity: true)
-        openAIResponsesConversationItems.removeAll(keepingCapacity: true)
-        openAIChatCompletionsReasoningDetails.removeAll(keepingCapacity: true)
-        openAIChatCompletionsReasoningText = ""
-        pendingToolCalls.removeAll(keepingCapacity: true)
-        generatingToolActivities.removeAll(keepingCapacity: true)
-        isToolContinuationStarting = false
-        Task { await toolAuthorizationCoordinator.cancelAll() }
-        resetPromptToolGate()
-        endBackgroundExecutionForCurrentRequest()
+        backgroundExecutionCoordinator?.end()
+    }
+
+    func teardownActiveStream(
+        advanceGeneration: Bool = true,
+        clearToolLoopContext: Bool = true,
+        cancelAuthorizations: Bool = true,
+        endBackgroundExecution: Bool = true
+    ) {
+        updateLongWaitNotice(nil)
+        if advanceGeneration { advanceRequestGeneration() }
+        activeStreamRequest?.task.cancel()
+        activeStreamRequest = nil
+        cancelActiveToolExecution()
+        stopWatchdog()
+        if clearToolLoopContext { activeToolLoopContext = nil }
+        if cancelAuthorizations { Task { await toolAuthorizationCoordinator.cancelAll() } }
+        if endBackgroundExecution { backgroundExecutionCoordinator?.end() }
     }
 
     func advanceRequestGeneration() {
@@ -112,6 +113,14 @@ extension ChatService {
         }
     }
 
+    func deliverOnMainIfValid(_ deliver: @escaping @MainActor (ChatService) -> Void) {
+        let token = currentStreamCallbackToken()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isValidStreamCallbackToken(token) else { return }
+            deliver(self)
+        }
+    }
+
     func deliverResponseMetadata(_ metadata: ChatResponseMetadata) {
         let token = currentStreamCallbackToken()
         DispatchQueue.main.async { [weak self] in
@@ -126,64 +135,12 @@ extension ChatService {
         }
     }
 
-    func deliverOpenAIResponsesConversationItems(_ items: [JSONValue]) {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onOpenAIResponsesConversationItems?(items)
-        }
-    }
-
-    func deliverLongWaitNotice(_ notice: ChatStreamLongWaitNotice?) {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onLongWaitNotice?(notice)
-        }
-    }
-
     func deliverError(_ error: Error) {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onError?(error)
-        }
-    }
-
-    private func deliverDelta(_ piece: String) {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onDelta?(piece)
-        }
-    }
-
-    private func deliverSegment(_ segment: AssistantStreamSegment) {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onSegment?(segment)
-        }
-    }
-
-    private func deliverStreamFinished() {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onStreamFinished?()
-        }
-    }
-
-    private func deliverToolActivity(_ activity: ChatToolActivity) {
-        let token = currentStreamCallbackToken()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isValidStreamCallbackToken(token) else { return }
-            self.onToolActivity?(activity)
-        }
+        deliverOnMainIfValid { $0.onError?(error) }
     }
 
     func isCurrentRequestGeneration(_ generation: UInt64) -> Bool {
-        !isCancelled && activeToolLoopContext?.requestGeneration == generation
+        !stream.isCancelled && activeToolLoopContext?.requestGeneration == generation
     }
 
     func isCurrentRequestGenerationAsync(_ generation: UInt64) async -> Bool {
@@ -195,7 +152,7 @@ extension ChatService {
     }
 
     func captureGenerationMetadata(_ dictionary: [String: Any], eventType: String? = nil) {
-        guard var round = pendingResponseMetadata.generationRound else { return }
+        guard var round = stream.pendingResponseMetadata.generationRound else { return }
         let previous = round
         round.absorb(dictionary, eventType: eventType)
         let type = (dictionary["type"] as? String) ?? eventType ?? ""
@@ -208,29 +165,34 @@ extension ChatService {
             || choices.contains { ($0["delta"] as? [String: Any])?["tool_calls"] != nil }
         if hasToolOutput, round.firstOutputAt == nil { round.firstOutputAt = Date() }
         guard round != previous else { return }
-        pendingResponseMetadata.generationRound = round
-        deliverResponseMetadata(pendingResponseMetadata)
+        stream.pendingResponseMetadata.generationRound = round
+        deliverResponseMetadata(stream.pendingResponseMetadata)
     }
 
     func markGenerationOutput() {
-        guard var round = pendingResponseMetadata.generationRound, round.firstOutputAt == nil else { return }
+        guard var round = stream.pendingResponseMetadata.generationRound, round.firstOutputAt == nil else { return }
         round.firstOutputAt = Date()
-        pendingResponseMetadata.generationRound = round
-        deliverResponseMetadata(pendingResponseMetadata)
+        stream.pendingResponseMetadata.generationRound = round
+        deliverResponseMetadata(stream.pendingResponseMetadata)
+    }
+
+    @discardableResult
+    func markGenerationRoundEnded(outcome: String) -> Bool {
+        guard var round = stream.pendingResponseMetadata.generationRound, round.endedAt == nil else { return false }
+        round.endedAt = Date()
+        round.outcome = outcome
+        stream.pendingResponseMetadata.generationRound = round
+        return true
     }
 
     func finishGenerationRound(outcome: String) {
-        guard var round = pendingResponseMetadata.generationRound, round.endedAt == nil else { return }
-        round.endedAt = Date()
-        round.outcome = outcome
-        pendingResponseMetadata.generationRound = round
-        deliverResponseMetadata(pendingResponseMetadata)
+        guard markGenerationRoundEnded(outcome: outcome) else { return }
+        deliverResponseMetadata(stream.pendingResponseMetadata)
     }
 
     func mergeResponseMetadata(_ update: ChatResponseMetadata) {
-        pendingResponseMetadata.merge(update)
-        let snapshot = pendingResponseMetadata
-        deliverResponseMetadata(snapshot)
+        stream.pendingResponseMetadata.merge(update)
+        deliverResponseMetadata(stream.pendingResponseMetadata)
     }
 
     func failCurrentStreamWithServerError(
@@ -238,7 +200,7 @@ extension ChatService {
         statusCode: Int? = nil,
         includeHTTPStatus: Bool = true
     ) {
-        let resolvedStatusCode = includeHTTPStatus ? (statusCode ?? httpStatusCode) : statusCode
+        let resolvedStatusCode = includeHTTPStatus ? (statusCode ?? stream.httpStatusCode) : statusCode
         failCurrentStream(with: ChatNetworkError.serverError(
             statusCode: resolvedStatusCode,
             message: message
@@ -252,80 +214,60 @@ extension ChatService {
             ))
         }
         finishGenerationRound(outcome: "error")
-        isCancelled = true
-        updateLongWaitNotice(nil)
-        advanceRequestGeneration()
-        activeStreamRequest?.task.cancel()
-        activeStreamRequest = nil
-        cancelActiveToolExecution()
-        stopWatchdog()
-        activeToolLoopContext = nil
-        Task { await toolAuthorizationCoordinator.cancelAll() }
-        endBackgroundExecutionForCurrentRequest()
+        stream.isCancelled = true
+        teardownActiveStream()
         deliverError(error)
     }
 
     func emitDelta(_ piece: String, marksPrimaryOutput: Bool = true) {
-        guard !isCancelled else { return }
+        guard !stream.isCancelled else { return }
         waitMonitor?.markResponseProgress()
         updateLongWaitNotice(nil)
-        if !piece.isEmpty && piece != "<think>\n" && piece != thinkCloseLine { markGenerationOutput() }
-        deliverDelta(piece)
-        sawAnyAssistantToken = true
+        if !piece.isEmpty && piece != ChatThinkFence.openLine && piece != ChatThinkFence.closeLine { markGenerationOutput() }
+        deliverOnMainIfValid { $0.onDelta?(piece) }
         if marksPrimaryOutput {
-            sawAnyPrimaryAssistantToken = true
+            stream.sawAnyPrimaryAssistantToken = true
         }
     }
 
     func emitSegment(_ segment: AssistantStreamSegment, marksPrimaryOutput: Bool) {
-        guard !isCancelled else { return }
+        guard !stream.isCancelled else { return }
         waitMonitor?.markResponseProgress()
         updateLongWaitNotice(nil)
         markGenerationOutput()
-        deliverSegment(segment)
-        sawAnyAssistantToken = true
+        deliverOnMainIfValid { $0.onSegment?(segment) }
         if marksPrimaryOutput {
-            sawAnyPrimaryAssistantToken = true
+            stream.sawAnyPrimaryAssistantToken = true
         }
     }
 
     func emitStreamFinishedOnce() {
-        guard !isCancelled else { return }
+        guard !stream.isCancelled else { return }
         finishStreamOrRunPendingTools()
     }
 
     func finishStreamOrRunPendingTools() {
-        guard !isCancelled, !isToolContinuationStarting else { return }
+        guard !stream.isCancelled, !stream.isToolContinuationStarting else { return }
         finishGenerationRound(outcome: "completed")
         recordCurrentOpenAIResponsesOutputItemsIfNeeded()
         if shouldRunToolLoopInsteadOfFinishing() {
             runPendingToolCallsAndContinue()
             return
         }
-        guard !isCancelled else { return }
-        guard !streamFinishedEmitted else { return }
-        streamFinishedEmitted = true
-        updateLongWaitNotice(nil)
-        activeToolLoopContext = nil
-        advanceRequestGeneration()
-        activeStreamRequest?.task.cancel()
-        activeStreamRequest = nil
-        stopWatchdog()
-        endBackgroundExecutionForCurrentRequest()
-        deliverStreamFinished()
+        guard !stream.isCancelled, !stream.streamFinishedEmitted else { return }
+        stream.streamFinishedEmitted = true
+        teardownActiveStream(cancelAuthorizations: false)
+        deliverOnMainIfValid { $0.onStreamFinished?() }
     }
 
     func emitToolActivity(_ activity: ChatToolActivity) {
-        deliverToolActivity(activity)
+        deliverOnMainIfValid { $0.onToolActivity?(activity) }
     }
 
     func emitToolActivity(_ activity: ChatToolActivity, requestGeneration: UInt64) {
         stateQueue.async { [weak self] in
-            guard let self,
-                  self.isCurrentRequestGeneration(requestGeneration) else {
-                return
-            }
-            self.deliverToolActivity(activity)
+            guard let self, self.isCurrentRequestGeneration(requestGeneration) else { return }
+            self.emitToolActivity(activity)
         }
     }
 }

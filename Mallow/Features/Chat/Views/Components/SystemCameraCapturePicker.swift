@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct SystemCameraCapturePicker: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
-    let onCapture: (Data, String?) -> Void
+    let onCapture: (Data) -> Void
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -58,8 +58,7 @@ struct SystemCameraCapturePicker: UIViewControllerRepresentable {
             if let imageURL = info[.imageURL] as? URL,
                let fileData = try? Data(contentsOf: imageURL),
                !fileData.isEmpty {
-                let mimeType = UTType(filenameExtension: imageURL.pathExtension)?.preferredMIMEType
-                parent.onCapture(fileData, mimeType)
+                parent.onCapture(fileData)
                 return
             }
 
@@ -72,7 +71,7 @@ struct SystemCameraCapturePicker: UIViewControllerRepresentable {
                     selectedImage.jpegData(compressionQuality: 0.92)
                 }.value
                 guard let data, !data.isEmpty else { parent.onFailure(); return }
-                parent.onCapture(data, "image/jpeg")
+                parent.onCapture(data)
             }
         }
     }

@@ -48,33 +48,8 @@ struct SidebarView: View {
     }
 
     private var shouldShowInitialSessionLoading: Bool {
-        SidebarSessionListLoadState.resolve(
-            isPersistentStoreAttached: chatSessionsViewModel.isPersistentStoreAttached,
-            hasSessions: !chatSessionsViewModel.chatSessions.isEmpty,
-            hasPublishedGroups: !sidebarGroups.isEmpty,
-            visibleSearchKeyword: visibleSearchKeyword
-        ) == .loading
-    }
-
-    private var isSidebarSearchActive: Bool {
-        !searchKeyword.isEmpty
-    }
-
-    private var appDisplayName: String {
-        Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
-        ?? Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String
-        ?? Bundle.main.infoDictionary?["CFBundleName"] as? String
-        ?? "Mallow"
-    }
-
-    @ViewBuilder
-    private var sidebarSearchLoadingRow: some View {
-        sidebarLoadingRow(title: "SEARCH_IN_PROGRESS")
-    }
-
-    @ViewBuilder
-    private var sidebarInitialLoadingRow: some View {
-        sidebarLoadingRow(title: "COMMON_LOADING")
+        !chatSessionsViewModel.isPersistentStoreAttached ||
+        (visibleSearchKeyword.isEmpty && !chatSessionsViewModel.chatSessions.isEmpty && sidebarGroups.isEmpty)
     }
 
     private func sidebarLoadingRow(title: LocalizedStringKey) -> some View {
@@ -86,15 +61,14 @@ struct SidebarView: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
-        .padding(.vertical, sidebarRowVerticalPadding)
+        .padding(.vertical, sidebarLoadingRowVerticalPadding)
     }
 
     @ViewBuilder
-    private var sidebarSearchLoadingSection: some View {
-        if shouldShowSidebarSearchLoading {
-            Section {
-                sidebarSearchLoadingRow
-            }
+    private func sessionContextMenu(for session: ChatSession) -> some View {
+        Button("COMMON_ACTION_RENAME") { renameSession(session) }
+        Button(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), role: .destructive) {
+            requestDelete(for: [session.id])
         }
     }
 
@@ -152,37 +126,21 @@ struct SidebarView: View {
             scheduleSidebarSearchRefresh(debounce: !searchKeyword.isEmpty)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-            refreshSidebarGroupsForSystemCalendarChange()
+            scheduleSidebarSearchRefresh(debounce: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
-            refreshSidebarGroupsForSystemCalendarChange()
+            scheduleSidebarSearchRefresh(debounce: false)
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
-            refreshSidebarGroupsIfCalendarConfigurationChanged()
+            let calendar = Calendar.autoupdatingCurrent
+            guard appliedCalendarConfiguration != SidebarCalendarConfiguration(calendar: calendar) else { return }
+            scheduleSidebarSearchRefresh(debounce: false, calendar: calendar)
         }
         .onDisappear {
             sidebarSearchRefreshTask?.cancel()
             sidebarSearchRefreshTask = nil
         }
-    }
-
-    private func refreshSidebarGroupsForSystemCalendarChange() {
-        scheduleSidebarSearchRefresh(
-            debounce: false,
-            calendar: .autoupdatingCurrent
-        )
-    }
-
-    private func refreshSidebarGroupsIfCalendarConfigurationChanged() {
-        let calendar = Calendar.autoupdatingCurrent
-        guard SidebarCalendarConfiguration.needsRefresh(
-            applied: appliedCalendarConfiguration,
-            calendar: calendar
-        ) else {
-            return
-        }
-        scheduleSidebarSearchRefresh(debounce: false, calendar: calendar)
     }
 
     private func scheduleSidebarSearchRefresh(
@@ -262,17 +220,12 @@ struct SidebarView: View {
 
     // MARK: - Swipe Delete Hook
 
+    #if !os(macOS)
     private func handleSwipeDelete(at offsets: IndexSet, within sessions: [ChatSession]) {
-        let sessionIDs = offsets.compactMap { offset -> UUID? in
-            guard offset < sessions.count else { return nil }
-            return sessions[offset].id
-        }
+        let sessionIDs = offsets.compactMap { $0 < sessions.count ? sessions[$0].id : nil }
         requestDelete(for: sessionIDs)
     }
-
-    private func requestDelete(for session: ChatSession) {
-        requestDelete(for: [session.id])
-    }
+    #endif
 
     private func requestDelete(for sessionIDs: [UUID]) {
         var seen = Set<UUID>()
@@ -284,29 +237,23 @@ struct SidebarView: View {
 
     // MARK: - Rename
 
+    #if !os(macOS)
     private var renameAlertBinding: Binding<Bool> {
         Binding(
             get: { renamingSession != nil },
-            set: { isPresented in
-                if !isPresented {
-                    dismissRenameSheet()
-                }
-            }
+            set: { if !$0 { dismissRenameSheet() } }
         )
     }
+    #endif
 
+    #if os(macOS)
     private func renamePopoverBinding(for session: ChatSession) -> Binding<Bool> {
         Binding(
             get: { renamingSession?.id == session.id },
-            set: { isPresented in
-                if !isPresented, renamingSession?.id == session.id {
-                    dismissRenameSheet()
-                }
-            }
+            set: { if !$0, renamingSession?.id == session.id { dismissRenameSheet() } }
         )
     }
 
-    @ViewBuilder
     private func renameSheetView() -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("CHAT_ACTION_RENAME")
@@ -333,6 +280,7 @@ struct SidebarView: View {
             isRenameFieldFocused = true
         }
     }
+    #endif
 
     private func renameSession(_ session: ChatSession) {
         renamingSession = session
@@ -358,6 +306,7 @@ struct SidebarView: View {
         dismissRenameSheet()
     }
 
+    #if !os(macOS)
     private func selectDraftSession() {
         guard chatSessionsViewModel.canStartNewSession else { return }
         let draft = chatSessionsViewModel.draftSession
@@ -369,7 +318,9 @@ struct SidebarView: View {
         chatSessionsViewModel.selectSession(session, matchingSidebarQuery: visibleSearchKeyword)
         onConversationTap(session)
     }
+    #endif
 
+    #if os(macOS) || os(visionOS)
     private func selectMacSession(with sessionID: UUID?) {
         // A single-selection sidebar always has a valid app-level selection.
         // AppKit may transiently write nil while List rows are being reconciled;
@@ -389,6 +340,7 @@ struct SidebarView: View {
         guard sidebarSelectionID != sessionID else { return }
         sidebarSelectionID = sessionID
     }
+    #endif
 
     private func sidebarPreview(for session: ChatSession) -> SidebarSessionPreview {
         chatSessionsViewModel.sidebarPreview(for: session, matchingSearchQuery: visibleSearchKeyword)
@@ -439,25 +391,25 @@ struct SidebarView: View {
         }
         .searchable(text: $searchText, placement: .sidebar, prompt: Text("CHAT_SEARCH_PLACEHOLDER"))
         .safeAreaInset(edge: .bottom) {
-            SidebarSettingsFooter(style: .mac, onOpenSettings: onOpenSettings)
+            SidebarSettingsFooter(onOpenSettings: onOpenSettings)
         }
     }
 
     private var measuredSidebarRows: [NativeSidebarRow] {
         let draft = chatSessionsViewModel.draftSession
         var rows = [NativeSidebarRow(id: draft.id, selectionID: draft.id, isGroup: false,
-            key: .init(title: "draft"), content: AnyView(macDraftRow))]
+            key: .init(title: "draft"), content: AnyView(draftRowContent))]
         if shouldShowInitialSessionLoading || sidebarGroups.isEmpty {
             rows.append(NativeSidebarRow(id: "chats-header", selectionID: nil, isGroup: true,
                 key: .init(title: "chats"), content: AnyView(Text(LocalizedStringResource("CHAT_LIST_TITLE", defaultValue: "Chats")).font(.caption).foregroundStyle(.secondary))))
             let content: AnyView
             let key: String
             if shouldShowInitialSessionLoading {
-                content = AnyView(sidebarInitialLoadingRow); key = "loading"
+                content = AnyView(sidebarLoadingRow(title: "COMMON_LOADING")); key = "loading"
             } else if visibleSearchKeyword.isEmpty {
                 content = AnyView(Text("CHAT_LIST_EMPTY").foregroundStyle(.secondary)); key = "empty"
             } else if shouldShowSidebarSearchLoading {
-                content = AnyView(sidebarSearchLoadingRow); key = "searching"
+                content = AnyView(sidebarLoadingRow(title: "SEARCH_IN_PROGRESS")); key = "searching"
             } else {
                 content = AnyView(Text(String(format: NSLocalizedString("CHAT_SEARCH_NO_MATCHES", value: "No chats match \"%@\"", comment: ""), visibleSearchKeyword))); key = visibleSearchKeyword
             }
@@ -470,196 +422,154 @@ struct SidebarView: View {
                 for session in group.sessions {
                     rows.append(NativeSidebarRow(id: session.id, selectionID: session.id, isGroup: false,
                         key: .init(title: session.displayTitle, preview: sidebarPreview(for: session), isRenaming: renamingSession?.id == session.id),
-                        content: AnyView(macSessionRow(session).contextMenu {
-                            Button("COMMON_ACTION_RENAME") { renameSession(session) }
-                            Button(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), role: .destructive) { requestDelete(for: session) }
-                        }), measurementContent: AnyView(macSessionRowContent(session)), canDelete: true))
+                        content: AnyView(macSessionRow(session).contextMenu { sessionContextMenu(for: session) }),
+                        measurementContent: AnyView(sessionRowContent(session)), canDelete: true))
                 }
             }
             if shouldShowSidebarSearchLoading {
                 rows.append(NativeSidebarRow(id: "status", selectionID: nil, isGroup: false,
-                    key: .init(title: "searching"), content: AnyView(sidebarSearchLoadingRow)))
+                    key: .init(title: "searching"), content: AnyView(sidebarLoadingRow(title: "SEARCH_IN_PROGRESS"))))
             }
         }
         return rows
     }
+
+    private func macSessionRow(_ session: ChatSession) -> some View {
+        sessionRowContent(session)
+            .popover(isPresented: renamePopoverBinding(for: session), arrowEdge: .trailing) {
+                renameSheetView()
+            }
+    }
     #endif
 
+    #if !os(macOS)
     @ViewBuilder
-    private var iosSidebarList: some View {
+    private func sidebarSessionsContent<SessionRow: View>(
+        clearStatusBackground: Bool,
+        @ViewBuilder sessionRow: @escaping (ChatSession) -> SessionRow
+    ) -> some View {
+        if shouldShowInitialSessionLoading || sidebarGroups.isEmpty {
+            Section(LocalizedStringResource("CHAT_LIST_TITLE", defaultValue: "Chats")) {
+                Group {
+                    if shouldShowInitialSessionLoading {
+                        sidebarLoadingRow(title: "COMMON_LOADING")
+                    } else if visibleSearchKeyword.isEmpty {
+                        ContentUnavailableView(
+                            LocalizedStringKey("CHAT_LIST_EMPTY"),
+                            systemImage: "text.bubble",
+                            description: Text("VOICE_START_NEW_CHAT_HINT")
+                        )
+                    } else if shouldShowSidebarSearchLoading {
+                        sidebarLoadingRow(title: "SEARCH_IN_PROGRESS")
+                    } else {
+                        ContentUnavailableView(
+                            LocalizedStringKey("SEARCH_NO_RESULTS"),
+                            systemImage: "magnifyingglass",
+                            description: Text("SEARCH_RETRY_HINT")
+                        )
+                    }
+                }
+                .listRowBackground(clearStatusBackground ? Color.clear : nil)
+            }
+        } else {
+            ForEach(sidebarGroups) { group in
+                Section {
+                    ForEach(group.sessions) { session in
+                        sessionRow(session)
+                            .contextMenu { sessionContextMenu(for: session) }
+                            #if os(visionOS)
+                            .tag(session.id)
+                            #endif
+                    }
+                    .onDelete { offsets in
+                        handleSwipeDelete(at: offsets, within: group.sessions)
+                    }
+                } header: {
+                    group.section.title
+                }
+            }
+            if shouldShowSidebarSearchLoading {
+                Section {
+                    sidebarLoadingRow(title: "SEARCH_IN_PROGRESS")
+                }
+            }
+        }
+    }
+    #endif
+
+    #if !os(macOS) && !os(visionOS)
+    private var iosSidebar: some View {
         List {
-            if !isSidebarSearchActive {
+            if searchKeyword.isEmpty {
                 Section {
                     NavigationLink(value: ChatSessionNavigationRoute(
                         sessionID: chatSessionsViewModel.draftSession.id
                     )) {
-                        iosDraftRowContent
+                        draftRowContent
                     }
                     .disabled(!chatSessionsViewModel.canStartNewSession)
                 }
             }
-            if shouldShowInitialSessionLoading || sidebarGroups.isEmpty {
-                Section(LocalizedStringResource("CHAT_LIST_TITLE", defaultValue: "Chats")) {
-                    if shouldShowInitialSessionLoading {
-                        sidebarInitialLoadingRow
-                            .listRowBackground(Color.clear)
-                    } else if visibleSearchKeyword.isEmpty {
-                        ContentUnavailableView(
-                            LocalizedStringKey("CHAT_LIST_EMPTY"),
-                            systemImage: "text.bubble",
-                            description: Text("VOICE_START_NEW_CHAT_HINT")
-                        )
-                        .listRowBackground(Color.clear)
-                    } else if shouldShowSidebarSearchLoading {
-                        sidebarSearchLoadingRow
-                            .listRowBackground(Color.clear)
-                    } else {
-                        ContentUnavailableView(
-                            LocalizedStringKey("SEARCH_NO_RESULTS"),
-                            systemImage: "magnifyingglass",
-                            description: Text("SEARCH_RETRY_HINT")
-                        )
-                        .listRowBackground(Color.clear)
-                    }
+            sidebarSessionsContent(clearStatusBackground: true) { session in
+                NavigationLink(value: ChatSessionNavigationRoute(
+                    sessionID: session.id,
+                    searchQuery: visibleSearchKeyword
+                )) {
+                    sessionRowContent(session)
                 }
-            } else {
-                ForEach(sidebarGroups) { group in
-                    Section {
-                        ForEach(group.sessions) { session in
-                            NavigationLink(value: ChatSessionNavigationRoute(
-                                sessionID: session.id,
-                                searchQuery: visibleSearchKeyword
-                            )) {
-                                iosSessionRow(session)
-                            }
-                            .contextMenu {
-                                Button("COMMON_ACTION_RENAME") { renameSession(session) }
-                                Button(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), role: .destructive) {
-                                    requestDelete(for: session)
-                                }
-                            }
-                        }
-                        .onDelete { offsets in
-                            handleSwipeDelete(at: offsets, within: group.sessions)
-                        }
-                    } header: {
-                        group.section.title
-                    }
-                }
-                sidebarSearchLoadingSection
             }
         }
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
-        #endif
-    }
-
-    @ViewBuilder
-    private var iosSidebar: some View {
-        #if os(iOS) || os(tvOS)
-        #if os(iOS)
-        iosSidebarList
-            .listStyle(.insetGrouped)
-            .navigationTitle(appDisplayName)
-            .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $searchText, prompt: Text("CHAT_SEARCH_PLACEHOLDER"))
-            .toolbar {
-                if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button(action: onOpenSettings) {
-                            Label(LocalizedStringResource("SETTINGS_TITLE", defaultValue: "Settings"), systemImage: "gear")
-                        }
-                    }
-
-                    ToolbarSpacer(placement: .bottomBar)
-
-                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
-
-                    ToolbarSpacer(placement: .bottomBar)
-
-                    ToolbarItem(placement: .bottomBar) {
-                        Button(action: selectDraftSession) {
-                            Label(LocalizedStringResource("CHAT_TITLE_NEW", defaultValue: "New Chat"), systemImage: "square.and.pencil")
-                        }
-                        .disabled(!chatSessionsViewModel.canStartNewSession)
-                    }
-                } else {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button(action: onOpenSettings) {
-                            Label(LocalizedStringResource("SETTINGS_TITLE", defaultValue: "Settings"), systemImage: "gear")
-                        }
-
-                        Spacer()
-
-                        Button(action: selectDraftSession) {
-                            Label(LocalizedStringResource("CHAT_TITLE_NEW", defaultValue: "New Chat"), systemImage: "square.and.pencil")
-                        }
-                        .disabled(!chatSessionsViewModel.canStartNewSession)
-                    }
+        .listStyle(.insetGrouped)
+        .navigationTitle(ApplicationInformation.name)
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, prompt: Text("CHAT_SEARCH_PLACEHOLDER"))
+        .toolbar {
+            if #available(iOS 26.0, *) {
+                ToolbarItem(placement: .bottomBar) { settingsToolbarButton }
+                ToolbarSpacer(placement: .bottomBar)
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { newChatToolbarButton }
+            } else {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    settingsToolbarButton
+                    Spacer()
+                    newChatToolbarButton
                 }
             }
+        }
         #else
-        iosSidebarList
-            .listStyle(.insetGrouped)
-        #endif
-        #else
-        iosSidebarList
-            .listStyle(.plain)
+        .listStyle(.insetGrouped)
         #endif
     }
 
+    private var settingsToolbarButton: some View {
+        Button(action: onOpenSettings) {
+            Label(LocalizedStringResource("SETTINGS_TITLE", defaultValue: "Settings"), systemImage: "gear")
+        }
+    }
+
+    private var newChatToolbarButton: some View {
+        Button(action: selectDraftSession) {
+            Label(LocalizedStringResource("CHAT_TITLE_NEW", defaultValue: "New Chat"), systemImage: "square.and.pencil")
+        }
+        .disabled(!chatSessionsViewModel.canStartNewSession)
+    }
+    #endif
+
+    #if os(visionOS)
     private var visionSidebar: some View {
         List(selection: $sidebarSelectionID) {
             Section {
-                iosDraftRow
+                draftRowContent
+                    .onTapGesture { selectDraftSession() }
                     .tag(chatSessionsViewModel.draftSession.id)
             }
-
-            if shouldShowInitialSessionLoading || sidebarGroups.isEmpty {
-                Section(LocalizedStringResource("CHAT_LIST_TITLE", defaultValue: "Chats")) {
-                    if shouldShowInitialSessionLoading {
-                        sidebarInitialLoadingRow
-                    } else if visibleSearchKeyword.isEmpty {
-                        ContentUnavailableView(
-                            LocalizedStringKey("CHAT_LIST_EMPTY"),
-                            systemImage: "text.bubble",
-                            description: Text("VOICE_START_NEW_CHAT_HINT")
-                        )
-                    } else if shouldShowSidebarSearchLoading {
-                        sidebarSearchLoadingRow
-                    } else {
-                        ContentUnavailableView(
-                            LocalizedStringKey("SEARCH_NO_RESULTS"),
-                            systemImage: "magnifyingglass",
-                            description: Text("SEARCH_RETRY_HINT")
-                        )
-                    }
-                }
-            } else {
-                ForEach(sidebarGroups) { group in
-                    Section {
-                        ForEach(group.sessions) { session in
-                            iosSessionRow(session)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    selectSessionFromSidebar(session)
-                                }
-                                .contextMenu {
-                                    Button("COMMON_ACTION_RENAME") { renameSession(session) }
-                                    Button(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), role: .destructive) {
-                                        requestDelete(for: session)
-                                    }
-                                }
-                                .tag(session.id)
-                        }
-                        .onDelete { offsets in
-                            handleSwipeDelete(at: offsets, within: group.sessions)
-                        }
-                    } header: {
-                        group.section.title
-                    }
-                }
-                sidebarSearchLoadingSection
+            sidebarSessionsContent(clearStatusBackground: false) { session in
+                sessionRowContent(session)
+                    .onTapGesture { selectSessionFromSidebar(session) }
             }
         }
         .onChange(of: sidebarSelectionID) { _, sessionID in
@@ -670,71 +580,31 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .top, spacing: 10) {
-            SidebarSearchHeader(style: .vision, searchText: $searchText)
+            SidebarSearchHeader(searchText: $searchText)
         }
         .safeAreaInset(edge: .bottom) {
-            SidebarSettingsFooter(style: .vision, onOpenSettings: onOpenSettings)
+            SidebarSettingsFooter(onOpenSettings: onOpenSettings)
         }
     }
+    #endif
 
-    private var macDraftRow: some View {
-        HStack(spacing: 8) {
+    private var draftRowContent: some View {
+        HStack(spacing: sidebarRowSpacing) {
             Image(systemName: "plus.circle.fill")
                 .foregroundStyle(.secondary)
             Text(LocalizedStringResource("CHAT_TITLE_NEW", defaultValue: "New Chat"))
-                .font(.headline)
-            Spacer()
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-    }
-
-    private func macSessionRow(_ session: ChatSession) -> some View {
-        macSessionRowContent(session)
-            .popover(isPresented: renamePopoverBinding(for: session), arrowEdge: .trailing) {
-                renameSheetView()
-            }
-    }
-
-    private func macSessionRowContent(_ session: ChatSession) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.displayTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                sidebarPreviewText(for: sidebarPreview(for: session))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-    }
-
-    private var iosDraftRow: some View {
-        iosDraftRowContent
-            .contentShape(Rectangle())
-            .onTapGesture { selectDraftSession() }
-    }
-
-    private var iosDraftRowContent: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "plus.circle.fill")
-                .foregroundStyle(.secondary)
-            Text(LocalizedStringResource("CHAT_TITLE_NEW", defaultValue: "New Chat"))
-                .font(.body.weight(.semibold))
+                .font(sidebarRowTitleFont)
             Spacer()
         }
         .padding(.vertical, sidebarRowVerticalPadding)
+        .contentShape(Rectangle())
     }
 
-    private func iosSessionRow(_ session: ChatSession) -> some View {
-        HStack(spacing: 12) {
+    private func sessionRowContent(_ session: ChatSession) -> some View {
+        HStack(spacing: sidebarRowSpacing) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.displayTitle)
-                    .font(.body.weight(.semibold))
+                    .font(sidebarRowTitleFont)
                     .lineLimit(1)
                 sidebarPreviewText(for: sidebarPreview(for: session))
                     .font(.caption)
@@ -744,15 +614,25 @@ struct SidebarView: View {
             Spacer()
         }
         .padding(.vertical, sidebarRowVerticalPadding)
+        .contentShape(Rectangle())
     }
 
-    private var sidebarRowVerticalPadding: CGFloat {
-        #if os(visionOS)
-        return 10
-        #else
-        return 6
-        #endif
-    }
+    #if os(macOS)
+    private let sidebarRowSpacing: CGFloat = 8
+    private let sidebarRowTitleFont: Font = .headline
+    private let sidebarRowVerticalPadding: CGFloat = 4
+    private let sidebarLoadingRowVerticalPadding: CGFloat = 6
+    #elseif os(visionOS)
+    private let sidebarRowSpacing: CGFloat = 12
+    private let sidebarRowTitleFont: Font = .body.weight(.semibold)
+    private let sidebarRowVerticalPadding: CGFloat = 10
+    private let sidebarLoadingRowVerticalPadding: CGFloat = 10
+    #else
+    private let sidebarRowSpacing: CGFloat = 12
+    private let sidebarRowTitleFont: Font = .body.weight(.semibold)
+    private let sidebarRowVerticalPadding: CGFloat = 6
+    private let sidebarLoadingRowVerticalPadding: CGFloat = 6
+    #endif
 
 }
 

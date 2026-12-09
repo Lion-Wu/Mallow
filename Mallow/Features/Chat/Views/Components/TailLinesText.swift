@@ -32,56 +32,7 @@ struct PlatformFontSpec: Equatable {
         #endif
     }
 
-    var lineHeight: CGFloat {
-        #if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
-        native.lineHeight
-        #else
-        (native.ascender - native.descender) + native.leading
-        #endif
-    }
-
     var ctFont: CTFont { CTFontCreateWithName(native.fontName as CFString, size, nil) }
-}
-
-struct TailLinesText: View {
-    let text: String
-    let lines: Int
-    let font: PlatformFontSpec
-    private var fixedHeight: CGFloat { font.lineHeight * CGFloat(max(1, lines)) }
-
-    @State private var displayTail: String = ""
-    @State private var lastComputedForTextCount: Int = -1
-    @State private var lastWidth: CGFloat = 0
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, floor(geo.size.width))
-
-            ZStack(alignment: .bottomLeading) {
-                Text(displayTail)
-                    .font(.system(size: font.size, design: font.isMonospaced ? .monospaced : .default))
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .animation(nil, value: displayTail)
-            }
-            .frame(width: w, height: fixedHeight, alignment: .bottomLeading)
-            .onAppear { recomputeIfNeeded(width: w) }
-            .onChange(of: text) { _, _ in recomputeIfNeeded(width: w) }
-            .onChange(of: geo.size) { _, _ in recomputeIfNeeded(width: w) }
-        }
-        .frame(height: fixedHeight, alignment: .bottom)
-        .accessibilityLabel("MESSAGE_REASONING_PREVIEW")
-    }
-
-    private func recomputeIfNeeded(width: CGFloat) {
-        let tcount = text.utf16.count
-        let needs = (tcount != lastComputedForTextCount) || abs(width - lastWidth) > 0.5
-        guard needs, width > 1 else { return }
-
-        displayTail = computeTailVisualLines(text: text, width: width, lines: lines, font: font)
-        lastComputedForTextCount = tcount
-        lastWidth = width
-    }
 }
 
 struct TailVisualTextWindow: Equatable {
@@ -110,10 +61,6 @@ struct TailVisualTextWindow: Equatable {
             )
         }
     }
-}
-
-func computeTailVisualLines(text: String, width: CGFloat, lines: Int, font: PlatformFontSpec) -> String {
-    computeTailVisualTextWindow(text: text, width: width, lines: lines, font: font).text
 }
 
 func computeTailVisualTextWindow(
@@ -197,21 +144,4 @@ func computeTailVisualTextWindow(
     }
 
     return lastResult
-}
-
-#Preview {
-    TailLinesText(
-        text: """
-        This is a long reasoning section that may contain multiple lines.
-        The preview should show only the tail lines so the UI can display a compact snippet.
-        Line 3
-        Line 4
-        Line 5
-        Line 6
-        """,
-        lines: 4,
-        font: PlatformFontSpec(size: 14, isMonospaced: true)
-    )
-    .padding()
-    .background(AppBackgroundView())
 }

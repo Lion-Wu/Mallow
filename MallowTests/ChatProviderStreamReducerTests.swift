@@ -128,9 +128,9 @@ final class ChatProviderStreamReducerTests: XCTestCase {
         XCTAssertFalse(incomplete.actions.contains(.finish))
     }
 
-    func testOpenAICompatibleStreamEventReducerDeduplicatesSSESequenceNumbers() throws {
-        let reducer = OpenAICompatibleStreamEventReducer()
-        var state = OpenAICompatibleStreamEventState()
+    func testOpenAIResponsesStreamItemReducerDeduplicatesSSESequenceNumbers() throws {
+        let reducer = OpenAIResponsesStreamItemReducer()
+        var state = OpenAIResponsesStreamItemState()
 
         let first = reducer.reduce(
             jsonData: try jsonData(#"{"sequence_number":5,"type":"response.output_text.delta","delta":"hello"}"#),
@@ -203,8 +203,7 @@ final class ChatProviderStreamReducerTests: XCTestCase {
             .delta("answer", marksPrimaryOutput: true)
         ])
 
-        let stop = reducer.reduce(
-            try decodedAnthropicEvent("""
+        let stopPayload = """
             {
               "type": "message_stop",
               "message": {
@@ -216,16 +215,29 @@ final class ChatProviderStreamReducerTests: XCTestCase {
                 }
               }
             }
-            """),
+            """
+        let stop = reducer.reduce(
+            try decodedAnthropicEvent(stopPayload),
             state: &state
         )
 
         var expectedMetadata = ChatResponseMetadata.empty
         expectedMetadata.providerResponseID = "msg_123"
-        expectedMetadata.outputTokenCount = 42
-        expectedMetadata.reasoningOutputTokenCount = 7
         expectedMetadata.finishReason = "end_turn"
         XCTAssertEqual(stop, [.metadata(expectedMetadata), .finish])
+
+        var round = ChatGenerationRound(
+            id: UUID(),
+            requestStyle: .anthropicMessages,
+            requestedModel: "claude-test",
+            requestURL: "https://api.anthropic.com/v1/messages",
+            startedAt: Date(),
+            previousResponseID: nil
+        )
+        let stopDict = try XCTUnwrap(JSONSerialization.jsonObject(with: try jsonData(stopPayload)) as? [String: Any])
+        round.absorb(stopDict)
+        XCTAssertEqual(round.outputTokens, 42)
+        XCTAssertEqual(round.reasoningTokens, 7)
     }
 
     func testLMStudioStreamEventReducerHandlesOfficialToolEventsAndRecoversChatEndOutput() throws {
@@ -269,8 +281,7 @@ final class ChatProviderStreamReducerTests: XCTestCase {
             fallbackType: nil,
             state: &state
         )
-        let end = reducer.reduce(
-            try decodedLMStudioEvent("""
+        let endPayload = """
             {
               "type": "chat.end",
               "result": {
@@ -294,7 +305,9 @@ final class ChatProviderStreamReducerTests: XCTestCase {
                 "response_id": "resp_lmstudio_tool_1"
               }
             }
-            """),
+            """
+        let end = reducer.reduce(
+            try decodedLMStudioEvent(endPayload),
             fallbackType: nil,
             state: &state
         )
@@ -305,10 +318,6 @@ final class ChatProviderStreamReducerTests: XCTestCase {
 
         var expectedMetadata = ChatResponseMetadata.empty
         expectedMetadata.providerResponseID = "resp_lmstudio_tool_1"
-        expectedMetadata.outputTokenCount = 12
-        expectedMetadata.reasoningOutputTokenCount = 4
-        expectedMetadata.tokensPerSecond = 20.5
-        expectedMetadata.timeToFirstTokenSeconds = 0.5
         XCTAssertEqual(end, [
             .metadata(expectedMetadata),
             .delta("<think>\n", marksPrimaryOutput: false),
@@ -319,6 +328,21 @@ final class ChatProviderStreamReducerTests: XCTestCase {
         ])
         XCTAssertTrue(state.sawAnyReasoningToken)
         XCTAssertTrue(state.sawAnyPrimaryAssistantToken)
+
+        var round = ChatGenerationRound(
+            id: UUID(),
+            requestStyle: .lmStudioRESTV1,
+            requestedModel: "openai/gpt-oss-20b",
+            requestURL: "http://localhost:1234/api/v1/chat",
+            startedAt: Date(),
+            previousResponseID: nil
+        )
+        let endDict = try XCTUnwrap(JSONSerialization.jsonObject(with: try jsonData(endPayload)) as? [String: Any])
+        round.absorb(endDict)
+        XCTAssertEqual(round.outputTokens, 12)
+        XCTAssertEqual(round.reasoningTokens, 4)
+        XCTAssertEqual(round.providerTokensPerSecond, 20.5)
+        XCTAssertEqual(round.providerTimeToFirstToken, 0.5)
     }
 
     func testLMStudioStreamEventReducerDefersOfficialToolFailureUntilChatEnd() throws {

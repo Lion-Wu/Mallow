@@ -16,16 +16,13 @@ struct OpenAIResponsesStreamItemState: Equatable {
 }
 
 struct OpenAIResponsesStreamItemReducer {
-    private let metadataExtractor: ChatResponseMetadataExtracting
-    private let textExtractor: ChatResponseTextExtracting
-    private let payloadExtractor: ChatStreamPayloadExtracting
+    private let textExtractor: ChatResponseTextExtractor
+    private let payloadExtractor: ChatStreamPayloadExtractor
 
     init(
-        metadataExtractor: ChatResponseMetadataExtracting = ChatResponseMetadataExtractor(),
-        textExtractor: ChatResponseTextExtracting = ChatResponseTextExtractor(),
-        payloadExtractor: ChatStreamPayloadExtracting = ChatStreamPayloadExtractor()
+        textExtractor: ChatResponseTextExtractor = ChatResponseTextExtractor(),
+        payloadExtractor: ChatStreamPayloadExtractor = ChatStreamPayloadExtractor()
     ) {
-        self.metadataExtractor = metadataExtractor
         self.textExtractor = textExtractor
         self.payloadExtractor = payloadExtractor
     }
@@ -49,7 +46,7 @@ struct OpenAIResponsesStreamItemReducer {
         }
 
         var actions: [OpenAICompatibleStreamAction] = []
-        let metadata = metadataExtractor.extractResponseMetadata(from: dictionary, style: .openAIResponses)
+        let metadata = ChatResponseMetadata.extract(from: dictionary, style: .openAIResponses)
         if metadata.hasAnyValue {
             actions.append(.metadata(metadata))
         }
@@ -86,7 +83,7 @@ struct OpenAIResponsesStreamItemReducer {
             appendDelta(
                 from: dictionary,
                 kind: .reasoning,
-                text: deltaText(from: dictionary),
+                text: payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary),
                 actions: &actions,
                 state: &state
             )
@@ -96,7 +93,7 @@ struct OpenAIResponsesStreamItemReducer {
             appendDelta(
                 from: dictionary,
                 kind: .text,
-                text: deltaText(from: dictionary),
+                text: payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary),
                 actions: &actions,
                 state: &state
             )
@@ -106,7 +103,7 @@ struct OpenAIResponsesStreamItemReducer {
             appendDelta(
                 from: dictionary,
                 kind: isReasoningPart(dictionary) ? .reasoning : .text,
-                text: deltaText(from: dictionary),
+                text: payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary),
                 actions: &actions,
                 state: &state
             )
@@ -232,7 +229,7 @@ struct OpenAIResponsesStreamItemReducer {
             for (container, parts) in [("summary", item["summary"]), ("content", item["content"])] {
                 guard let parts = parts as? [[String: Any]] else { continue }
                 for (index, part) in parts.enumerated() {
-                    let keys = partKeys(itemID: itemID, outputIndex: outputIndex(from: dictionary), container: container, index: index)
+                    let keys = partKeys(itemID: itemID, outputIndex: integer(from: dictionary["output_index"]), container: container, index: index)
                     guard shouldRecover(keys: keys, kind: .reasoning, state: state) else { continue }
                     appendRecovered(
                         text: reasoningText(from: part),
@@ -266,7 +263,7 @@ struct OpenAIResponsesStreamItemReducer {
             for (index, part) in parts.enumerated() {
                 let type = ((part["type"] as? String) ?? "").lowercased()
                 guard type == "output_text" || type == "text" || type == "refusal" || type.isEmpty else { continue }
-                let keys = partKeys(itemID: itemID, outputIndex: outputIndex(from: dictionary), container: "content", index: index)
+                let keys = partKeys(itemID: itemID, outputIndex: integer(from: dictionary["output_index"]), container: "content", index: index)
                 guard shouldRecover(keys: keys, kind: .text, state: state) else { continue }
                 appendRecovered(
                     text: text(from: part),
@@ -366,7 +363,7 @@ struct OpenAIResponsesStreamItemReducer {
         if let itemID = payloadExtractor.sseItemID(from: dictionary) {
             return itemID
         }
-        if let outputIndex = outputIndex(from: dictionary) {
+        if let outputIndex = integer(from: dictionary["output_index"]) {
             return "output_index:\(outputIndex)"
         }
         return nil
@@ -374,7 +371,7 @@ struct OpenAIResponsesStreamItemReducer {
 
     private func partKeys(from dictionary: [String: Any], kind: SegmentKind) -> Set<String> {
         let itemID = itemID(from: dictionary)
-        let outputIndex = outputIndex(from: dictionary)
+        let outputIndex = integer(from: dictionary["output_index"])
         let eventType = ((dictionary["type"] as? String) ?? "").lowercased()
         if eventType.contains("summary") {
             return partKeys(
@@ -387,7 +384,7 @@ struct OpenAIResponsesStreamItemReducer {
         return partKeys(
             itemID: itemID,
             outputIndex: outputIndex,
-            container: kind == .reasoning ? "content" : "content",
+            container: "content",
             index: integer(from: dictionary["content_index"]) ?? 0
         )
     }
@@ -418,19 +415,6 @@ struct OpenAIResponsesStreamItemReducer {
         return nil
     }
 
-    private func outputIndex(from dictionary: [String: Any]) -> Int? {
-        if let number = dictionary["output_index"] as? NSNumber {
-            return number.intValue
-        }
-        if let number = dictionary["output_index"] as? Int {
-            return number
-        }
-        if let raw = dictionary["output_index"] as? String {
-            return Int(raw.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
-    }
-
     private func isReasoningPart(_ dictionary: [String: Any]) -> Bool {
         guard let partType = payloadExtractor.ssePartType(from: dictionary) else { return false }
         return partType.contains("reasoning") || partType.contains("summary")
@@ -439,10 +423,6 @@ struct OpenAIResponsesStreamItemReducer {
     private func isReasoningEvent(_ dictionary: [String: Any]) -> Bool {
         let type = ((dictionary["type"] as? String) ?? "").lowercased()
         return type.contains("reasoning") || type.contains("summary")
-    }
-
-    private func deltaText(from dictionary: [String: Any]) -> String? {
-        payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary)
     }
 
     private func completedMessageText(from dictionary: [String: Any]) -> String? {
@@ -462,7 +442,7 @@ struct OpenAIResponsesStreamItemReducer {
         if let refusal = dictionary["refusal"] as? String, !refusal.isEmpty {
             return refusal
         }
-        return deltaText(from: dictionary)
+        return payloadExtractor.openAICompatibleStreamDeltaText(from: dictionary)
     }
 
     private func text(from part: [String: Any]) -> String? {

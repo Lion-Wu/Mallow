@@ -108,12 +108,9 @@ nonisolated struct ChatMessageBackup: Equatable, Sendable {
         model.id = id
         model.activeChildMessageID = activeChildMessageID
         model.importSourceMessageID = importSourceMessageID
-        model.content = content
-
         model.assistantSegmentsData = assistantSegmentsData
         model.openAIResponsesConversationItemsData = openAIResponsesConversationItemsData
         model.imageAttachments = images
-        model.isUser = isUser
         model.isActive = isActive
         model.createdAt = createdAt
         model.modelIdentifier = modelIdentifier
@@ -128,7 +125,6 @@ nonisolated struct ChatMessageBackup: Equatable, Sendable {
         model.streamCompletedAt = streamCompletedAt
         model.generationRounds = generationRounds
         model.finishReasonSource = finishReasonSource
-
         model.finishReason = finishReason
         model.errorDescription = errorDescription
         model.toolActivityPlacementsData = toolActivityPlacementsData
@@ -138,25 +134,18 @@ nonisolated struct ChatMessageBackup: Equatable, Sendable {
 
     func supplementing(_ existing: Self) -> Self {
         var result = self
-        result.createdAt = createdAt ?? existing.createdAt
-        if generationRounds.isEmpty { result.generationRounds = existing.generationRounds }
-        result.assistantSegmentsData = assistantSegmentsData ?? existing.assistantSegmentsData
-        result.openAIResponsesConversationItemsData = openAIResponsesConversationItemsData ?? existing.openAIResponsesConversationItemsData
-        result.images = images.isEmpty ? existing.images : images
-        result.modelIdentifier = modelIdentifier ?? existing.modelIdentifier
-        result.apiBaseURL = apiBaseURL ?? existing.apiBaseURL
-        result.thinkingOptionRawValue = thinkingOptionRawValue ?? existing.thinkingOptionRawValue
-        result.requestID = requestID ?? existing.requestID
-        result.providerResponseID = providerResponseID ?? existing.providerResponseID
-        result.requestContextFingerprint = requestContextFingerprint ?? existing.requestContextFingerprint
-        result.requestUsedPreviousResponseID = requestUsedPreviousResponseID ?? existing.requestUsedPreviousResponseID
-        result.requestPreviousResponseID = requestPreviousResponseID ?? existing.requestPreviousResponseID
-        result.streamStartedAt = streamStartedAt ?? existing.streamStartedAt
-        result.streamCompletedAt = streamCompletedAt ?? existing.streamCompletedAt
-        result.finishReasonSource = finishReasonSource ?? existing.finishReasonSource
-        result.finishReason = finishReason ?? existing.finishReason
-        result.errorDescription = errorDescription ?? existing.errorDescription
-        result.toolActivityPlacementsData = toolActivityPlacementsData ?? existing.toolActivityPlacementsData
+        func fill<T>(_ keyPath: WritableKeyPath<Self, T?>) {
+            if result[keyPath: keyPath] == nil { result[keyPath: keyPath] = existing[keyPath: keyPath] }
+        }
+        if result.generationRounds.isEmpty { result.generationRounds = existing.generationRounds }
+        if result.images.isEmpty { result.images = existing.images }
+        fill(\.createdAt); fill(\.assistantSegmentsData); fill(\.openAIResponsesConversationItemsData)
+        fill(\.modelIdentifier); fill(\.apiBaseURL); fill(\.thinkingOptionRawValue)
+        fill(\.requestID); fill(\.providerResponseID); fill(\.requestContextFingerprint)
+        fill(\.requestUsedPreviousResponseID); fill(\.requestPreviousResponseID)
+        fill(\.streamStartedAt); fill(\.streamCompletedAt)
+        fill(\.finishReasonSource); fill(\.finishReason); fill(\.errorDescription)
+        fill(\.toolActivityPlacementsData)
         return result
     }
 }
@@ -269,7 +258,6 @@ nonisolated struct ChatServerPresetBackup: Equatable, Sendable {
     func makeModel() -> ChatServerPreset {
         let model = ChatServerPreset(name: name)
         model.id = id
-        model.name = name
         model.apiURL = apiURL
         model.selectedModel = selectedModel
         model.apiFormatPreferenceRaw = apiFormatPreferenceRaw
@@ -297,7 +285,6 @@ nonisolated struct VoiceServerPresetBackup: Equatable, Sendable {
     func makeModel() -> VoiceServerPreset {
         let model = VoiceServerPreset(name: name)
         model.id = id
-        model.name = name
         model.serverAddress = serverAddress
         model.createdAt = createdAt
         model.updatedAt = updatedAt
@@ -331,7 +318,6 @@ nonisolated struct VoicePresetBackup: Equatable, Sendable {
     func makeModel() -> VoicePreset {
         let model = VoicePreset(name: name)
         model.id = id
-        model.name = name
         model.refAudioPath = refAudioPath
         model.promptText = promptText
         model.promptLang = promptLang
@@ -365,7 +351,6 @@ nonisolated struct SystemPromptPresetBackup: Equatable, Sendable {
     func makeModel() -> SystemPromptPreset {
         let model = SystemPromptPreset(name: name)
         model.id = id
-        model.name = name
         model.mode = mode
         model.normalPrompt = normalPrompt
         model.voicePrompt = voicePrompt

@@ -18,9 +18,9 @@ extension SettingsManager {
 
     func deleteSystemPromptPreset(_ id: UUID) {
         guard let context else { return }
-        if SettingsPresetMutationController.deleteSystemPromptPreset(
+        if SettingsPresetStore.delete(
             id: id,
-            presets: systemPromptPresets,
+            from: systemPromptPresets,
             context: context,
             save: saveContext(label:)
         ) {
@@ -36,11 +36,11 @@ extension SettingsManager {
         prompt: String? = nil
     ) {
         guard context != nil else { return }
-        if SettingsPresetMutationController.updateNormalSystemPromptPreset(
+        if SystemPromptPresetStore.updateNormalPreset(
             id: id,
             name: name,
             prompt: prompt,
-            presets: systemPromptPresets,
+            in: systemPromptPresets,
             save: saveContext(label:)
         ) {
             systemPromptPresets = systemPromptPresets.sorted { $0.updatedAt > $1.updatedAt }
@@ -53,30 +53,11 @@ extension SettingsManager {
         prompt: String? = nil
     ) {
         guard context != nil else { return }
-        if SettingsPresetMutationController.updateVoiceSystemPromptPreset(
+        if SystemPromptPresetStore.updateVoicePreset(
             id: id,
             name: name,
             prompt: prompt,
-            presets: systemPromptPresets,
-            save: saveContext(label:)
-        ) {
-            systemPromptPresets = systemPromptPresets.sorted { $0.updatedAt > $1.updatedAt }
-        }
-    }
-
-    func updateSystemPromptPreset(
-        id: UUID,
-        name: String? = nil,
-        normalPrompt: String? = nil,
-        voicePrompt: String? = nil
-    ) {
-        guard context != nil else { return }
-        if SettingsPresetMutationController.updateSystemPromptPreset(
-            id: id,
-            name: name,
-            normalPrompt: normalPrompt,
-            voicePrompt: voicePrompt,
-            presets: systemPromptPresets,
+            in: systemPromptPresets,
             save: saveContext(label:)
         ) {
             systemPromptPresets = systemPromptPresets.sorted { $0.updatedAt > $1.updatedAt }
@@ -85,35 +66,35 @@ extension SettingsManager {
 
     func selectNormalSystemPromptPreset(_ id: UUID?) {
         guard context != nil, let e = entity else { return }
-        _ = SettingsPresetMutationController.selectNormalSystemPromptPreset(
+        SettingsPresetStore.select(
             id: id,
             selectedID: &selectedNormalSystemPromptPresetID,
             appSettings: e,
+            selectionKeyPath: \.selectedNormalSystemPromptPresetID,
             save: saveContext(label:)
         )
     }
 
     func selectVoiceSystemPromptPreset(_ id: UUID?) {
         guard context != nil, let e = entity else { return }
-        _ = SettingsPresetMutationController.selectVoiceSystemPromptPreset(
+        SettingsPresetStore.select(
             id: id,
             selectedID: &selectedVoiceSystemPromptPresetID,
             appSettings: e,
+            selectionKeyPath: \.selectedVoiceSystemPromptPresetID,
             save: saveContext(label:)
         )
     }
 
     private func createSystemPromptPreset(mode: String, name: String) -> SystemPromptPreset? {
         guard let context else { return nil }
-        let preset = SettingsPresetMutationController.createSystemPromptPreset(
+        let preset = SystemPromptPresetStore.create(
             mode: mode,
             name: name,
             context: context,
             save: saveContext(label:)
         )
-        systemPromptPresets = (systemPromptPresets + [preset]).sorted {
-            $0.updatedAt > $1.updatedAt
-        }
+        systemPromptPresets = (systemPromptPresets + [preset]).sorted { $0.updatedAt > $1.updatedAt }
         return preset
     }
 }

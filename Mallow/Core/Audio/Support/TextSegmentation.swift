@@ -90,49 +90,55 @@ enum SpeechTextSegmentation {
             }
             return endCounts.cjkCharacters > startCounts.cjkCharacters
         }
-    }
 
-    static func estimatedSeconds(for text: String) -> Double {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 0 }
-        let durationIndex = DurationIndex(text: trimmed)
-        return durationIndex.estimatedSeconds(from: trimmed.startIndex, to: trimmed.endIndex)
+        func bestBoundary<S: Sequence>(
+            in boundaries: S,
+            from segmentStart: String.Index,
+            minimumDuration: Double,
+            preferredDuration: Double,
+            maximumDuration: Double
+        ) -> String.Index? where S.Element == String.Index {
+            var best: (index: String.Index, score: Double)?
+            for boundary in boundaries {
+                let duration = estimatedSeconds(from: segmentStart, to: boundary)
+                if duration > maximumDuration { break }
+                guard duration >= minimumDuration else { continue }
+                let score = abs(duration - preferredDuration)
+                if best == nil || score < best!.score {
+                    best = (boundary, score)
+                }
+            }
+            return best?.index
+        }
     }
 
     static func punctuationBoundaries(in text: String, includeTerminal: Bool = true) -> [String.Index] {
-        var boundaries = includeTerminal ? sentenceBoundaries(in: text) : []
-        var index = text.startIndex
-
-        while index < text.endIndex {
-            let character = text[index]
-            guard softPunctuation.contains(character) || character.isNewline else {
-                index = text.index(after: index)
-                continue
-            }
-
-            let boundary = text.index(after: index)
-            boundaries.append(boundary)
-            index = boundary
+        boundaries(in: text, includeSentences: includeTerminal) {
+            softPunctuation.contains($0) || $0.isNewline
         }
-        return sortedUniqueBoundaries(boundaries)
     }
 
     static func terminalBoundaries(in text: String) -> [String.Index] {
-        var boundaries = sentenceBoundaries(in: text)
-        var index = text.startIndex
-
-        while index < text.endIndex {
-            let character = text[index]
-            guard character.isNewline || character == ";" || character == "；" else {
-                index = text.index(after: index)
-                continue
-            }
-
-            let boundary = text.index(after: index)
-            boundaries.append(boundary)
-            index = boundary
+        boundaries(in: text, includeSentences: true) {
+            $0.isNewline || $0 == ";" || $0 == "；"
         }
-        return sortedUniqueBoundaries(boundaries)
+    }
+
+    private static func boundaries(
+        in text: String,
+        includeSentences: Bool,
+        matching predicate: (Character) -> Bool
+    ) -> [String.Index] {
+        var result = includeSentences ? sentenceBoundaries(in: text) : []
+        var index = text.startIndex
+        while index < text.endIndex {
+            let next = text.index(after: index)
+            if predicate(text[index]) {
+                result.append(next)
+            }
+            index = next
+        }
+        return sortedUniqueBoundaries(result)
     }
 
     static func sentenceBoundaries(in text: String) -> [String.Index] {
@@ -337,22 +343,14 @@ actor TextSegmentationWorker {
         durationIndex: SpeechTextSegmentation.DurationIndex,
         minimumDuration: Double
     ) -> String.Index? {
-        var best: (index: String.Index, score: Double)?
-        var boundaryIndex = firstBoundaryIndex(after: segmentStart, in: boundaries)
-
-        while boundaryIndex < boundaries.count {
-            let boundary = boundaries[boundaryIndex]
-            let duration = durationIndex.estimatedSeconds(from: segmentStart, to: boundary)
-            if duration > maximumSeconds { break }
-            if duration >= minimumDuration {
-                let score = abs(duration - preferredSeconds)
-                if best == nil || score < best!.score {
-                    best = (boundary, score)
-                }
-            }
-            boundaryIndex += 1
-        }
-        return best?.index
+        let startIndex = firstBoundaryIndex(after: segmentStart, in: boundaries)
+        return durationIndex.bestBoundary(
+            in: boundaries[startIndex...],
+            from: segmentStart,
+            minimumDuration: minimumDuration,
+            preferredDuration: preferredSeconds,
+            maximumDuration: maximumSeconds
+        )
     }
 
     private func firstBoundaryIndex(
@@ -377,19 +375,20 @@ actor TextSegmentationWorker {
         in text: String,
         durationIndex: SpeechTextSegmentation.DurationIndex
     ) -> String.Index? {
-        var best: (index: String.Index, score: Double)?
-        var index = text.index(after: segmentStart)
-
-        while index < text.endIndex {
-            let duration = durationIndex.estimatedSeconds(from: segmentStart, to: index)
-            if duration > maximumSeconds { break }
-            let score = abs(duration - preferredSeconds)
-            if best == nil || score < best!.score {
-                best = (index, score)
-            }
-            index = text.index(after: index)
+        guard segmentStart < text.endIndex else { return nil }
+        let firstCandidate = text.index(after: segmentStart)
+        guard firstCandidate < text.endIndex else { return nil }
+        let candidates = sequence(first: firstCandidate) { index in
+            let next = text.index(after: index)
+            return next < text.endIndex ? next : nil
         }
-        return best?.index
+        return durationIndex.bestBoundary(
+            in: candidates,
+            from: segmentStart,
+            minimumDuration: 0,
+            preferredDuration: preferredSeconds,
+            maximumDuration: maximumSeconds
+        )
     }
 
 }

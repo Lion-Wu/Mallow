@@ -5,63 +5,50 @@
 //  Created by Codex on 2026.06.13.
 //
 
+#if os(iOS) || os(macOS) || os(visionOS)
 import SwiftUI
 
 @MainActor
 struct ChatComposerPanel: View {
-    @Binding var userMessage: String
+    @ObservedObject var viewModel: ChatViewModel
+    @ObservedObject var composerTextState: ChatComposerTextState
+    @ObservedObject var imageImportDriver: ChatImageAttachmentImportDriver
+
     @Binding var textFieldHeight: CGFloat
-    let externalTextRevision: UInt64
+    @Binding var activeAlert: ChatAlert?
+
     let inputFocused: FocusState<Bool>.Binding
     let inputOverflow: Bool
-    let hasSupportingContent: Bool
+    let layoutMetrics: ChatComposerLayoutMetrics
     let supportsImageInput: Bool
-    let isEditingComposerDraft: Bool
-    let isEditing: Bool
-    let isLoading: Bool
-    let isPriming: Bool
-    let canSendDraft: Bool
-    let isModelReady: Bool
-    let queuedDrafts: [QueuedChatDraft]
-    let pendingAttachments: [ChatImageAttachment]
     let thinkingCapability: ModelThinkingCapability?
     let thinkingOption: ModelThinkingOption?
-    let remainingAttachmentSlots: Int
-    let composerOuterVerticalPadding: CGFloat
-    let composerPanelHorizontalPadding: CGFloat
-    let composerBarCornerRadius: CGFloat
-    let composerSupportSectionSpacing: CGFloat
-    let composerSupportTopPadding: CGFloat
-    let composerSupportBottomPadding: CGFloat
-    let composerSupportHorizontalPadding: CGFloat
-    let composerAttachmentButtonDiameter: CGFloat
-    let composerAttachmentGlyphSize: CGFloat
-    let composerDefaultMainBarHeight: CGFloat
-    let queuedDraftRowHeight: CGFloat
-    let queuedDraftHeight: CGFloat
-    let composerAccessoryTapSize: CGFloat
-    let thinkingControlHeight: CGFloat
-    let floatingInputButtonHeight: CGFloat
-    let composerDefaultTrailingButtonTrackHeight: CGFloat
+    let errorCenter: AppErrorCenter
     let onOpenFullScreenComposer: () -> Void
     let onOverflowChange: (Bool) -> Void
-    let onPasteImages: ([(data: Data, mimeType: String?)]) -> Void
-    let onAttachmentLimitReached: @MainActor () -> Void
-    let onTakePhoto: @MainActor () -> Void
-    let onChoosePhotos: @MainActor () -> Void
-    let onChooseFiles: @MainActor () -> Void
-    let onMoveDrafts: (IndexSet, Int) -> Void
-    let onDeleteDraft: (UUID) -> Void
-    let onEditDraft: (UUID) -> Void
-    let onSendDraft: (UUID) -> Void
-    let onPreviewAttachment: (ChatImageAttachment) -> Void
-    let onRemoveAttachment: (ChatImageAttachment) -> Void
-    let onSelectThinkingOption: (ModelThinkingOption) -> Void
-    let onCancelEditing: () -> Void
-    let onQueueDraft: () -> Void
+    let onFocusInput: () -> Void
+    let onBlurInput: () -> Void
+    let onSendDraft: (UUID) -> Bool
+    let onQueueDraft: () -> Bool
     let onCancelGeneration: () -> Void
-    let onSend: () -> Void
+    let onSend: () -> Bool
     let onStartRealtimeVoice: () -> Void
+
+    private var userMessageBinding: Binding<String> {
+        Binding(
+            get: { composerTextState.text },
+            set: composerTextState.updateFromEditor(_:)
+        )
+    }
+
+    private var canSendDraft: Bool {
+        !composerTextState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !viewModel.pendingImageAttachments.isEmpty
+    }
+
+    private var remainingAttachmentSlots: Int {
+        imageImportDriver.remainingSlots(for: viewModel)
+    }
 
     var body: some View {
         AppLiquidGlassContainer(spacing: InputMetrics.composerRowSpacing) {
@@ -74,12 +61,12 @@ struct ChatComposerPanel: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .animation(.easeInOut(duration: 0.18), value: isEditing)
+        .animation(.easeInOut(duration: 0.18), value: viewModel.isEditing)
     }
 
     private var inputBar: some View {
         VStack(spacing: 0) {
-            if hasSupportingContent {
+            if layoutMetrics.hasComposerSupportingContent {
                 supportingPanel
                     .transition(.move(edge: .bottom).combined(with: .opacity))
 
@@ -89,12 +76,12 @@ struct ChatComposerPanel: View {
             }
 
             inputRow
-                .padding(.vertical, composerOuterVerticalPadding)
-                .padding(.leading, composerPanelHorizontalPadding)
+                .padding(.vertical, layoutMetrics.composerOuterVerticalPadding)
+                .padding(.leading, layoutMetrics.composerPanelHorizontalPadding)
                 .padding(.trailing, 10)
         }
         .appChromedContainer(
-            cornerRadius: composerBarCornerRadius,
+            cornerRadius: layoutMetrics.composerBarCornerRadius,
             shadowOpacity: 0.28
         )
     }
@@ -102,16 +89,23 @@ struct ChatComposerPanel: View {
     private var inputRow: some View {
         HStack(alignment: .center, spacing: InputMetrics.composerRowSpacing) {
             AutoSizingTextEditor(
-                text: $userMessage,
-                height: $textFieldHeight.animation(userMessage.isEmpty ? ChatScrollContentMotion.animation : nil),
-                externalTextRevision: externalTextRevision,
+                text: userMessageBinding,
+                height: $textFieldHeight.animation(composerTextState.text.isEmpty ? ChatScrollContentMotion.animation : nil),
+                externalTextRevision: composerTextState.externalRevision,
                 placeholder: NSLocalizedString("CHAT_INPUT_PLACEHOLDER", value: "Type your message...", comment: "Chat composer placeholder"),
                 maxLines: platformMaxLines(),
                 allowsImagePasting: supportsImageInput,
                 maxPastedImages: remainingAttachmentSlots,
                 onOverflowChange: onOverflowChange,
-                onCommit: onSend,
-                onPasteImages: onPasteImages
+                onCommit: { _ = onSend() },
+                onPasteImages: { payloads in
+                    imageImportDriver.importPastedImages(
+                        payloads,
+                        viewModel: viewModel,
+                        errorCenter: errorCenter,
+                        focusInput: onFocusInput
+                    )
+                }
             )
             .focused(inputFocused)
             .frame(maxWidth: .infinity)
@@ -141,24 +135,30 @@ struct ChatComposerPanel: View {
 
     @ViewBuilder
     private var supportingPanel: some View {
-        VStack(spacing: composerSupportSectionSpacing) {
-            if isEditingComposerDraft {
+        VStack(spacing: layoutMetrics.composerSupportSectionSpacing) {
+            if viewModel.isEditingComposerDraft {
                 ChatEditingAccessory(
-                    accessoryTapSize: composerAccessoryTapSize,
-                    onCancel: onCancelEditing
+                    accessoryTapSize: layoutMetrics.composerAccessoryTapSize,
+                    onCancel: {
+                        viewModel.cancelEditing()
+                        onBlurInput()
+                    }
                 )
             }
 
-            if !queuedDrafts.isEmpty {
+            if !viewModel.queuedDrafts.isEmpty {
                 ChatQueuedDraftStrip(
-                    drafts: queuedDrafts,
-                    rowHeight: queuedDraftRowHeight,
-                    stripHeight: queuedDraftHeight,
-                    accessoryTapSize: composerAccessoryTapSize,
-                    onMove: onMoveDrafts,
-                    onDelete: onDeleteDraft,
-                    onEdit: onEditDraft,
-                    onSend: onSendDraft
+                    drafts: viewModel.queuedDrafts,
+                    rowHeight: layoutMetrics.queuedDraftRowHeight,
+                    stripHeight: layoutMetrics.queuedDraftHeight,
+                    accessoryTapSize: layoutMetrics.composerAccessoryTapSize,
+                    onMove: viewModel.moveQueuedDrafts,
+                    onDelete: { activeAlert = .deleteQueuedDraft($0) },
+                    onEdit: { draftID in
+                        viewModel.editQueuedDraft(id: draftID)
+                        onFocusInput()
+                    },
+                    onSend: { _ = onSendDraft($0) }
                 )
             }
 
@@ -166,56 +166,60 @@ struct ChatComposerPanel: View {
                 ChatThinkingControl(
                     capability: thinkingCapability,
                     currentOption: thinkingOption,
-                    height: thinkingControlHeight,
-                    onSelectOption: onSelectThinkingOption
+                    height: layoutMetrics.thinkingControlHeight,
+                    onSelectOption: viewModel.setCurrentThinkingOption(_:)
                 )
             }
 
-            if !pendingAttachments.isEmpty {
+            if !viewModel.pendingImageAttachments.isEmpty {
                 ChatImageAttachmentStrip(
-                    attachments: pendingAttachments,
+                    attachments: viewModel.pendingImageAttachments,
                     removable: true,
                     maxItemSize: 72,
-                    onPreview: onPreviewAttachment,
-                    onRemove: onRemoveAttachment
+                    onPreview: imageImportDriver.presentPendingAttachmentPreview(_:),
+                    onRemove: { attachment in
+                        viewModel.removePendingImageAttachment(id: attachment.id)
+                    }
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.top, composerSupportTopPadding)
-        .padding(.bottom, composerSupportBottomPadding)
-        .padding(.horizontal, composerSupportHorizontalPadding)
+        .padding(.top, layoutMetrics.composerSupportTopPadding)
+        .padding(.bottom, layoutMetrics.composerSupportBottomPadding)
+        .padding(.horizontal, layoutMetrics.composerSupportHorizontalPadding)
     }
 
-    @ViewBuilder
     private var attachmentButton: some View {
-        #if os(iOS) || os(macOS) || os(visionOS)
         ChatComposerAttachmentButton(
             supportsImageInput: supportsImageInput,
-            buttonDiameter: composerAttachmentButtonDiameter,
-            glyphSize: composerAttachmentGlyphSize,
-            defaultMainBarHeight: composerDefaultMainBarHeight,
+            buttonDiameter: layoutMetrics.composerAttachmentButtonDiameter,
+            glyphSize: layoutMetrics.composerAttachmentGlyphSize,
+            defaultMainBarHeight: layoutMetrics.composerDefaultMainBarHeight,
             remainingSlots: remainingAttachmentSlots,
-            onLimitReached: onAttachmentLimitReached,
-            onTakePhoto: onTakePhoto,
-            onChoosePhotos: onChoosePhotos,
-            onChooseFiles: onChooseFiles
+            onLimitReached: {
+                imageImportDriver.presentImageAttachmentLimitNotice(errorCenter: errorCenter)
+            },
+            onTakePhoto: {
+                imageImportDriver.presentSystemCameraCapture(errorCenter: errorCenter)
+            },
+            onChoosePhotos: { imageImportDriver.showPhotoPicker = true },
+            onChooseFiles: { imageImportDriver.showFileImporter = true }
         )
-        #endif
     }
 
     private var trailingButton: some View {
         ChatComposerTrailingButton(
-            isLoading: isLoading,
-            isPriming: isPriming,
+            isLoading: viewModel.isLoading,
+            isPriming: viewModel.isPriming,
             canSendDraft: canSendDraft,
-            isModelReady: isModelReady,
-            buttonHeight: floatingInputButtonHeight,
-            trackHeight: composerDefaultTrailingButtonTrackHeight,
-            onQueueDraft: onQueueDraft,
+            isModelReady: viewModel.isModelReady,
+            buttonHeight: layoutMetrics.floatingInputButtonHeight,
+            trackHeight: layoutMetrics.composerDefaultTrailingButtonTrackHeight,
+            onQueueDraft: { _ = onQueueDraft() },
             onCancelGeneration: onCancelGeneration,
-            onSend: onSend,
+            onSend: { _ = onSend() },
             onStartRealtimeVoice: onStartRealtimeVoice
         )
     }
 }
+#endif

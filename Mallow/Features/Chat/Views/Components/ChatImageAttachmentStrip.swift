@@ -8,35 +8,13 @@
 import ImageIO
 import SwiftUI
 
-#if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
-
 struct ChatImageAttachmentStrip: View {
     let attachments: [ChatImageAttachment]
     let removable: Bool
     let maxItemSize: CGFloat
     let onPreview: (ChatImageAttachment) -> Void
     let onRemove: ((ChatImageAttachment) -> Void)?
-    let horizontalAlignment: HorizontalAlignment
-
-    init(
-        attachments: [ChatImageAttachment],
-        removable: Bool,
-        maxItemSize: CGFloat,
-        onPreview: @escaping (ChatImageAttachment) -> Void,
-        onRemove: ((ChatImageAttachment) -> Void)?,
-        horizontalAlignment: HorizontalAlignment = .leading
-    ) {
-        self.attachments = attachments
-        self.removable = removable
-        self.maxItemSize = maxItemSize
-        self.onPreview = onPreview
-        self.onRemove = onRemove
-        self.horizontalAlignment = horizontalAlignment
-    }
+    var horizontalAlignment: HorizontalAlignment = .leading
 
     private var stripAlignment: Alignment {
         horizontalAlignment == .trailing ? .trailing : .leading

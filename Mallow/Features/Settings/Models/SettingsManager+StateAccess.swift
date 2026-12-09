@@ -10,6 +10,29 @@ import Foundation
 import SwiftData
 
 extension SettingsManager {
+    var serverReachabilitySnapshot: ServerReachabilitySnapshot {
+        ServerReachabilitySnapshot(
+            chatBaseURL: chatSettings.apiURL,
+            ttsBaseURL: serverSettings.serverAddress,
+            requiresTTSNetworkService: voiceSettings.provider.requiresNetworkTTSService
+        )
+    }
+
+    var ttsSettingsSnapshot: TTSSettingsSnapshot {
+        TTSSettingsSnapshot(
+            serverAddress: serverSettings.serverAddress,
+            textLanguage: serverSettings.textLang,
+            autoSplit: modelSettings.autoSplit,
+            enableStreaming: voiceSettings.enableStreaming,
+            referenceAudioPath: selectedPreset?.refAudioPath ?? "",
+            promptText: selectedPreset?.promptText ?? "",
+            promptLanguage: selectedPreset?.promptLang ?? "auto",
+            provider: voiceSettings.provider,
+            appleSpeechVoiceIdentifier: voiceSettings.appleSpeechVoiceIdentifier,
+            personalVoiceIdentifier: voiceSettings.personalVoiceIdentifier
+        )
+    }
+
     var isChatModelReady: Bool {
         guard let catalog = readyChatModelCatalog,
               catalog.matches(settings: chatSettings, format: chatModelCapabilities.selectedChatAPIFormatPreference()) else {
@@ -37,29 +60,23 @@ extension SettingsManager {
     }
 
     var selectedVoiceServerPreset: VoiceServerPreset? {
-        SettingsVoiceServerRuntime.selectedPreset(
-            in: voiceServerPresets,
-            selectedID: selectedVoiceServerPresetID
-        )
+        SettingsPresetStore.selected(in: voiceServerPresets, id: selectedVoiceServerPresetID)
     }
 
     var selectedChatServerPreset: ChatServerPreset? {
-        SettingsChatServerRuntime.selectedPreset(
-            in: chatServerPresets,
-            selectedID: selectedChatServerPresetID
-        )
+        SettingsPresetStore.selected(in: chatServerPresets, id: selectedChatServerPresetID)
     }
 
     var selectedPreset: VoicePreset? {
-        presets.first { $0.id == selectedPresetID }
+        SettingsPresetStore.selected(in: presets, id: selectedPresetID)
     }
 
     var selectedNormalSystemPromptPreset: SystemPromptPreset? {
-        SystemPromptPresetStore.selectedPreset(in: systemPromptPresets, id: selectedNormalSystemPromptPresetID)
+        SettingsPresetStore.selected(in: systemPromptPresets, id: selectedNormalSystemPromptPresetID)
     }
 
     var selectedVoiceSystemPromptPreset: SystemPromptPreset? {
-        SystemPromptPresetStore.selectedPreset(in: systemPromptPresets, id: selectedVoiceSystemPromptPresetID)
+        SettingsPresetStore.selected(in: systemPromptPresets, id: selectedVoiceSystemPromptPresetID)
     }
 
     var normalSystemPromptPresets: [SystemPromptPreset] {

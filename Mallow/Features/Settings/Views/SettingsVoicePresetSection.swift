@@ -3,15 +3,18 @@ import SwiftUI
 struct SettingsVoicePresetSection: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject var settingsManager: SettingsManager
-    var hideHeader = false
     var requestDeletion: (SettingsDeletionTarget) -> Void
 
     var body: some View {
         Section {
             switch viewModel.ttsProvider {
             case .gptSoVITS:
-                presetPickerRow
-                presetActionButtons
+                SettingsPresetControls(
+                    presets: viewModel.presetList,
+                    selectedID: $viewModel.selectedPresetID,
+                    onAdd: viewModel.addPreset,
+                    onDelete: { requestDeletion(.voicePreset) }
+                )
                 presetDetailFields
                 presetApplyStatusRow
                 presetApplyRow
@@ -21,11 +24,7 @@ struct SettingsVoicePresetSection: View {
                 personalVoiceSettings
             }
         } header: {
-            if hideHeader {
-                EmptyView()
-            } else {
-                SettingsSectionHeader("SETTINGS_VOICE_MODEL")
-            }
+            SettingsSectionHeader("SETTINGS_VOICE_MODEL")
         }
     }
 
@@ -78,79 +77,6 @@ struct SettingsVoicePresetSection: View {
         @unknown default:
             EmptyView()
         }
-    }
-
-    @ViewBuilder
-    private var presetPickerRow: some View {
-        #if os(macOS)
-        LabeledContent("PRESET_TITLE") {
-            Picker("", selection: $viewModel.selectedPresetID) {
-                ForEach(viewModel.presetList) { p in
-                    Text(p.name).tag(Optional.some(p.id))
-                }
-            }
-            .labelsHidden()
-        }
-        #else
-        Picker("PRESET_TITLE", selection: $viewModel.selectedPresetID) {
-            ForEach(viewModel.presetList) { p in
-                Text(p.name).tag(Optional.some(p.id))
-            }
-        }
-        .pickerStyle(.menu)
-        #endif
-    }
-
-    @ViewBuilder
-    private var presetActionButtons: some View {
-        #if os(macOS)
-        HStack {
-            Spacer()
-            HStack(spacing: 8) {
-                Button {
-                    viewModel.addPreset()
-                } label: {
-                    Label("COMMON_ACTION_ADD", systemImage: "plus.circle.fill")
-                        .foregroundStyle(.blue)
-                }
-                .buttonStyle(.plain)
-                .controlSize(.small)
-                .help("PRESET_ACTION_ADD")
-
-                Button(role: .destructive) {
-                    requestDeletion(.voicePreset)
-                } label: {
-                    Label(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), systemImage: "trash")
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(.plain)
-                .controlSize(.small)
-                .help("PRESET_ACTION_DELETE_SELECTED")
-                .disabled(viewModel.presetList.count <= 1 || viewModel.selectedPresetID == nil)
-            }
-        }
-        #else
-        HStack(spacing: 16) {
-            Button {
-                viewModel.addPreset()
-            } label: {
-                Label("COMMON_ACTION_ADD", systemImage: "plus.circle.fill")
-                    .foregroundStyle(.blue)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-
-            Button(role: .destructive) {
-                requestDeletion(.voicePreset)
-            } label: {
-                Label(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), systemImage: "trash")
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .disabled(viewModel.presetList.count <= 1 || viewModel.selectedPresetID == nil)
-        }
-        #endif
     }
 
     private var presetDetailFields: some View {

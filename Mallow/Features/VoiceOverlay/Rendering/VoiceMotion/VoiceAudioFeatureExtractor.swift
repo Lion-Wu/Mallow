@@ -2,6 +2,39 @@ import AVFoundation
 import Accelerate
 import Foundation
 
+enum VoiceAudioDSP {
+    static func envelope(
+        current: Float,
+        target: Float,
+        dt: Float,
+        attack: Float,
+        release: Float
+    ) -> Float {
+        let timeConstant = target > current ? attack : release
+        let blend = 1 - exp(-dt / max(timeConstant, 0.0001))
+        return current + (target - current) * blend
+    }
+
+    static func normalize(_ value: Float, floor: Float, gain: Float) -> Float {
+        min(1, max(0, (value - floor) * gain))
+    }
+
+    static func smoothed(
+        current: VoiceAudioLevels,
+        target: VoiceAudioLevels,
+        dt: Float,
+        attack: SIMD4<Float>,
+        release: SIMD4<Float>
+    ) -> VoiceAudioLevels {
+        VoiceAudioLevels(
+            rms: envelope(current: current.rms, target: target.rms, dt: dt, attack: attack.x, release: release.x),
+            low: envelope(current: current.low, target: target.low, dt: dt, attack: attack.y, release: release.y),
+            mid: envelope(current: current.mid, target: target.mid, dt: dt, attack: attack.z, release: release.z),
+            high: envelope(current: current.high, target: target.high, dt: dt, attack: attack.w, release: release.w)
+        )
+    }
+}
+
 protocol VoiceMotionAudioSource: AnyObject, Sendable {
     func audioLevels(deltaTime: TimeInterval) -> VoiceAudioLevels
 }
@@ -131,7 +164,7 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
             vDSP_Length(Self.fftSize)
         )
         let rawRMS = sqrt(sumSquares / Float(Self.fftSize))
-        let rms = normalize(rawRMS, floor: 0.007, gain: 8.7)
+        let rms = VoiceAudioDSP.normalize(rawRMS, floor: 0.007, gain: 8.7)
 
         let bands = frequencyBands()
         let target = VoiceAudioLevels(
@@ -140,35 +173,12 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
             mid: bands.mid,
             high: bands.high
         )
-        current = VoiceAudioLevels(
-            rms: envelope(
-                current: current.rms,
-                target: target.rms,
-                dt: dt,
-                attack: 0.025,
-                release: 0.170
-            ),
-            low: envelope(
-                current: current.low,
-                target: target.low,
-                dt: dt,
-                attack: 0.035,
-                release: 0.220
-            ),
-            mid: envelope(
-                current: current.mid,
-                target: target.mid,
-                dt: dt,
-                attack: 0.028,
-                release: 0.190
-            ),
-            high: envelope(
-                current: current.high,
-                target: target.high,
-                dt: dt,
-                attack: 0.022,
-                release: 0.140
-            )
+        current = VoiceAudioDSP.smoothed(
+            current: current,
+            target: target,
+            dt: dt,
+            attack: SIMD4(0.025, 0.035, 0.028, 0.022),
+            release: SIMD4(0.170, 0.220, 0.190, 0.140)
         )
         return current
     }
@@ -259,27 +269,7 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
             sum += smoothedSpectrum[index]
         }
         let average = sum / Float(last - first + 1)
-        return normalize(average, floor: 0.0009, gain: 10.2)
-    }
-
-    private func envelope(
-        current: Float,
-        target: Float,
-        dt: Float,
-        attack: Float,
-        release: Float
-    ) -> Float {
-        let timeConstant = target > current ? attack : release
-        let blend = 1 - exp(-dt / max(timeConstant, 0.0001))
-        return current + (target - current) * blend
-    }
-
-    private func normalize(
-        _ value: Float,
-        floor: Float,
-        gain: Float
-    ) -> Float {
-        min(1, max(0, (value - floor) * gain))
+        return VoiceAudioDSP.normalize(average, floor: 0.0009, gain: 10.2)
     }
 }
 
@@ -321,31 +311,11 @@ final class VoiceAudioFeatureExtractor: @unchecked Sendable {
 
         let inverseCount = 1 / Float(frameCount)
         return VoiceAudioLevels(
-            rms: normalize(
-                sqrt(fullEnergy * inverseCount),
-                floor: 0.007,
-                gain: 8.7
-            ),
-            low: normalize(
-                sqrt(lowEnergy * inverseCount),
-                floor: 0.003,
-                gain: 10.5
-            ),
-            mid: normalize(
-                sqrt(midEnergy * inverseCount),
-                floor: 0.002,
-                gain: 13.0
-            ),
-            high: normalize(
-                sqrt(highEnergy * inverseCount),
-                floor: 0.0015,
-                gain: 14.0
-            )
+            rms: VoiceAudioDSP.normalize(sqrt(fullEnergy * inverseCount), floor: 0.007, gain: 8.7),
+            low: VoiceAudioDSP.normalize(sqrt(lowEnergy * inverseCount), floor: 0.003, gain: 10.5),
+            mid: VoiceAudioDSP.normalize(sqrt(midEnergy * inverseCount), floor: 0.002, gain: 13.0),
+            high: VoiceAudioDSP.normalize(sqrt(highEnergy * inverseCount), floor: 0.0015, gain: 14.0)
         )
-    }
-
-    private func normalize(_ value: Float, floor: Float, gain: Float) -> Float {
-        min(1, max(0, (value - floor) * gain))
     }
 }
 

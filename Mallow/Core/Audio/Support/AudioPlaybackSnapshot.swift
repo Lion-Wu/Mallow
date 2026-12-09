@@ -35,7 +35,7 @@ extension GlobalAudioManager {
                 guard index >= currentPlayingIndex,
                       audioChunks[index] != nil else { return false }
                 if index > currentPlayingIndex { return true }
-                let segmentEnd = startTime(forSegment: index) + (chunkDurations[safe: index] ?? 0)
+                let segmentEnd = startTime(forSegment: index) + chunkDuration(at: index)
                 return isAudioPlaying || currentTime < max(0, segmentEnd - endEpsilon)
             },
             hasSeekableAudio: totalDuration > 0.0005 || chunkDurations.contains { $0 > 0.0005 }

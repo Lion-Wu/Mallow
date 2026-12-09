@@ -12,23 +12,49 @@ struct SettingsAdvancedAPIContext {
     let viewModel: SettingsViewModel
     let settingsManager: SettingsManager
 
+    private var trimmedBaseURL: String {
+        viewModel.apiURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var detectedProvider: ChatProvider? {
+        settingsManager.chatModelCapabilities.detectedProvider(for: trimmedBaseURL)
+            ?? ChatAPIEndpointResolver.officialProviderHint(for: trimmedBaseURL)
+    }
+
+    private var detectedRequestStyle: ChatRequestStyle? {
+        settingsManager.chatModelCapabilities.detectedRequestStyle(for: trimmedBaseURL)
+            ?? SettingsAPIRequestStyleResolver.inferredStyle(for: trimmedBaseURL, providerHint: detectedProvider)
+    }
+
     var currentProvider: ChatProvider {
-        let base = viewModel.apiURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return viewModel.selectedChatAPIFormatPreference.providerHint
-            ?? settingsManager.chatModelCapabilities.detectedProvider(for: base)
-            ?? ChatAPIEndpointResolver.officialProviderHint(for: base)
-            ?? .unknown
+        viewModel.selectedChatAPIFormatPreference.providerHint ?? detectedProvider ?? .unknown
     }
 
     var currentRequestStyle: ChatRequestStyle {
-        let base = viewModel.apiURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return viewModel.selectedChatAPIFormatPreference.requestStyleHint
-            ?? settingsManager.chatModelCapabilities.detectedRequestStyle(for: base)
-            ?? SettingsAPIRequestStyleResolver.inferredStyle(
-                for: base,
-                providerHint: currentProvider
-            )
+        viewModel.selectedChatAPIFormatPreference.requestStyleHint
+            ?? settingsManager.chatModelCapabilities.detectedRequestStyle(for: trimmedBaseURL)
+            ?? SettingsAPIRequestStyleResolver.inferredStyle(for: trimmedBaseURL, providerHint: currentProvider)
             ?? .openAIResponses
+    }
+
+    var detectedAPIFormatName: String {
+        switch detectedRequestStyle {
+        case .openAIResponses:
+            return detectedProvider == .unknown
+                ? NSLocalizedString("SETTINGS_UNKNOWN_OPENAI_RESPONSES", value: "Unknown, using OpenAI Responses", comment: "Detected API format name")
+                : NSLocalizedString("API_FORMAT_OPENAI_RESPONSES", value: "OpenAI Responses", comment: "Detected API format name")
+        case .openAIChatCompletions:
+            return NSLocalizedString("API_FORMAT_OPENAI_CHAT_COMPLETIONS", value: "OpenAI Chat Completions", comment: "Detected API format name")
+        case .anthropicMessages:
+            return ChatProvider.anthropic.displayName
+        case .lmStudioRESTV1:
+            return ChatProvider.lmStudio.displayName
+        case nil:
+            if let provider = detectedProvider, provider != .unknown {
+                return provider.displayName
+            }
+            return NSLocalizedString("COMMON_UNKNOWN", value: "Unknown", comment: "Provider display name")
+        }
     }
 
     var currentRequestStyleDisplayName: String {
@@ -86,11 +112,7 @@ enum SettingsAPIRequestStyleResolver {
         providerHint: ChatProvider? = nil
     ) -> ChatRequestStyle? {
         DefaultChatEndpointResolver()
-            .streamingCandidates(
-                for: baseURL,
-                providerHint: providerHint,
-                styleHint: nil
-            )
+            .streamingCandidates(for: baseURL, providerHint: providerHint, styleHint: nil)
             .first?
             .style
     }

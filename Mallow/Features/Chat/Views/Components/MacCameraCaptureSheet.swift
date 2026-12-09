@@ -5,7 +5,7 @@ import AppKit
 @preconcurrency import AVFoundation
 
 struct MacCameraCaptureSheet: View {
-    let onCapture: (Data, String?) -> Void
+    let onCapture: (Data) -> Void
     let onFailure: () -> Void
     let onDismiss: () -> Void
 
@@ -66,8 +66,8 @@ struct MacCameraCaptureSheet: View {
         }
         .frame(minWidth: 700, minHeight: 520)
         .onAppear {
-            controller.onCapture = { data, mimeType in
-                onCapture(data, mimeType)
+            controller.onCapture = { data in
+                onCapture(data)
             }
             controller.onFailure = {
                 onFailure()
@@ -108,13 +108,15 @@ private final class MacCameraPreviewView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer = previewLayer
-        previewLayer.videoGravity = .resizeAspectFill
+        configureLayer()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        configureLayer()
+    }
+
+    private func configureLayer() {
         wantsLayer = true
         layer = previewLayer
         previewLayer.videoGravity = .resizeAspectFill
@@ -148,23 +150,6 @@ private enum MacCameraCaptureError: LocalizedError {
     }
 }
 
-private final class StartupCancellation: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isMarkedCancelled = false
-
-    var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isMarkedCancelled
-    }
-
-    func cancel() {
-        lock.lock()
-        isMarkedCancelled = true
-        lock.unlock()
-    }
-}
-
 private final class MacCameraCaptureController: NSObject, ObservableObject, @unchecked Sendable {
     struct CameraOption: Identifiable, Hashable, Sendable {
         let id: String
@@ -179,7 +164,7 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
     @Published private(set) var cameraOptions: [CameraOption] = []
     @Published private(set) var selectedCameraID: String?
 
-    var onCapture: ((Data, String?) -> Void)?
+    var onCapture: ((Data) -> Void)?
     var onFailure: (() -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "com.lionwu.mallow.mac-camera-capture", qos: .userInitiated)
@@ -188,22 +173,15 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
     private var currentVideoInput: AVCaptureDeviceInput?
     private var availableDevices: [AVCaptureDevice] = []
     private var startupTask: Task<Void, Never>?
-    private var startupCancellation: StartupCancellation?
 
     func start() {
         cancelStartup()
         updateUI(statusMessage: nil, canCapture: false, isPreviewVisible: false)
 
-        let cancellation = StartupCancellation()
-        startupCancellation = cancellation
-
         startupTask = Task { [weak self] in
-            guard let self else { return }
-            defer { self.clearStartupIfCurrent(cancellation) }
-
-            guard !cancellation.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return }
             guard await requestAuthorizationIfNeeded() else {
-                guard !cancellation.isCancelled else { return }
+                guard !Task.isCancelled else { return }
                 updateUI(
                     statusMessage: NSLocalizedString(
                         "CAMERA_PERMISSION_SYSTEM_SETTINGS", value: "Allow camera access in System Settings and try again.",
@@ -216,14 +194,15 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
             }
 
             do {
+                guard !Task.isCancelled else { return }
                 refreshAvailableCameras()
-                try await configureAndStartSessionIfNeeded(cancellation: cancellation)
-                guard !cancellation.isCancelled else { return }
+                try await configureAndStartSessionIfNeeded()
+                guard !Task.isCancelled else { return }
                 updateUI(statusMessage: nil, canCapture: true, isPreviewVisible: true)
             } catch is CancellationError {
                 return
             } catch {
-                guard !cancellation.isCancelled else { return }
+                guard !Task.isCancelled else { return }
                 updateUI(
                     statusMessage: error.localizedDescription,
                     canCapture: false,
@@ -294,36 +273,20 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
         }
     }
 
-    private func configureAndStartSessionIfNeeded(cancellation: StartupCancellation) async throws {
+    private func configureAndStartSessionIfNeeded() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             sessionQueue.async { [weak self] in
                 guard let self else {
                     continuation.resume(throwing: MacCameraCaptureError.unableToCreateInput)
                     return
                 }
-                guard !cancellation.isCancelled else {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-
                 do {
                     if !self.isConfigured {
                         try self.configureCaptureSession()
                         self.isConfigured = true
                     }
-                    guard !cancellation.isCancelled else {
-                        continuation.resume(throwing: CancellationError())
-                        return
-                    }
                     if !self.session.isRunning {
                         self.session.startRunning()
-                    }
-                    guard !cancellation.isCancelled else {
-                        if self.session.isRunning {
-                            self.session.stopRunning()
-                        }
-                        continuation.resume(throwing: CancellationError())
-                        return
                     }
                     continuation.resume()
                 } catch {
@@ -349,7 +312,7 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
 
         refreshAvailableCameras()
 
-        guard let device = preferredCaptureDevice() else {
+        guard let device = preferredCaptureDevice(in: availableDevices) else {
             throw MacCameraCaptureError.noCameraAvailable
         }
 
@@ -361,23 +324,23 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
         session.addOutput(photoOutput)
     }
 
-    private func preferredCaptureDevice() -> AVCaptureDevice? {
+    private func preferredCaptureDevice(in devices: [AVCaptureDevice]) -> AVCaptureDevice? {
         if let selectedCameraID,
-           let selected = availableDevices.first(where: { $0.uniqueID == selectedCameraID }) {
+           let selected = devices.first(where: { $0.uniqueID == selectedCameraID }) {
             return selected
         }
 
         if let preferred = AVCaptureDevice.systemPreferredCamera,
-           availableDevices.contains(where: { $0.uniqueID == preferred.uniqueID }) {
+           devices.contains(where: { $0.uniqueID == preferred.uniqueID }) {
             return preferred
         }
 
         if let device = AVCaptureDevice.default(for: .video),
-           availableDevices.contains(where: { $0.uniqueID == device.uniqueID }) {
+           devices.contains(where: { $0.uniqueID == device.uniqueID }) {
             return device
         }
 
-        return availableDevices.first
+        return devices.first
     }
 
     private func refreshAvailableCameras() {
@@ -393,26 +356,7 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
             CameraOption(id: $0.uniqueID, name: $0.localizedName)
         }
 
-        let preferredID = preferredCaptureDeviceID(in: discoveredDevices)
-        updateCameraOptions(options, selectedCameraID: preferredID)
-    }
-
-    private func preferredCaptureDeviceID(in devices: [AVCaptureDevice]) -> String? {
-        if let selectedCameraID,
-           devices.contains(where: { $0.uniqueID == selectedCameraID }) {
-            return selectedCameraID
-        }
-
-        if let preferred = AVCaptureDevice.systemPreferredCamera,
-           devices.contains(where: { $0.uniqueID == preferred.uniqueID }) {
-            return preferred.uniqueID
-        }
-
-        if let fallback = devices.first {
-            return fallback.uniqueID
-        }
-
-        return nil
+        updateCameraOptions(options, selectedCameraID: preferredCaptureDevice(in: discoveredDevices)?.uniqueID)
     }
 
     private func makeAndAddInput(for device: AVCaptureDevice, to session: AVCaptureSession) throws -> AVCaptureDeviceInput {
@@ -481,17 +425,8 @@ private final class MacCameraCaptureController: NSObject, ObservableObject, @unc
     }
 
     private func cancelStartup() {
-        startupCancellation?.cancel()
-        startupCancellation = nil
         startupTask?.cancel()
         startupTask = nil
-    }
-
-    private func clearStartupIfCurrent(_ cancellation: StartupCancellation) {
-        if startupCancellation === cancellation {
-            startupCancellation = nil
-            startupTask = nil
-        }
     }
 }
 
@@ -501,15 +436,7 @@ extension MacCameraCaptureController: AVCapturePhotoCaptureDelegate {
         didFinishProcessingPhoto photo: AVCapturePhoto,
         error: Error?
     ) {
-        if error != nil {
-            updateUI(statusMessage: nil, canCapture: true, isPreviewVisible: true)
-            DispatchQueue.main.async {
-                self.onFailure?()
-            }
-            return
-        }
-
-        guard let data = photo.fileDataRepresentation(), !data.isEmpty else {
+        guard error == nil, let data = photo.fileDataRepresentation(), !data.isEmpty else {
             updateUI(statusMessage: nil, canCapture: true, isPreviewVisible: true)
             DispatchQueue.main.async {
                 self.onFailure?()
@@ -518,7 +445,7 @@ extension MacCameraCaptureController: AVCapturePhotoCaptureDelegate {
         }
 
         DispatchQueue.main.async {
-            self.onCapture?(data, "image/jpeg")
+            self.onCapture?(data)
         }
     }
 }

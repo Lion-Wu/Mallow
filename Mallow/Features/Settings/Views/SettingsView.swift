@@ -52,10 +52,8 @@ struct SettingsView: View {
     @State private var pendingDeletionTarget: SettingsDeletionTarget?
     @Environment(\.dismiss) private var dismiss
 #if os(macOS)
-    @State private var measuredContentSize: CGSize = .zero
     @State private var macSelectedSettingsTab: MacSettingsTab = .servers
     @State private var showingDataManagement = false
-    @State private var macShowingAdvancedAPIResetConfirmation = false
     @State private var macShowingDeveloperDefaultsConfirmation = false
 #endif
 
@@ -65,35 +63,8 @@ struct SettingsView: View {
     }
 
     private var detectedChatAPIFormatName: String {
-        let base = viewModel.apiURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let detectedProvider = settingsManager.chatModelCapabilities.detectedProvider(for: base)
-            ?? ChatAPIEndpointResolver.officialProviderHint(for: base)
-        let detectedStyle = settingsManager.chatModelCapabilities.detectedRequestStyle(for: base)
-            ?? SettingsAPIRequestStyleResolver.inferredStyle(
-                for: base,
-                providerHint: detectedProvider
-            )
-        return detectedAPIFormatName(provider: detectedProvider, requestStyle: detectedStyle)
-    }
-
-    private func detectedAPIFormatName(provider: ChatProvider?, requestStyle: ChatRequestStyle?) -> String {
-        switch requestStyle {
-        case .openAIResponses:
-            return provider == .unknown
-                ? NSLocalizedString("SETTINGS_UNKNOWN_OPENAI_RESPONSES", value: "Unknown, using OpenAI Responses", comment: "Detected API format name")
-                : NSLocalizedString("API_FORMAT_OPENAI_RESPONSES", value: "OpenAI Responses", comment: "Detected API format name")
-        case .openAIChatCompletions:
-            return NSLocalizedString("API_FORMAT_OPENAI_CHAT_COMPLETIONS", value: "OpenAI Chat Completions", comment: "Detected API format name")
-        case .anthropicMessages:
-            return ChatProvider.anthropic.displayName
-        case .lmStudioRESTV1:
-            return ChatProvider.lmStudio.displayName
-        case nil:
-            if let provider, provider != .unknown {
-                return provider.displayName
-            }
-            return NSLocalizedString("COMMON_UNKNOWN", value: "Unknown", comment: "Provider display name")
-        }
+        SettingsAdvancedAPIContext(viewModel: viewModel, settingsManager: settingsManager)
+            .detectedAPIFormatName
     }
 
     var body: some View {
@@ -108,21 +79,21 @@ struct SettingsView: View {
             }
             .frame(minWidth: 720, idealWidth: 780, minHeight: 600, idealHeight: 680)
         }
-        .onPreferenceChange(WindowSizePreferenceKey.self) { newSize in
-            updateWindowSizeIfNeeded(newSize)
+        .onPreferenceChange(WindowSizePreferenceKey.self) { _ in
+            SettingsWindowSizer.updateWindowSizeIfNeeded()
         }
         #else
         applyCommonModifiers(
             NavigationStack {
                 Form {
-                    chatSection()
-                    serverSection()
-                    chatModelSection()
-                    toolUseSection()
-                    systemPromptSection()
-                    presetSection()
-                    voiceOutputSection()
-                    developerSection()
+                    chatSection
+                    serverSection
+                    SettingsChatModelSection(viewModel: viewModel)
+                    SettingsToolUseSection(viewModel: viewModel)
+                    systemPromptSection
+                    presetSection
+                    voiceOutputSection
+                    developerSection
                     applicationInfoSection
                 }
                 .navigationBarTitle(Text(LocalizedStringResource("SETTINGS_TITLE", defaultValue: "Settings")), displayMode: .inline)
@@ -134,7 +105,7 @@ struct SettingsView: View {
                 .navigationDestination(for: SettingsNavigationDestination.self) { destination in
                     switch destination {
                     case .advancedAPISettings:
-                        advancedAPISettingsView
+                        SettingsAdvancedAPIView(viewModel: viewModel, settingsManager: settingsManager)
                     case .dataManagement:
                         DataManagementView(commitEdits: viewModel.commitPendingEdits)
                     }
@@ -182,22 +153,14 @@ struct SettingsView: View {
     private var deletionAlertBinding: Binding<Bool> {
         Binding(
             get: { pendingDeletionTarget != nil },
-            set: { isPresented in
-                if !isPresented {
-                    pendingDeletionTarget = nil
-                }
-            }
+            set: { if !$0 { pendingDeletionTarget = nil } }
         )
     }
 
     private var settingsWriteFailureAlertBinding: Binding<Bool> {
         Binding(
             get: { settingsManager.settingsWriteFailure != nil },
-            set: { isPresented in
-                if !isPresented {
-                    settingsManager.clearSettingsWriteFailure()
-                }
-            }
+            set: { if !$0 { settingsManager.clearSettingsWriteFailure() } }
         )
     }
 
@@ -238,92 +201,58 @@ struct SettingsView: View {
     #endif
 
 #if os(macOS)
-    @ViewBuilder
     private var macSettingsContent: some View {
-        macSettingsTabs
-            .frame(
-                width: MacSettingsLayout.topLevelContentSize.width,
-                height: MacSettingsLayout.topLevelContentSize.height,
-                alignment: .top
-            )
-    }
-
-    private var macSettingsTabs: some View {
         TabView(selection: $macSelectedSettingsTab) {
-            macServersTab
-                .tag(MacSettingsTab.servers)
-            macChatTab
-                .tag(MacSettingsTab.chat)
-            macVoiceOutputTab
-                .tag(MacSettingsTab.voiceOutput)
-            macDeveloperTab
-                .tag(MacSettingsTab.developer)
+            Form {
+                chatSection
+                serverSection
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("SETTINGS_SERVERS", systemImage: "server.rack") }
+            .tag(MacSettingsTab.servers)
+
+            Form {
+                SettingsChatModelSection(viewModel: viewModel)
+                SettingsToolUseSection(viewModel: viewModel)
+                systemPromptSection
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("CHAT_TITLE", systemImage: "text.bubble.fill") }
+            .tag(MacSettingsTab.chat)
+
+            Form {
+                presetSection
+                voiceOutputSection
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("SETTINGS_VOICE_SETTINGS", systemImage: "speaker.wave.3.fill") }
+            .tag(MacSettingsTab.voiceOutput)
+
+            Form {
+                developerSection
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("SETTINGS_ADVANCED", systemImage: "wrench.and.screwdriver") }
+            .tag(MacSettingsTab.developer)
         }
         .scenePadding()
-    }
-
-    private var macServersTab: some View {
-        Form {
-            chatSection()
-            serverSection()
-        }
-        .formStyle(.grouped)
-        .tabItem {
-            Label("SETTINGS_SERVERS", systemImage: "server.rack")
-        }
-    }
-
-    private var macVoiceOutputTab: some View {
-        Form {
-            presetSection()
-            voiceOutputSection()
-        }
-        .formStyle(.grouped)
-        .tabItem {
-            Label("SETTINGS_VOICE_SETTINGS", systemImage: "speaker.wave.3.fill")
-        }
-    }
-
-    private var macChatTab: some View {
-        Form {
-            chatModelSection()
-            toolUseSection()
-            systemPromptSection()
-        }
-        .formStyle(.grouped)
-        .tabItem {
-            Label("CHAT_TITLE", systemImage: "text.bubble.fill")
-        }
-    }
-
-    private var macDeveloperTab: some View {
-        macDeveloperSettingsPage
-        .tabItem {
-            Label("SETTINGS_ADVANCED", systemImage: "wrench.and.screwdriver")
-        }
-    }
-
-    private var macDeveloperSettingsPage: some View {
-        Form {
-            developerSection()
-        }
-        .formStyle(.grouped)
+        .frame(
+            width: MacSettingsLayout.topLevelContentSize.width,
+            height: MacSettingsLayout.topLevelContentSize.height,
+            alignment: .top
+        )
     }
 #endif
 
-    @ViewBuilder
-    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
-        #if os(macOS)
-        Text(title)
-            .font(.headline)
-            .textCase(.none)
-        #else
-        Text(title)
-        #endif
+    private var chatSection: some View {
+        SettingsChatServerSection(
+            viewModel: viewModel,
+            detectedChatAPIFormatName: detectedChatAPIFormatName,
+            requestDeletion: requestDeletion(_:)
+        )
     }
 
-    @ViewBuilder
-    private func serverSection(hideHeader: Bool = false) -> some View {
+    private var serverSection: some View {
         Section {
             #if os(macOS)
             LabeledContent("VOICE_SPEECH_PROVIDER") {
@@ -344,70 +273,12 @@ struct SettingsView: View {
             #endif
 
             if viewModel.ttsProvider == .gptSoVITS {
-                #if os(macOS)
-                LabeledContent("PRESET_TITLE") {
-                    Picker("", selection: $viewModel.selectedVoiceServerPresetID) {
-                        ForEach(viewModel.voiceServerPresetList) { p in
-                            Text(p.name).tag(Optional.some(p.id))
-                        }
-                    }
-                    .labelsHidden()
-                }
-
-                HStack {
-                    Spacer()
-                    HStack(spacing: 8) {
-                        Button {
-                            viewModel.addVoiceServerPreset()
-                        } label: {
-                            Label("COMMON_ACTION_ADD", systemImage: "plus.circle.fill")
-                                .foregroundStyle(.blue)
-                        }
-                        .buttonStyle(.plain)
-                        .controlSize(.small)
-                        .help("PRESET_ACTION_ADD")
-
-                        Button(role: .destructive) {
-                            requestDeletion(.voiceServerPreset)
-                        } label: {
-                            Label(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), systemImage: "trash")
-                                .foregroundStyle(.red)
-                        }
-                        .buttonStyle(.plain)
-                        .controlSize(.small)
-                        .help("PRESET_ACTION_DELETE_SELECTED")
-                        .disabled(viewModel.voiceServerPresetList.count <= 1 || viewModel.selectedVoiceServerPresetID == nil)
-                    }
-                }
-                #else
-                Picker("PRESET_TITLE", selection: $viewModel.selectedVoiceServerPresetID) {
-                    ForEach(viewModel.voiceServerPresetList) { p in
-                        Text(p.name).tag(Optional.some(p.id))
-                    }
-                }
-                .pickerStyle(.menu)
-
-                HStack(spacing: 16) {
-                    Button {
-                        viewModel.addVoiceServerPreset()
-                    } label: {
-                        Label("COMMON_ACTION_ADD", systemImage: "plus.circle.fill")
-                            .foregroundStyle(.blue)
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-
-                    Button(role: .destructive) {
-                        requestDeletion(.voiceServerPreset)
-                    } label: {
-                        Label(LocalizedStringResource("COMMON_ACTION_DELETE", defaultValue: "Delete"), systemImage: "trash")
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-                    .disabled(viewModel.voiceServerPresetList.count <= 1 || viewModel.selectedVoiceServerPresetID == nil)
-                }
-                #endif
+                SettingsPresetControls(
+                    presets: viewModel.voiceServerPresetList,
+                    selectedID: $viewModel.selectedVoiceServerPresetID,
+                    onAdd: viewModel.addVoiceServerPreset,
+                    onDelete: { requestDeletion(.voiceServerPreset) }
+                )
 
                 LabeledTextField(
                     label: "PRESET_NAME",
@@ -424,26 +295,19 @@ struct SettingsView: View {
                 )
             }
         } header: {
-            if hideHeader {
-                EmptyView()
-            } else {
-                sectionHeader("SETTINGS_VOICE_SERVER")
-            }
+            SettingsSectionHeader("SETTINGS_VOICE_SERVER")
         }
     }
 
-    @ViewBuilder
-    private func presetSection(hideHeader: Bool = false) -> some View {
+    private var presetSection: some View {
         SettingsVoicePresetSection(
             viewModel: viewModel,
             settingsManager: settingsManager,
-            hideHeader: hideHeader,
             requestDeletion: requestDeletion(_:)
         )
     }
 
-    @ViewBuilder
-    private func voiceOutputSection(hideHeader: Bool = false) -> some View {
+    private var voiceOutputSection: some View {
         Section {
             if viewModel.ttsProvider == .gptSoVITS {
                 LabeledTextField(
@@ -454,67 +318,36 @@ struct SettingsView: View {
                 )
             }
 
-            #if os(macOS)
             Toggle("SETTINGS_STREAMING", isOn: $viewModel.enableStreaming)
             if viewModel.ttsProvider == .gptSoVITS {
+                #if os(macOS)
                 LabeledContent("VOICE_SPLIT_METHOD") {
-                    Picker("", selection: $viewModel.autoSplit) {
-                        Text("VOICE_SPLIT_NONE").tag("cut0")
-                        Text("VOICE_SPLIT_FOUR_SENTENCES").tag("cut1")
-                        Text("VOICE_SPLIT_FIFTY_CHARACTERS").tag("cut2")
-                        Text("VOICE_SPLIT_CHINESE_PERIOD").tag("cut3")
-                        Text("VOICE_SPLIT_ENGLISH_PERIOD").tag("cut4")
-                        Text("VOICE_SPLIT_PUNCTUATION").tag("cut5")
-                    }
-                    .labelsHidden()
-                    .disabled(viewModel.enableStreaming)
+                    splitMethodPicker
+                        .labelsHidden()
                 }
+                #else
+                splitMethodPicker
+                #endif
             }
-            #else
-            Toggle("SETTINGS_STREAMING", isOn: $viewModel.enableStreaming)
-            if viewModel.ttsProvider == .gptSoVITS {
-                Picker("VOICE_SPLIT_METHOD", selection: $viewModel.autoSplit) {
-                    Text("VOICE_SPLIT_NONE").tag("cut0")
-                    Text("VOICE_SPLIT_FOUR_SENTENCES").tag("cut1")
-                    Text("VOICE_SPLIT_FIFTY_CHARACTERS").tag("cut2")
-                    Text("VOICE_SPLIT_CHINESE_PERIOD").tag("cut3")
-                    Text("VOICE_SPLIT_ENGLISH_PERIOD").tag("cut4")
-                    Text("VOICE_SPLIT_PUNCTUATION").tag("cut5")
-                }
-                .disabled(viewModel.enableStreaming)
-            }
-            #endif
         } header: {
-            if hideHeader {
-                EmptyView()
-            } else {
-                sectionHeader("SETTINGS_VOICE_SETTINGS")
-            }
+            SettingsSectionHeader("SETTINGS_VOICE_SETTINGS")
         }
     }
 
-    @ViewBuilder
-    private func chatSection(hideHeader: Bool = false) -> some View {
-        SettingsChatServerSection(
-            viewModel: viewModel,
-            hideHeader: hideHeader,
-            detectedChatAPIFormatName: detectedChatAPIFormatName,
-            requestDeletion: requestDeletion(_:)
-        )
+    private var splitMethodPicker: some View {
+        Picker("VOICE_SPLIT_METHOD", selection: $viewModel.autoSplit) {
+            Text("VOICE_SPLIT_NONE").tag("cut0")
+            Text("VOICE_SPLIT_FOUR_SENTENCES").tag("cut1")
+            Text("VOICE_SPLIT_FIFTY_CHARACTERS").tag("cut2")
+            Text("VOICE_SPLIT_CHINESE_PERIOD").tag("cut3")
+            Text("VOICE_SPLIT_ENGLISH_PERIOD").tag("cut4")
+            Text("VOICE_SPLIT_PUNCTUATION").tag("cut5")
+        }
+        .disabled(viewModel.enableStreaming)
     }
 
     @ViewBuilder
-    private func chatModelSection(hideHeader: Bool = false) -> some View {
-        SettingsChatModelSection(viewModel: viewModel, hideHeader: hideHeader)
-    }
-
-    @ViewBuilder
-    private func toolUseSection(hideHeader: Bool = false) -> some View {
-        SettingsToolUseSection(viewModel: viewModel, hideHeader: hideHeader)
-    }
-
-    @ViewBuilder
-    private func developerSection(hideHeader: Bool = false) -> some View {
+    private var developerSection: some View {
         Section {
             #if !os(macOS)
             Toggle("SETTINGS_HAPTIC_FEEDBACK", isOn: $viewModel.hapticFeedbackEnabled)
@@ -539,11 +372,7 @@ struct SettingsView: View {
             }
             #endif
         } header: {
-            if hideHeader {
-                EmptyView()
-            } else {
-                sectionHeader("SETTINGS_ADVANCED")
-            }
+            SettingsSectionHeader("SETTINGS_ADVANCED")
         }
 
         Section {
@@ -560,24 +389,13 @@ struct SettingsView: View {
         if settingsManager.developerModeEnabled {
             SettingsDeveloperRequestPolicySection(viewModel: viewModel)
             SettingsDeveloperToolUseSection(viewModel: viewModel)
-            SettingsAdvancedAPISectionsContent(
-                viewModel: viewModel,
-                settingsManager: settingsManager,
-                showingResetConfirmation: $macShowingAdvancedAPIResetConfirmation,
-                includeDefaultsSection: false
-            )
+            SettingsAdvancedAPISectionsContent(viewModel: viewModel, settingsManager: settingsManager)
             SettingsDeveloperDefaultsSection(
                 viewModel: viewModel,
                 showingResetConfirmation: $macShowingDeveloperDefaultsConfirmation
             )
         }
         #else
-        advancedAPIEntrySection()
-        #endif
-    }
-
-    @ViewBuilder
-    private func advancedAPIEntrySection() -> some View {
         if settingsManager.developerModeEnabled {
             Section {
                 NavigationLink(value: SettingsNavigationDestination.advancedAPISettings) {
@@ -585,33 +403,16 @@ struct SettingsView: View {
                 }
             }
         }
+        #endif
     }
 
-    private var advancedAPISettingsView: some View {
-        SettingsAdvancedAPIView(
-            viewModel: viewModel,
-            settingsManager: settingsManager,
-            includeDeveloperSections: settingsManager.developerModeEnabled
-        )
-    }
-
-    private func systemPromptSection() -> some View {
+    private var systemPromptSection: some View {
         SettingsSystemPromptSection(
             viewModel: viewModel,
             onDeleteNormalPromptPreset: { requestDeletion(.normalPromptPreset) },
             onDeleteVoicePromptPreset: { requestDeletion(.voicePromptPreset) }
         )
     }
-
-#if os(macOS)
-    private func updateWindowSizeIfNeeded(_ newSize: CGSize) {
-        if newSize.width > 0, newSize.height > 0 {
-            measuredContentSize = newSize
-        }
-
-        SettingsWindowSizer.updateWindowSizeIfNeeded()
-    }
-#endif
 }
 
 #Preview {

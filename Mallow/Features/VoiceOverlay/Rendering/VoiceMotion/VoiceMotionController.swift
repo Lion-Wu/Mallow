@@ -162,35 +162,12 @@ public final class VoiceMotionController: @unchecked Sendable {
                 )
             }
 
-            currentAudio = VoiceAudioLevels(
-                rms: envelope(
-                    current: currentAudio.rms,
-                    target: targetAudio.rms,
-                    dt: frameDelta,
-                    attack: 0.030,
-                    release: 0.160
-                ),
-                low: envelope(
-                    current: currentAudio.low,
-                    target: targetAudio.low,
-                    dt: frameDelta,
-                    attack: 0.040,
-                    release: 0.210
-                ),
-                mid: envelope(
-                    current: currentAudio.mid,
-                    target: targetAudio.mid,
-                    dt: frameDelta,
-                    attack: 0.030,
-                    release: 0.180
-                ),
-                high: envelope(
-                    current: currentAudio.high,
-                    target: targetAudio.high,
-                    dt: frameDelta,
-                    attack: 0.025,
-                    release: 0.140
-                )
+            currentAudio = VoiceAudioDSP.smoothed(
+                current: currentAudio,
+                target: targetAudio,
+                dt: frameDelta,
+                attack: SIMD4(0.030, 0.040, 0.030, 0.025),
+                release: SIMD4(0.160, 0.210, 0.180, 0.140)
             )
             advanceAudioResponse(deltaTime: frameDelta)
             return makeSnapshot()
@@ -224,45 +201,24 @@ public final class VoiceMotionController: @unchecked Sendable {
         for state in VoiceMotionState.allCases {
             guard let tuning = Self.tuning[state] else { continue }
             let index = state.rawValue
-            let omega = Float.pi * 2 * tuning.frequencyHz
-            let x = weights[index]
-            let v = velocity[index]
-            let goal = target[index]
-            let f = 1 + 2 * springDelta * tuning.damping * omega
-            let hoo = springDelta * omega * omega
-            let hhoo = springDelta * hoo
-            let inverse = 1 / (f + hhoo)
-            weights[index] = max(
-                0,
-                (
-                    f * x
-                        + springDelta * v
-                        + hhoo * goal
-                ) * inverse
+            Self.stepSpring(
+                position: &weights[index],
+                velocity: &velocity[index],
+                goal: target[index],
+                tuning: tuning,
+                deltaTime: springDelta
             )
-            velocity[index] = (v + hoo * (goal - x)) * inverse
         }
 
         let apertureGoal: Float = currentState == .error ? 1 : 0
-        let apertureTuning = apertureGoal > 0.5
-            ? Self.errorApertureEnterTuning
-            : Self.errorApertureExitTuning
-        let apertureOmega = Float.pi * 2 * apertureTuning.frequencyHz
-        let apertureX = errorApertureProgress
-        let apertureV = errorApertureVelocity
-        let apertureF = 1
-            + 2 * springDelta * apertureTuning.damping * apertureOmega
-        let apertureHoo = springDelta * apertureOmega * apertureOmega
-        let apertureHhoo = springDelta * apertureHoo
-        let apertureInverse = 1 / (apertureF + apertureHhoo)
-        errorApertureProgress = min(1, max(0, (
-            apertureF * apertureX
-                + springDelta * apertureV
-                + apertureHhoo * apertureGoal
-        ) * apertureInverse))
-        errorApertureVelocity = (
-            apertureV + apertureHoo * (apertureGoal - apertureX)
-        ) * apertureInverse
+        Self.stepSpring(
+            position: &errorApertureProgress,
+            velocity: &errorApertureVelocity,
+            goal: apertureGoal,
+            tuning: apertureGoal > 0.5 ? Self.errorApertureEnterTuning : Self.errorApertureExitTuning,
+            deltaTime: springDelta,
+            upperBound: 1
+        )
 
         var sum: Float = 0
         for weight in weights { sum += weight }
@@ -273,6 +229,26 @@ public final class VoiceMotionController: @unchecked Sendable {
             weights[currentState.rawValue] = 1
             for index in velocity.indices { velocity[index] = 0 }
         }
+    }
+
+    private static func stepSpring(
+        position: inout Float,
+        velocity: inout Float,
+        goal: Float,
+        tuning: SpringTuning,
+        deltaTime: Float,
+        upperBound: Float? = nil
+    ) {
+        let omega = Float.pi * 2 * tuning.frequencyHz
+        let x = position
+        let v = velocity
+        let f = 1 + 2 * deltaTime * tuning.damping * omega
+        let hoo = deltaTime * omega * omega
+        let hhoo = deltaTime * hoo
+        let inverse = 1 / (f + hhoo)
+        let next = max(0, (f * x + deltaTime * v + hhoo * goal) * inverse)
+        position = upperBound.map { min($0, next) } ?? next
+        velocity = (v + hoo * (goal - x)) * inverse
     }
 
     private func settleStateTransition() {
@@ -308,18 +284,6 @@ public final class VoiceMotionController: @unchecked Sendable {
                         / frequency * sine
             )
         }
-    }
-
-    private func envelope(
-        current: Float,
-        target: Float,
-        dt: Float,
-        attack: Float,
-        release: Float
-    ) -> Float {
-        let timeConstant = target > current ? attack : release
-        let blend = 1 - exp(-dt / max(timeConstant, 0.0001))
-        return current + (target - current) * blend
     }
 
     private func updateSpeakingLayout(_ phase: Float) {

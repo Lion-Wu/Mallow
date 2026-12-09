@@ -42,33 +42,9 @@ struct TTSSettingsSnapshot: Equatable, Sendable {
     var referenceAudioPath: String
     var promptText: String
     var promptLanguage: String
-    var provider: TTSProvider
-    var appleSpeechVoiceIdentifier: String?
-    var personalVoiceIdentifier: String?
-
-    init(
-        serverAddress: String,
-        textLanguage: String,
-        autoSplit: String,
-        enableStreaming: Bool,
-        referenceAudioPath: String,
-        promptText: String,
-        promptLanguage: String,
-        provider: TTSProvider = .gptSoVITS,
-        appleSpeechVoiceIdentifier: String? = nil,
-        personalVoiceIdentifier: String? = nil
-    ) {
-        self.serverAddress = serverAddress
-        self.textLanguage = textLanguage
-        self.autoSplit = autoSplit
-        self.enableStreaming = enableStreaming
-        self.referenceAudioPath = referenceAudioPath
-        self.promptText = promptText
-        self.promptLanguage = promptLanguage
-        self.provider = provider
-        self.appleSpeechVoiceIdentifier = appleSpeechVoiceIdentifier
-        self.personalVoiceIdentifier = personalVoiceIdentifier
-    }
+    var provider: TTSProvider = .gptSoVITS
+    var appleSpeechVoiceIdentifier: String? = nil
+    var personalVoiceIdentifier: String? = nil
 
     static let defaults = TTSSettingsSnapshot(
         serverAddress: "http://localhost:9880",
@@ -77,9 +53,6 @@ struct TTSSettingsSnapshot: Equatable, Sendable {
         enableStreaming: true,
         referenceAudioPath: "",
         promptText: "",
-        promptLanguage: "auto",
-        provider: .gptSoVITS,
-        appleSpeechVoiceIdentifier: nil,
-        personalVoiceIdentifier: nil
+        promptLanguage: "auto"
     )
 }
