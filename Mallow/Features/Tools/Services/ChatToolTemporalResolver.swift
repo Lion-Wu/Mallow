@@ -213,7 +213,9 @@ enum ChatToolTemporalResolver {
                 : "Named days and weekdays resolve to local dates, and numeric offsets resolve to exact instants."
             return """
             Accepted relative date/time expressions use this ABNF (quoted literals are case-insensitive):
-              relative = named / weekday-relative / offset-relative
+              relative = named / weekday-relative / offset-relative / scheduled
+              scheduled = (named-day / weekday-relative) SP 2DIGIT ":" 2DIGIT ; local 24-hour clock, e.g. tomorrow 09:30 or next monday 14:00
+              named-day = \(dayExpressions.map { "\"\($0.phrase)\"" }.joined(separator: " / "))
               named = \(named)
               weekday-relative = scope SP weekday
               scope = \(scopes)
@@ -270,6 +272,16 @@ enum ChatToolTemporalResolver {
         allowsWeekRange: Bool
     ) -> Component? {
         let value = normalized(raw)
+        if let match = value.wholeMatch(of: /(.+) ([0-9]{2}):([0-9]{2})/),
+           let hour = Int(match.2), let minute = Int(match.3), hour < 24, minute < 60 {
+            let phrase = String(match.1)
+            guard !phrase.contains(":"),
+                  let base = relativeComponent(from: phrase, calendar: calendar, now: now, allowsWeekRange: false),
+                  base.isDateOnly,
+                  let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: base.date, matchingPolicy: .strict),
+                  calendar.isDate(date, inSameDayAs: base.date) else { return nil }
+            return Component(date: date, isDateOnly: false)
+        }
         if value == "now" {
             return Component(date: now, isDateOnly: false)
         }

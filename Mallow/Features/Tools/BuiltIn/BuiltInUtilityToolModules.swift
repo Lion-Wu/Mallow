@@ -1,6 +1,9 @@
 import Foundation
 
 extension ChatToolID {
+    static let locationSearch = ChatToolID(rawValue: "location_search_places")
+    static let locationRoute = ChatToolID(rawValue: "location_route")
+    static let composeEmail = ChatToolID(rawValue: "system_compose_email")
     static let locationCurrent = ChatToolID(rawValue: "location_get_current_location")
     static let motionDevice = ChatToolID(rawValue: "motion_get_device_motion")
     static let deviceContext = ChatToolID(rawValue: "device_get_context")
@@ -20,8 +23,15 @@ enum BuiltInUtilityToolModules {
     private static let timeGroup = ChatToolGroup(id: "time", title: LocalizedStringResource("TOOLS_TIME", defaultValue: "Time"), icon: "clock")
     private static let javaScriptGroup = ChatToolGroup(id: "javaScriptRuntime", title: LocalizedStringResource("TOOLS_JAVASCRIPT_RUNTIME", defaultValue: "JavaScript Runtime"), icon: "curlybraces")
 
+    private static var coordinateSchema: JSONValue {
+        ChatToolFormatting.schemaObject(required: ["latitude", "longitude"], properties: [
+            "latitude": ChatToolFormatting.numberSchema("Latitude.", minimum: -90, maximum: 90),
+            "longitude": ChatToolFormatting.numberSchema("Longitude.", minimum: -180, maximum: 180)
+        ])
+    }
+
     static func registrations(services: ChatToolServices) -> [ChatToolRegistration] {
-        [
+        var tools = [
             ChatToolRegistration(
                 definition: ChatToolDefinition(
                     id: .locationCurrent,
@@ -44,6 +54,36 @@ enum BuiltInUtilityToolModules {
             ),
             ChatToolRegistration(
                 definition: ChatToolDefinition(
+                    id: .locationSearch, operationKind: .read, requiresHighRiskAutoExecution: true,
+                    description: "Find places or geocode an address with Apple Maps. For nearby searches provide a center from an authorized location result. Results include coordinates, address and optional distance. Do not guess a match.",
+                    parametersSchema: ChatToolFormatting.schemaObject(required: ["query"], properties: [
+                        "query": ChatToolFormatting.stringDescription("Place, category, business or address with city if known."),
+                        "center": coordinateSchema,
+                        "radius_m": ChatToolFormatting.integerSchema("Optional search bias in meters around center.", minimum: 100, maximum: 100_000),
+                        "limit": ChatToolFormatting.integerSchema("Maximum results. Default 5.", maximum: 20)
+                    ])
+                ),
+                group: locationGroup,
+                title: { String(localized: "TOOLS_PLACES", defaultValue: "Search Places") },
+                summary: { $0.string("query") },
+                execute: { try await MapsTool.search($0) }
+            ),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
+                    id: .locationRoute, operationKind: .read, requiresHighRiskAutoExecution: true,
+                    description: "Measure straight-line distance or estimate driving/walking routes via Apple Maps. Use resolved coordinates. Returns meters and, for routes, estimated seconds and a Maps link. Does not open navigation.",
+                    parametersSchema: ChatToolFormatting.schemaObject(required: ["from", "to", "mode"], properties: [
+                        "from": coordinateSchema, "to": coordinateSchema,
+                        "mode": ChatToolFormatting.enumSchema("Requested transport.", values: ["driving", "walking", "straight"])
+                    ])
+                ),
+                group: locationGroup,
+                title: { String(localized: "TOOLS_ROUTE", defaultValue: "Route") },
+                summary: { $0.string("mode") },
+                execute: { try await MapsTool.route($0) }
+            ),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
                     id: .motionDevice,
                     operationKind: .read,
                     requiresHighRiskAutoExecution: false,
@@ -53,7 +93,7 @@ enum BuiltInUtilityToolModules {
                             "Use for device orientation, rotation, gravity direction, or a short motion-state snapshot.",
                             "Keep samples brief."
                         ],
-                        returns: "Attitude, rotation rate, gravity, and sample duration.",
+                        returns: "Attitude in radians, rotation in rad/s, gravity and user acceleration in g, sample count and peak acceleration.",
                         afterUse: "Treat it as a short sample, not a recording."
                     ),
                     parametersSchema: ChatToolFormatting.schemaObject(properties: [
@@ -80,7 +120,7 @@ enum BuiltInUtilityToolModules {
                             "Use when platform, OS, locale, timezone, battery, or power state affects the answer.",
                             "Do not use for unrelated personal data."
                         ],
-                        returns: "Platform, OS version, locale, timezone, low-power state, and device/battery metadata when available.",
+                        returns: "Platform, OS, locale, timezone, low power, thermal state, active processors, and device, display and battery data where available.",
                         afterUse: "Use only relevant fields."
                     ),
                     parametersSchema: ChatToolFormatting.emptyObjectSchema
@@ -95,7 +135,7 @@ enum BuiltInUtilityToolModules {
                     operationKind: .read,
                     requiresHighRiskAutoExecution: true,
                     description: ChatToolFormatting.toolDescription(
-                        purpose: "Read current clipboard plain text.",
+                        purpose: "Inspect clipboard types, read text or recognize text in an image locally.",
                         useWhen: [
                             "Use only when the user asks to inspect, use, summarize, transform, or paste clipboard text.",
                             "Treat clipboard text as sensitive."
@@ -103,7 +143,11 @@ enum BuiltInUtilityToolModules {
                         returns: "Up to 10000 clipboard characters plus a truncated flag.",
                         afterUse: "Reveal only what the request needs."
                     ),
-                    parametersSchema: ChatToolFormatting.emptyObjectSchema
+                    parametersSchema: ChatToolFormatting.schemaObject(properties: [
+                        "offset": ChatToolFormatting.integerSchema("Text character offset for the next page.", minimum: 0, maximum: 10_000_000),
+                        "version": ChatToolFormatting.integerSchema("Required on subsequent pages. Use returned clipboard version.", minimum: 0, maximum: 9_000_000_000),
+                        "mode": ChatToolFormatting.enumSchema("Default text. Use formats for types only or image_text for local OCR of a copied image.", values: ["text", "formats", "image_text"])
+                    ])
                 ),
                 group: clipboardGroup,
                 title: { NSLocalizedString("TOOLS_CLIPBOARD_READING", value: "Reading Clipboard", comment: "Tool activity title") },
@@ -115,7 +159,7 @@ enum BuiltInUtilityToolModules {
                     operationKind: .write,
                     requiresHighRiskAutoExecution: true,
                     description: ChatToolFormatting.toolDescription(
-                        purpose: "Set the system clipboard to plain text.",
+                        purpose: "Copy plain text, a link or rich text to the clipboard.",
                         useWhen: ["Use only when the user asks to copy, replace, or put text on the clipboard."],
                         returns: "Success status and character count.",
                         afterUse: "Briefly confirm update."
@@ -123,7 +167,8 @@ enum BuiltInUtilityToolModules {
                     parametersSchema: ChatToolFormatting.schemaObject(
                         required: ["text"],
                         properties: [
-                            "text": ChatToolFormatting.stringDescription("Plain text to place on the clipboard. Max 10000 characters.")
+                            "text": ChatToolFormatting.stringDescription("Text to place on the clipboard. Max 10000 characters."),
+                            "format": ChatToolFormatting.enumSchema("Default text. Use url only for HTTP(S) links, markdown for rich text.", values: ["text", "url", "markdown"])
                         ]
                     )
                 ),
@@ -143,7 +188,7 @@ enum BuiltInUtilityToolModules {
                     requiresHighRiskAutoExecution: true,
                     description: ChatToolFormatting.toolDescription(
                         purpose: "Open a URL using the system handler.",
-                        useWhen: ["Use only when the user asks to open, navigate, email, or map."],
+                        useWhen: ["Use only when the user asks to open a link or navigate. For mail prefer the draft action. Opening a link never confirms a downstream action."],
                         returns: "Whether the system accepted the open request.",
                         afterUse: "Briefly confirm destination or failure."
                     ),
@@ -167,11 +212,29 @@ enum BuiltInUtilityToolModules {
             ),
             ChatToolRegistration(
                 definition: ChatToolDefinition(
+                    id: .composeEmail, operationKind: .action, requiresHighRiskAutoExecution: true,
+                    description: "Open one draft in the mail app for user review. Never sends mail. Only use on explicit request with a known recipient.",
+                    parametersSchema: ChatToolFormatting.schemaObject(required: ["recipient"], properties: [
+                        "recipient": ChatToolFormatting.stringDescription("One email address."),
+                        "subject": ChatToolFormatting.stringDescription("Subject line."),
+                        "body": ChatToolFormatting.stringDescription("Plain text draft.")
+                    ])
+                ),
+                group: urlGroup,
+                title: { String(localized: "TOOLS_EMAIL", defaultValue: "Draft Email") },
+                summary: { $0.string("recipient") },
+                execute: { args in
+                    let url = try DefaultSystemActionTool.mailURL(args)
+                    return try await services.systemActionTool.openURL(arguments: .init(fields: ["url": .string(url.absoluteString)]))
+                }
+            ),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
                     id: .systemGetTime,
                     operationKind: .read,
                     requiresHighRiskAutoExecution: false,
                     description: ChatToolFormatting.toolDescription(
-                        purpose: "Read current device-local and UTC time.",
+                        purpose: "Read current time or convert an instant, add days, and return local and UTC time in the selected zone.",
                         useWhen: [
                             "Use when the user asks for the current date, time, timezone, or a calculation requires an exact current timestamp.",
                             "Refresh in later turns before relying on current-time assumptions."
@@ -179,7 +242,12 @@ enum BuiltInUtilityToolModules {
                         returns: "Local/UTC ISO time, local date and clock fields, locale, timezone, and UTC offset.",
                         afterUse: "Use for the next calculation or answer."
                     ),
-                    parametersSchema: ChatToolFormatting.emptyObjectSchema
+                    parametersSchema: ChatToolFormatting.schemaObject(properties: [
+                        "timezone": ChatToolFormatting.stringDescription("IANA destination time zone. Omit for device local."),
+                        "instant": ChatToolFormatting.stringDescription("ISO timestamp with UTC offset to convert. Omit for now."),
+                        "days": ChatToolFormatting.integerSchema("Calendar days to add, negative to subtract.", minimum: -10000, maximum: 10000),
+                        "weekdays_only": ChatToolFormatting.boolSchema("Count Monday through Friday only, without holiday adjustments.")
+                    ])
                 ),
                 group: timeGroup,
                 title: { NSLocalizedString("TOOLS_TIME_READING", value: "Reading Current Time", comment: "Tool activity title") },
@@ -197,7 +265,7 @@ enum BuiltInUtilityToolModules {
                             "It cannot read device data or perform device actions. Network, filesystem, native-object, and device APIs are unavailable."
                         ],
                         arguments: [
-                            "Standard JavaScript syntax, loops, user-defined functions, and Math are supported. Helpers: sum(values), product(values), mean(values), median(values), stdev(values) for population standard deviation, percentile(values, percent) with percent from 0 to 100, inclusive range(start, end, step?), and round(value, digits?).",
+                            "Use synchronous strict-mode JavaScript. Declare locals with const or let. Read the optional input object as input. Loops, functions, and Math are supported. Helpers: sum(values), product(values), mean(values), median(values), stdev(values) for population standard deviation, percentile(values, percent) with percent from 0 to 100, inclusive range(start, end, step?), and round(value, digits?).",
                             "Use console.log/info/warn/error or print(...) for terminal-style output. A final expression is also reported when it can be represented directly.",
                             "code is limited to 256,000 characters; input is limited to a 4,000,000-byte JSON object."
                         ],
@@ -208,6 +276,8 @@ enum BuiltInUtilityToolModules {
                         required: ["code"],
                         properties: [
                             "code": ChatToolFormatting.stringDescription("Synchronous JavaScript source code. Standard statements, loops, functions, arrays/objects, Math, and the documented calculation helpers are supported. Network, filesystem, device/native APIs, dynamic code generation, and asynchronous completion are unavailable. Timeout: 60 seconds."),
+                            "display": ChatToolFormatting.enumSchema("Optional chat visualization for a complete final array of 1–50 flat objects with identical keys. table: up to 8 columns. bar: exactly {label: unique string, value: number} per row.", values: ["table", "bar"]),
+                            "title": ChatToolFormatting.stringDescription("Optional chart or table title with units."),
                             "input": .object([
                                 "type": .string("object"),
                                 "description": .string("Optional JSON object available as input.field."),
@@ -226,5 +296,11 @@ enum BuiltInUtilityToolModules {
                 execute: { try await services.javaScriptRuntimeTool.run(arguments: $0) }
             ),
         ]
+        #if !os(iOS) && !os(visionOS)
+        tools.removeAll { $0.definition.id == .motionDevice }
+        #else
+        if !CoreMotionTool.isAvailable { tools.removeAll { $0.definition.id == .motionDevice } }
+        #endif
+        return tools
     }
 }

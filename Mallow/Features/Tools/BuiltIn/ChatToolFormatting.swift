@@ -219,10 +219,10 @@ enum ChatToolFormatting {
     }
 
     static let reminderRangeArgument =
-        "Omit both start and end to include reminders with or without due dates. Supplying a time range excludes reminders without a due date."
+        "Omit both start and end to include reminders with or without due dates. A due range excludes undated reminders. Use date_field=completed and status=completed for completion history."
 
     static func startTimeDescription(defaultsToToday: Bool) -> String {
-        let defaultText = defaultsToToday ? " Omit only to default to today." : " Omit for an unbounded lower end."
+        let defaultText = defaultsToToday ? " Omit only to default to today." : " Omit both boundaries for all dates."
         let limitText = defaultsToToday ? " Calendar queries return at most the first 31 days and set range_truncated when a longer range was requested." : ""
         return "Query window start, inclusive.\(defaultText)\(limitText)"
     }
@@ -263,5 +263,112 @@ enum ChatToolFormatting {
 
     static func bulletList(_ values: [String]) -> String {
         values.map { "- \($0)" }.joined(separator: "\n")
+    }
+}
+
+extension ChatToolFormatting {
+    static func itemConfirmation(_ item: [String: JSONValue], arguments: ChatToolArgumentReader, key: String?) throws -> String {
+        let row = ChatToolArgumentReader(fields: item)
+        var lines = [row.string("title") ?? row.string("name"), row.string("calendar") ?? row.string("list") ?? row.string("account")]
+        if let start = row.string("start"), let end = row.string("end") {
+            lines.append("\(start) – \(end)")
+        } else if let due = row.string("due") {
+            lines.append(due)
+        }
+        if case let .array(rules)? = row.value("rules") {
+            for case let .object(rule) in rules {
+                let details = ChatToolArgumentReader(fields: rule)
+                let frequency: Calendar.Component?
+                switch details.string("frequency") {
+                case "daily": frequency = .day
+                case "weekly": frequency = .weekOfMonth
+                case "monthly": frequency = .month
+                case "yearly": frequency = .year
+                default: frequency = nil
+                }
+                if let frequency, let interval = details.number("interval") {
+                    let formatter = DateComponentsFormatter()
+                    formatter.unitsStyle = .full
+                    var duration = DateComponents()
+                    duration.setValue(Int(interval), for: frequency)
+                    lines.append(formatter.string(from: duration))
+                }
+                lines.append(details.string("until"))
+            }
+        }
+        if row.value("recurring") == .bool(true) {
+            if key == "event_id" {
+                let future = try arguments.bool("delete_future_events") || arguments.bool("future_events")
+                lines.append(future
+                    ? String(localized: "TOOLS_FUTURE_EVENTS", defaultValue: "This and all following events")
+                    : String(localized: "TOOLS_THIS_EVENT", defaultValue: "Only this event"))
+            } else {
+                lines.append(String(localized: "TOOLS_REPEATING", defaultValue: "Repeating"))
+            }
+        }
+        let excluded = Set([key ?? "", "future_events", "delete_future_events"])
+        for field in arguments.keys.subtracting(excluded).sorted() {
+            guard let value = arguments.value(field) else { continue }
+            if field == "is_completed", case let .bool(completed) = value {
+                lines.append(completed
+                    ? String(localized: "TOOLS_REMINDER_STATUS_COMPLETED", defaultValue: "Completed")
+                    : String(localized: "TOOLS_REMINDER_STATUS_INCOMPLETE", defaultValue: "Incomplete"))
+            } else {
+                lines.append("\(field) → \(value.prettyPrintedJSONString)")
+            }
+        }
+        return lines.compactMap { $0 }.joined(separator: "\n")
+    }
+
+    static let pagingFields: [String: JSONValue] = [
+        "offset": integerSchema("Zero-based offset. Follow next_offset with the same filters until null.", minimum: 0, maximum: 10_000_000)
+    ]
+
+    static func scheduleFields(event: Bool) -> [String: JSONValue] {
+        var fields: [String: JSONValue] = [
+            "recurrence": enumSchema("Replace recurrence only when requested. Use none to remove. Starts on the supplied date.",
+                values: ["none", "daily", "weekly", "monthly", "yearly"]),
+            "interval": integerSchema("Recurrence interval, default 1.", maximum: 999),
+            "weekdays": .object([
+                "type": .string("array"), "uniqueItems": .bool(true), "minItems": .number(1), "maxItems": .number(7),
+                "description": .string("Weekly recurrence only. Include the start weekday."),
+                "items": enumSchema("Weekday", values: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"])
+            ]),
+            "repeat_count": integerSchema("Total occurrences including the first. Mutually exclusive with repeat_until.", maximum: 10_000),
+            "repeat_until": temporalDescription("Last day or instant to repeat, inclusive."),
+            "alert_minutes": .object([
+                "type": .string("array"), "maxItems": .number(5), "uniqueItems": .bool(true),
+                "description": .string("Replace alerts with minutes before start or timed due. 0 means at that time, [] clears. Omit to preserve."),
+                "items": integerSchema("Minutes before.", minimum: 0, maximum: 525_600)
+            ]),
+            "url": stringDescription("Associated HTTP(S) link. Empty clears.")
+        ]
+        fields[event ? "calendar_id" : "list_id"] = stringDescription("Exact destination ID from the catalog. Use ID or name, never both.")
+        if !event {
+            fields["alert_at"] = temporalDescription("Replace alerts with an independent, precise, non-repeating notification time. Do not combine with alert_minutes.")
+            fields["place_alert"] = schemaObject(required: ["name", "latitude", "longitude", "when"], properties: [
+                "name": stringDescription("Place name."),
+                "latitude": numberSchema("Latitude.", minimum: -90, maximum: 90),
+                "longitude": numberSchema("Longitude.", minimum: -180, maximum: 180),
+                "when": enumSchema("Replace alerts with one location alert.", values: ["arrive", "leave"]),
+                "radius": integerSchema("Radius in meters.", minimum: 1, maximum: 100_000)
+            ])
+        }
+        return fields
+    }
+
+    static func editSchema(from create: JSONValue, event: Bool) -> JSONValue {
+        guard case let .object(schema) = create, case var .object(fields)? = schema["properties"] else {
+            preconditionFailure("Missing schedule fields")
+        }
+        let key = event ? "event_id" : "reminder_id"
+        fields[key] = stringDescription("Exact ID from this turn's read or create result.")
+        if event {
+            fields["future_events"] = boolSchema("Also modify following occurrences only if explicitly requested. Default false.")
+        } else {
+            fields["is_completed"] = boolSchema("True completes the task. False reopens it.")
+            fields["clear_due"] = boolSchema("Remove the due date. Cannot be combined with due.")
+        }
+        return schemaObject(required: [key], properties: fields)
     }
 }

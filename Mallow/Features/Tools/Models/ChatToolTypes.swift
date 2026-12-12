@@ -126,13 +126,14 @@ struct ChatToolPresentation: Codable, Equatable, Sendable {
     var title: String
     var subtitle: String?
     var items: [ChatToolPresentationItem]
-    var kind: ChatToolPresentationKind? = nil
+    var kind: ChatToolPresentationKind
 }
 
 enum ChatToolPresentationKind: String, Codable, Equatable, Sendable {
     case calendar
     case reminders
-    case generic
+    case table
+    case barChart
 }
 
 struct ChatToolPresentationItem: Codable, Equatable, Identifiable, Sendable {

@@ -248,3 +248,80 @@ private final class LocationSnapshotProvider: NSObject, @preconcurrency CLLocati
     }
 }
 #endif
+
+import MapKit
+
+enum MapsTool {
+    private static func coordinate(_ args: ChatToolArgumentReader, _ key: String) throws -> CLLocation {
+        guard case let .object(fields)? = args.value(key),
+              case let .number(latitude)? = fields["latitude"],
+              case let .number(longitude)? = fields["longitude"] else { throw invalid }
+        return CLLocation(latitude: latitude, longitude: longitude)
+    }
+
+    private static var invalid: ChatToolError {
+        .invalidArguments(String(localized: "TOOLS_ARGUMENTS_INVALID_JSON", defaultValue: "Tool arguments were not valid JSON."))
+    }
+
+    static func search(_ args: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = try args.requiredString("query")
+        let center = args.contains("center") ? try coordinate(args, "center") : nil
+        if let center {
+            let width = 2 * (args.number("radius_m") ?? 5000)
+            request.region = MKCoordinateRegion(center: center.coordinate, latitudinalMeters: width, longitudinalMeters: width)
+        } else if args.contains("radius_m") { throw invalid }
+        let limit = try args.int("limit", default: 5, range: 1...20)
+        let response = try await MKLocalSearch(request: request).start()
+        try Task.checkCancellation()
+        let matches = response.mapItems.prefix(limit).map { item -> JSONValue in
+            let location: CLLocation
+            let address: String?
+            if #available(iOS 26, macOS 26, visionOS 26, *) {
+                location = item.location
+                address = item.address?.fullAddress
+            } else {
+                let point = item.placemark.coordinate
+                location = CLLocation(latitude: point.latitude, longitude: point.longitude)
+                address = item.placemark.title
+            }
+            var fields: [String: JSONValue] = [
+                "name": .string(item.name ?? ""), "address": .string(address ?? ""),
+                "latitude": .number(location.coordinate.latitude), "longitude": .number(location.coordinate.longitude)
+            ]
+            if let center { fields["distance_m"] = .number(location.distance(from: center)) }
+            if let url = item.url { fields["website"] = .string(url.absoluteString) }
+            return .object(fields)
+        }
+        return ChatToolExecutionPayload(payload: ["places": .array(matches), "truncated": .bool(response.mapItems.count > limit)],
+                                        summary: String(localized: "TOOLS_PLACES", defaultValue: "Search Places"))
+    }
+
+    static func route(_ args: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
+        let origin = try coordinate(args, "from")
+        let destination = try coordinate(args, "to")
+        let mode = try args.requiredString("mode")
+        var fields: [String: JSONValue] = ["straight_m": .number(origin.distance(from: destination)), "mode": .string(mode)]
+        if mode != "straight" {
+            func point(_ location: CLLocation) -> MKMapItem {
+                if #available(iOS 26, macOS 26, visionOS 26, *) {
+                    return MKMapItem(location: location, address: nil)
+                }
+                return MKMapItem(placemark: MKPlacemark(coordinate: location.coordinate))
+            }
+            let request = MKDirections.Request()
+            request.source = point(origin)
+            request.destination = point(destination)
+            request.transportType = mode == "walking" ? .walking : .automobile
+            let response = try await MKDirections(request: request).calculate()
+            try Task.checkCancellation()
+            guard let route = response.routes.first else { throw ChatToolError.failed(String(localized: "COMMON_UNAVAILABLE", defaultValue: "Not Available")) }
+            fields["distance_m"] = .number(route.distance)
+            fields["expected_seconds"] = .number(route.expectedTravelTime)
+            let from = origin.coordinate
+            let to = destination.coordinate
+            fields["maps_url"] = .string("https://maps.apple.com/?saddr=\(from.latitude),\(from.longitude)&daddr=\(to.latitude),\(to.longitude)&dirflg=\(mode == "walking" ? "w" : "d")")
+        }
+        return ChatToolExecutionPayload(payload: fields, summary: String(localized: "TOOLS_ROUTE", defaultValue: "Route"))
+    }
+}

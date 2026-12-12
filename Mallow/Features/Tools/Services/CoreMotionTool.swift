@@ -15,6 +15,9 @@ protocol MotionToolServing: Sendable {
 }
 
 struct CoreMotionTool: MotionToolServing {
+    #if canImport(CoreMotion) && (os(iOS) || os(visionOS))
+    static var isAvailable: Bool { CMMotionManager().isDeviceMotionAvailable }
+    #endif
     func deviceMotion(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
         #if canImport(CoreMotion) && (os(iOS) || os(visionOS))
         let duration = try arguments.double("duration_seconds", default: 1.0, range: 0.2...3.0)
@@ -25,8 +28,20 @@ struct CoreMotionTool: MotionToolServing {
         manager.deviceMotionUpdateInterval = 0.1
         manager.startDeviceMotionUpdates()
         defer { manager.stopDeviceMotionUpdates() }
-        try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
-        let motion = manager.deviceMotion
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(duration))
+        var motion: CMDeviceMotion?
+        var count = 0
+        var peak = 0.0
+        repeat {
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(100))))
+            if let sample = manager.deviceMotion, sample.timestamp != motion?.timestamp {
+                let a = sample.userAcceleration
+                peak = max(peak, sqrt(a.x * a.x + a.y * a.y + a.z * a.z))
+                count += 1
+                motion = sample
+            }
+        } while clock.now < deadline
 
         guard let motion else {
             throw ChatToolError.failed(NSLocalizedString("TOOLS_MOTION_NO_SAMPLE", value: "No device motion sample was received.", comment: "Tool-use error"))
@@ -48,6 +63,9 @@ struct CoreMotionTool: MotionToolServing {
                     "y": .number(motion.gravity.y),
                     "z": .number(motion.gravity.z)
                 ]),
+                "user_acceleration_g": .object(["x": .number(motion.userAcceleration.x), "y": .number(motion.userAcceleration.y), "z": .number(motion.userAcceleration.z)]),
+                "sample_count": .number(Double(count)),
+                "peak_acceleration_g": .number(peak),
                 "duration_seconds": .number(duration)
             ],
             summary: NSLocalizedString("TOOLS_MOTION_READ", value: "Device motion snapshot was read.", comment: "Tool summary")

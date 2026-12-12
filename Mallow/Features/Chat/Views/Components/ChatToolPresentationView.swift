@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Charts
 
 enum ChatToolPresentationStyle {
     case full
@@ -17,13 +18,13 @@ struct ChatToolPresentationView: View {
     var style: ChatToolPresentationStyle = .full
 
     var body: some View {
-        switch presentation.kind ?? .generic {
+        switch presentation.kind {
         case .calendar:
             calendarView
         case .reminders:
             remindersView
-        case .generic:
-            genericView
+        case .table, .barChart:
+            dataView
         }
     }
 
@@ -32,12 +33,12 @@ struct ChatToolPresentationView: View {
         if style == .compactGrid {
             compactGrid(tint: .red) {
                 ForEach(presentation.items) { item in
-                    CalendarPresentationRow(item: item, isCompact: true)
+                    ScheduleCard(original: item, event: true, compact: true)
                 }
             }
         } else {
             fullListSection(systemImage: "calendar", tint: .red, dividerLeading: 64) { item in
-                CalendarPresentationRow(item: item, isCompact: false)
+                ScheduleCard(original: item, event: true, compact: false)
             }
         }
     }
@@ -47,12 +48,12 @@ struct ChatToolPresentationView: View {
         if style == .compactGrid {
             compactGrid(tint: .blue) {
                 ForEach(presentation.items) { item in
-                    ReminderPresentationRow(item: item, isCompact: true)
+                    ScheduleCard(original: item, event: false, compact: true)
                 }
             }
         } else {
             fullListSection(systemImage: "checklist", tint: .blue, dividerLeading: 34) { item in
-                ReminderPresentationRow(item: item, isCompact: false)
+                ScheduleCard(original: item, event: false, compact: false)
             }
         }
     }
@@ -105,48 +106,46 @@ struct ChatToolPresentationView: View {
         )
     }
 
-    private var genericView: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(presentation.items) { item in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.title)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(2)
-                        if let subtitle = item.subtitle, !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        if let detail = item.detail, !detail.isEmpty {
-                            Text(detail)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(3)
+    private var dataView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: presentation.title).font(.headline)
+            if presentation.kind == .barChart {
+                ScrollView(.horizontal) {
+                    Chart(presentation.items) { item in
+                        if let value = item.subtitle.flatMap(Double.init), value.isFinite {
+                            BarMark(x: .value("COMMON_NAME", item.title), y: .value("TOOLS_RESULT_DATA", value))
+                                .annotation(position: value < 0 ? .bottom : .top) {
+                                    Text(value, format: .number).font(.caption2)
+                                }
                         }
                     }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(ChatTheme.systemBubbleFill.opacity(0.65))
-                    )
+                    .frame(width: max(240, CGFloat(presentation.items.count) * 76), height: 200)
+                    .padding(.vertical, 16)
                 }
-            }
-            .padding(.top, 4)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(presentation.title)
-                    .font(.caption.weight(.semibold))
-                if let subtitle = presentation.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            } else {
+                let columns = presentation.items.first?.metadata.keys.sorted() ?? []
+                ScrollView([.horizontal, .vertical]) {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                        GridRow {
+                            ForEach(columns, id: \.self) { name in Text(verbatim: name).bold() }
+                        }
+                        Divider()
+                        ForEach(presentation.items) { item in
+                            GridRow {
+                                ForEach(columns, id: \.self) { key in
+                                    Text(verbatim: item.metadata[key] ?? "").monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .textSelection(.enabled)
                 }
+                .frame(height: min(300, CGFloat(presentation.items.count + 1) * 28 + 8))
             }
         }
-        .font(.caption)
+        .padding(10)
+        .background(presentationBackground(tint: .accentColor))
     }
 
     private func presentationHeader(systemImage: String, tint: Color, count: Int) -> some View {
@@ -257,6 +256,10 @@ private struct CalendarPresentationRow: View {
 
     private func timeText(for info: ToolPresentationDateInterval) -> String {
         if item.metadata["all_day"] == "true" {
+            if let start = info.start, let end = info.end, let last = Calendar.current.date(byAdding: .day, value: -1, to: end),
+               !Calendar.current.isDate(start, inSameDayAs: last) {
+                return start.formatted(date: .abbreviated, time: .omitted) + " – " + last.formatted(date: .abbreviated, time: .omitted)
+            }
             return String(localized: "TOOLS_CALENDAR_ALL_DAY", defaultValue: "All day")
         }
         if let range = info.timeRangeText, !range.isEmpty {
@@ -358,7 +361,10 @@ private struct ReminderPresentationRow: View {
     }
 
     private func dueText(_ value: String) -> String {
-        ToolPresentationDateFormatter.shortDateTimeText(value) ??
+        if let date = ChatToolTemporalResolver.parseDateOnly(value) {
+            return date.formatted(date: .abbreviated, time: .omitted)
+        }
+        return ToolPresentationDateFormatter.shortDateTimeText(value) ??
             String(value.prefix(16)).replacingOccurrences(of: "T", with: " ")
     }
 }
@@ -466,6 +472,9 @@ private struct ToolPresentationDateInterval {
 
     var timeRangeText: String? {
         if let start, let end {
+            if !Calendar.current.isDate(start, inSameDayAs: end) {
+                return "\(ToolPresentationDateFormatter.timeText(start)) – \(end.formatted(date: .abbreviated, time: .shortened))"
+            }
             return "\(ToolPresentationDateFormatter.timeText(start)) - \(ToolPresentationDateFormatter.timeText(end))"
         }
         if let fallbackStartText, let fallbackEndText {
@@ -515,5 +524,179 @@ private enum ToolPresentationDateFormatter {
 
     static func timeComponent(_ value: String) -> String? {
         value.firstMatch(of: /\d{2}:\d{2}/).map { String($0.output) }
+    }
+}
+
+private struct ScheduleCard: View {
+    let original: ChatToolPresentationItem
+    let event: Bool
+    let compact: Bool
+    @State private var edited: ChatToolPresentationItem?
+    @State private var removed = false
+    @State private var editing = false
+
+    var body: some View {
+        let item = edited ?? original
+        HStack(spacing: 4) {
+            if removed {
+                Label(event ? LocalizedStringKey("TOOLS_CALENDAR_EVENT_DELETED") : LocalizedStringKey("TOOLS_REMINDERS_DELETED"),
+                      systemImage: "trash").font(.caption).foregroundStyle(.secondary)
+            } else {
+                if event {
+                    CalendarPresentationRow(item: item, isCompact: compact)
+                } else {
+                    ReminderPresentationRow(item: item, isCompact: compact)
+                }
+                if item.metadata["writable"] == "true" {
+                    Button { editing = true } label: {
+                        Image(systemName: "square.and.pencil").frame(minWidth: 30, minHeight: 40)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(Text(event ? LocalizedStringKey("TOOLS_EDIT_EVENT") : LocalizedStringKey("TOOLS_EDIT_REMINDER")))
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            ScheduleEditor(item: item, event: event) { saved in
+                edited = saved
+                removed = saved == nil
+                editing = false
+            }
+        }
+    }
+}
+
+private struct ScheduleEditor: View {
+    let item: ChatToolPresentationItem
+    let event: Bool
+    let onSave: (ChatToolPresentationItem?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var record: [String: JSONValue]?
+    @State private var title = ""
+    @State private var notes = ""
+    @State private var completed = false
+    @State private var start = Date()
+    @State private var end = Date()
+    @State private var future = false
+    @State private var deleting = false
+    @State private var saving = false
+    @State private var failure: String?
+
+    private var row: ChatToolArgumentReader { .init(fields: record ?? [:]) }
+    private var dateOnly: Bool { row.value(event ? "is_all_day" : "date_only") == .bool(true) }
+    private var hasDate: Bool { event || row.string("due") != nil }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if record != nil {
+                    Section {
+                        TextField("COMMON_TITLE", text: $title)
+                        TextField("COMMON_DESCRIPTION", text: $notes, axis: .vertical)
+                        if !event { Toggle("TOOLS_REMINDER_STATUS_COMPLETED", isOn: $completed) }
+                        if hasDate {
+                            DatePicker(selection: $start, displayedComponents: dateOnly ? .date : [.date, .hourAndMinute]) {
+                                Text(event ? LocalizedStringKey("TOOLS_START") : LocalizedStringKey("TOOLS_DUE_DATE"))
+                            }
+                            if event {
+                                DatePicker("TOOLS_END", selection: $end, displayedComponents: dateOnly ? .date : [.date, .hourAndMinute])
+                            }
+                        }
+                        if row.value("recurring") == .bool(true) {
+                            if event { Toggle("TOOLS_FUTURE_EVENTS", isOn: $future) }
+                            else { Label("TOOLS_REPEATING", systemImage: "repeat") }
+                        }
+                    } header: {
+                        Text(row.string(event ? "calendar" : "list") ?? "")
+                    }
+                    Button("COMMON_ACTION_DELETE", role: .destructive) { deleting = true }
+                        .confirmationDialog(Text(row.string("title") ?? ""), isPresented: $deleting, titleVisibility: .visible) {
+                            Button("COMMON_ACTION_DELETE", role: .destructive) { submit(delete: true) }
+                            Button("COMMON_ACTION_CANCEL", role: .cancel) {}
+                        } message: {
+                            if event && row.value("recurring") == .bool(true) {
+                                Text(future ? LocalizedStringKey("TOOLS_FUTURE_EVENTS") : LocalizedStringKey("TOOLS_THIS_EVENT"))
+                            } else { Text("COMMON_IRREVERSIBLE_WARNING") }
+                        }
+                } else if failure == nil { ProgressView() }
+                if let failure { Text(failure).foregroundStyle(.red) }
+            }
+            .formStyle(.grouped)
+            .disabled(saving)
+            .navigationTitle(event ? LocalizedStringKey("TOOLS_EDIT_EVENT") : LocalizedStringKey("TOOLS_EDIT_REMINDER"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("COMMON_ACTION_CANCEL") { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("COMMON_ACTION_SAVE") { submit(delete: false) }
+                        .disabled(saving || record == nil || title.nilIfBlank == nil || changes.isEmpty || (event && end <= start))
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 420)
+        #endif
+        .interactiveDismissDisabled(saving)
+        .task {
+            do {
+                let settings = SettingsManager.shared.toolUseSettings
+                guard settings.isEnabled, settings.isGroupEnabled(event ? "calendar" : "reminders") else { throw ChatToolError.disabled }
+                let live = event ? try await EventKitCalendarTool().editorRecord(item) : try await EventKitRemindersTool().editorRecord(item)
+                let reader = ChatToolArgumentReader(fields: live)
+                title = reader.string("title") ?? ""
+                notes = reader.string("notes") ?? ""
+                completed = reader.value("is_completed") == .bool(true)
+                if let date = try reader.temporalDate(event ? "start" : "due") { start = date }
+                if let date = try reader.temporalDate("end") { end = date }
+                record = live
+            } catch { failure = error.localizedDescription }
+        }
+    }
+
+    private var changes: [String: JSONValue] {
+        var fields: [String: JSONValue] = [:]
+        if title != (row.string("title") ?? "") { fields["title"] = .string(title) }
+        if notes != (row.string("notes") ?? "") { fields["notes"] = .string(notes) }
+        if !event && row.value("is_completed") != .bool(completed) { fields["is_completed"] = .bool(completed) }
+        if hasDate {
+            func text(_ date: Date) -> String {
+                dateOnly ? ChatToolTimeFormatter.localDateString(from: date, calendar: Calendar(identifier: .gregorian))
+                         : ChatToolTimeFormatter.localISO8601String(from: date)
+            }
+            let key = event ? "start" : "due"
+            let original = row.string(key)
+            if original.map({ dateOnly ? String($0.prefix(10)) : $0 }) != text(start) {
+                fields[key] = .string(text(start))
+            }
+            if event, fields["start"] != nil || row.string("end").map({ dateOnly ? String($0.prefix(10)) : $0 }) != text(end) {
+                fields["end"] = .string(text(end))
+            }
+        }
+        return fields
+    }
+
+    private func submit(delete: Bool) {
+        guard let record, !saving else { return }
+        saving = true
+        let id: ChatToolID = event ? (delete ? .calendarDeleteEvent : .calendarUpdateEvent)
+                                   : (delete ? .remindersDeleteReminder : .remindersUpdateReminder)
+        var fields = delete ? [:] : changes
+        fields[event ? "event_id" : "reminder_id"] = .string(item.id)
+        if event && future { fields[delete ? "delete_future_events" : "future_events"] = .bool(true) }
+        Task {
+            let session = ChatToolSession()
+            await session.capture(record)
+            let call = ChatToolCallEnvelope(callID: UUID().uuidString, name: id.rawValue,
+                                            argumentsJSON: JSONValue.object(fields).compactJSONString, provider: nil)
+            // The user just confirmed this exact edit or deletion in the sheet.
+            let result = await ChatToolExecutor().execute(call, context: .init(
+                registry: .builtIn, currentSettings: { await MainActor.run { SettingsManager.shared.toolUseSettings } },
+                authorize: { $0.toolName == id.rawValue }, session: session
+            ))
+            saving = false
+            if result.status == .success { onSave(result.presentation?.items.first) }
+            else { failure = result.summary }
+        }
     }
 }

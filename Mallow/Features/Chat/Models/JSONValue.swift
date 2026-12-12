@@ -77,10 +77,10 @@ extension JSONValue {
     }
 
     var prettyPrintedJSONString: String {
-        guard let data = try? JSONEncoder().encode(self),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let prettyData = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-              let output = String(data: prettyData, encoding: .utf8) else {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(self),
+              let output = String(data: data, encoding: .utf8) else {
             return String(describing: self)
         }
         return output

@@ -99,12 +99,20 @@ enum ChatToolSchemaEncoder {
     }
 
     private static func openAIResponsesTool(_ definition: ChatToolDefinition) -> [String: Any] {
-        let tool: [String: Any] = [
+        var tool: [String: Any] = [
             "type": "function",
             "name": definition.name,
             "description": definition.description,
             "parameters": definition.parametersSchema.jsonObject
         ]
+        // Responses can normalize optional properties to required. Omission is significant for edits.
+        if case let .object(schema) = definition.parametersSchema,
+           case let .object(fields)? = schema["properties"] {
+            let requiredCount: Int
+            if case let .array(required)? = schema["required"] { requiredCount = required.count }
+            else { requiredCount = 0 }
+            if fields.count > requiredCount { tool["strict"] = false }
+        }
         return tool
     }
 

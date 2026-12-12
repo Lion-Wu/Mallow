@@ -152,6 +152,7 @@ extension ChatService {
                     ), requestGeneration: context.requestGeneration)
                     return await self.toolAuthorizationCoordinator.waitForDecision(requestID: request.id)
                 },
+                session: context.session,
                 willExecute: { [weak self] in
                     self?.emitToolActivity(.init(
                         id: call.callID, toolName: call.name, title: title, phase: .running,
@@ -196,7 +197,6 @@ extension ChatService {
                 }
 
                 var nextContext = context
-                nextContext.iteration += 1
                 nextContext.previousResponseID = self.configurationProvider.toolUseSettings.useProviderContinuationIDs(for: context.endpoint)
                     ? ChatToolResultMessageEncoder.previousResponseIDForToolContinuation(
                         self.stream.pendingResponseMetadata.providerResponseID,

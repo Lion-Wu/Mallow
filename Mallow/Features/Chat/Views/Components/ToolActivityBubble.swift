@@ -74,11 +74,11 @@ struct ToolActivityBubble: View {
            let request = activity.authorizationRequest,
            let onAuthorize {
             VStack(alignment: .leading, spacing: 8) {
-                Text(request.argumentsSummary)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
+                ViewThatFits(in: .vertical) {
+                    approvalText(request).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { approvalText(request) }
+                }
+                .frame(maxHeight: 200)
 
                 HStack(spacing: 8) {
                     Button("COMMON_ACTION_ALLOW") {
@@ -96,6 +96,14 @@ struct ToolActivityBubble: View {
             }
             .padding(.leading, 31)
         }
+    }
+
+    private func approvalText(_ request: ChatToolAuthorizationRequest) -> some View {
+        Text(verbatim: request.argumentsSummary)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder

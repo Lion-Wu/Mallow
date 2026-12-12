@@ -9,6 +9,11 @@ import Foundation
 
 struct ChatToolArgumentReader: Sendable {
     private let fields: [String: JSONValue]
+    // Supplied only by the executor. Never decoded from model arguments.
+    var verifiedItem: [String: JSONValue]?
+    func contains(_ key: String) -> Bool { fields[key] != nil }
+    func value(_ key: String) -> JSONValue? { fields[key] }
+    var keys: Set<String> { Set(fields.keys) }
 
     var argumentsValue: JSONValue { .object(fields) }
 

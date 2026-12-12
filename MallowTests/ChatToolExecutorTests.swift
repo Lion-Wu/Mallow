@@ -75,6 +75,8 @@ final class ChatToolExecutorTests: XCTestCase {
 
     func testCalendarDeleteToolUsesExactEventIdentifier() async {
         let registry = makeRegistry()
+        let session = ChatToolSession()
+        await session.capture(["event_id": .string("example-event-id"), "title": .string("Class")])
         let result = await ChatToolExecutor(registry: registry).execute(
             ChatToolCallEnvelope(
                 callID: "calendar-delete",
@@ -83,7 +85,7 @@ final class ChatToolExecutorTests: XCTestCase {
                 provider: .openAI
             ),
             context: ChatToolExecutionContext(
-                registry: registry, currentSettings: { Self.enabledSettings() }, authorize: { _ in false }
+                registry: registry, currentSettings: { Self.enabledSettings() }, authorize: { $0.argumentsSummary.contains("Class") }, session: session
             )
         )
 
@@ -93,6 +95,8 @@ final class ChatToolExecutorTests: XCTestCase {
 
     func testReminderDeleteToolUsesExactReminderIdentifier() async {
         let registry = makeRegistry()
+        let session = ChatToolSession()
+        await session.capture(["reminder_id": .string("example-reminder-id"), "title": .string("Class")])
         let result = await ChatToolExecutor(registry: registry).execute(
             ChatToolCallEnvelope(
                 callID: "reminder-delete",
@@ -101,12 +105,72 @@ final class ChatToolExecutorTests: XCTestCase {
                 provider: .openAI
             ),
             context: ChatToolExecutionContext(
-                registry: registry, currentSettings: { Self.enabledSettings() }, authorize: { _ in false }
+                registry: registry, currentSettings: { Self.enabledSettings() }, authorize: { $0.argumentsSummary.contains("Class") }, session: session
             )
         )
 
         XCTAssertEqual(result.status, .success)
         XCTAssertEqual(result.payload["reminder_id"], .string("example-reminder-id"))
+    }
+
+    func testAutomaticDeleteStillRequiresCurrentTurnRecord() async {
+        let calendar = FakeCalendarTool()
+        let registry = makeRegistry(calendarTool: calendar)
+        let executor = ChatToolExecutor(registry: registry)
+        let session = ChatToolSession()
+        let context = ChatToolExecutionContext(registry: registry, currentSettings: {
+            var settings = Self.enabledSettings()
+            settings.allowHighRiskToolAutoExecution = true
+            return settings
+        }, authorize: { _ in false }, session: session)
+        let call = ChatToolCallEnvelope(callID: "delete", name: ChatToolID.calendarDeleteEvent.rawValue,
+                                        argumentsJSON: #"{"event_id":"sample"}"#, provider: .openAI)
+        let missing = await executor.execute(call, context: context)
+        XCTAssertEqual(missing.status, .invalidArguments)
+        await session.capture(["events": .array([.object(["event_id": .string("sample"), "title": .string("Class")])])])
+        let deleted = await executor.execute(call, context: context)
+        XCTAssertEqual(deleted.status, .success)
+        XCTAssertEqual(calendar.callCount, 1)
+    }
+
+    func testDeleteRespectsDenialWhenHighRiskAutomationIsOff() async {
+        let calendar = FakeCalendarTool()
+        let registry = makeRegistry(calendarTool: calendar)
+        let context = ChatToolExecutionContext(registry: registry, currentSettings: { Self.enabledSettings() }, authorize: { _ in false })
+        await context.session.capture(["event_id": .string("sample"), "title": .string("Class")])
+        let call = ChatToolCallEnvelope(callID: "delete", name: ChatToolID.calendarDeleteEvent.rawValue,
+                                        argumentsJSON: #"{"event_id":"sample"}"#, provider: .openAI)
+        let result = await ChatToolExecutor(registry: registry).execute(call, context: context)
+        XCTAssertEqual(result.status, .denied)
+        XCTAssertEqual(calendar.callCount, 0)
+    }
+
+    func testRepeatedCreateWithDifferentCallIDsIsBlockedWithinUserTurn() async {
+        let calendar = FakeCalendarTool()
+        let registry = makeRegistry(calendarTool: calendar)
+        let executor = ChatToolExecutor(registry: registry)
+        let context = ChatToolExecutionContext(registry: registry, currentSettings: { Self.enabledSettings() }, authorize: { _ in true })
+        let first = ChatToolCallEnvelope(callID: "first", name: ChatToolID.calendarCreateEvent.rawValue,
+            argumentsJSON: #"{"title":"Class","start":"tomorrow 09:00","end":"tomorrow 10:00"}"#, provider: .openAI)
+        let second = ChatToolCallEnvelope(callID: "next", name: first.name,
+            argumentsJSON: #"{"start":"tomorrow 09:00","title":"Class","end":"tomorrow 10:00"}"#, provider: .openAI)
+        let created = await executor.execute(first, context: context)
+        let duplicate = await executor.execute(second, context: context)
+        XCTAssertEqual(created.status, .success)
+        XCTAssertEqual(duplicate.status, .denied)
+        XCTAssertEqual(calendar.callCount, 1)
+    }
+
+    func testRelativeLocalTimePreservesDateOnlyDistinction() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = Date(timeIntervalSince1970: 0)
+        let day = try XCTUnwrap(ChatToolTemporalResolver.timePoint(from: "tomorrow", calendar: calendar, now: now))
+        let timed = try XCTUnwrap(ChatToolTemporalResolver.timePoint(from: "tomorrow 09:30", calendar: calendar, now: now))
+        XCTAssertTrue(day.isDateOnly)
+        XCTAssertFalse(timed.isDateOnly)
+        XCTAssertEqual(timed.date.timeIntervalSince(day.date), 34200)
+        XCTAssertThrowsError(try ChatToolTemporalResolver.timePoint(from: "tomorrow 25:30", calendar: calendar, now: now))
     }
 
     func testTemporalRangeAcceptsEnglishRelativeTimesToTheSecond() throws {
@@ -178,6 +242,10 @@ private final class FakeCalendarTool: CalendarToolServing, @unchecked Sendable {
         lock.withLock { storedCallCount }
     }
 
+    func saveContainer(_ args: ChatToolArgumentReader, rename: Bool) async throws -> ChatToolExecutionPayload { throw ChatToolError.disabled }
+    func containers() async throws -> ChatToolExecutionPayload { throw ChatToolError.disabled }
+    func updateEvent(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw ChatToolError.disabled }
+
     func listEvents(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
         lock.withLock {
             storedCallCount += 1
@@ -209,12 +277,16 @@ private final class FakeCalendarTool: CalendarToolServing, @unchecked Sendable {
         return ChatToolExecutionPayload(
             payload: ["ok": .bool(true)],
             summary: "calendar shown",
-            presentation: ChatToolPresentation(title: "Events", items: [])
+            presentation: ChatToolPresentation(title: "Events", items: [], kind: .calendar)
         )
     }
 }
 
 private struct FakeRemindersTool: RemindersToolServing {
+    func saveContainer(_ args: ChatToolArgumentReader, rename: Bool) async throws -> ChatToolExecutionPayload { throw ChatToolError.disabled }
+    func containers() async throws -> ChatToolExecutionPayload { throw ChatToolError.disabled }
+    func updateReminder(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload { throw ChatToolError.disabled }
+
     func listReminders(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
         ChatToolExecutionPayload(payload: ["ok": .bool(true)], summary: "reminders ok")
     }
@@ -234,7 +306,7 @@ private struct FakeRemindersTool: RemindersToolServing {
         ChatToolExecutionPayload(
             payload: ["ok": .bool(true)],
             summary: "reminders shown",
-            presentation: ChatToolPresentation(title: "Reminders", items: [])
+            presentation: ChatToolPresentation(title: "Reminders", items: [], kind: .reminders)
         )
     }
 }

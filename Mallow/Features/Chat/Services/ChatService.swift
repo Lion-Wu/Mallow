@@ -367,7 +367,6 @@ final class ChatService: NSObject, @unchecked Sendable {
             includeImagesInUserContent: includeImagesInUserContent,
             model: model,
             endpoint: endpoint,
-            iteration: 0,
             previousResponseID: previousResponseID,
             toolRegistry: toolRegistry
         )
@@ -482,7 +481,7 @@ struct ChatToolLoopContext: Sendable {
     let includeImagesInUserContent: Bool
     let model: String
     var endpoint: ChatAPIEndpointCandidate
-    var iteration: Int
+    let session = ChatToolSession()
     var previousResponseID: String?
     let toolRegistry: ChatToolRegistry
     var requestGeneration: UInt64 = 0

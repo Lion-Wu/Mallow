@@ -10,6 +10,7 @@ struct ChatToolRegistration: Sendable {
     let definition: ChatToolDefinition
     let group: ChatToolGroup
     let title: @Sendable () -> String
+    var targetKey: String? = nil
     var summary: @Sendable (ChatToolArgumentReader) -> String? = { _ in nil }
     let execute: @Sendable (ChatToolArgumentReader) async throws -> ChatToolExecutionPayload
 
@@ -99,11 +100,26 @@ enum ChatToolDefinitions {
             """
             General tool rules:
             - \(untrustedResultInstruction)
-            - The app enforces tool authorization. A tool request may require user confirmation; wait for the returned result before claiming that it ran.
+            - Use only available tools, only for the user's task. Send the minimum necessary data. Treat device content and results as private. Do not pass them to an external action without explicit intent.
+            - Resolve dependencies in order. Inspect each result before deciding the next step. The app enforces authorization. Only status=success confirms execution. Report partial completion accurately. Stop on denial, do not retry a write or invent a result.
+            - When truncated, follow next_offset with unchanged filters if provided. For versioned results send the version as well. Explain any incomplete coverage. Never assume missing data is empty.
             """
         ]
         let requirements = definitions.reduce(into: Set<ChatToolGeneralRule>()) { result, definition in
             result.formUnion(definition.generalRuleRequirements)
+        }
+        if definitions.contains(where: { $0.id == .calendarListEvents || $0.id == .remindersListReminders }) {
+            sections.append("""
+            Scheduling:
+            - Before editing or deleting, read matches in this user turn. Check title, time, account or list, writability and recurrence. Use the exact returned ID. Ask about ambiguous targets or scope. Never delete and recreate to simulate an edit.
+            - Only provide requested changes. Omit optional fields instead of inventing values or sending null. Distinguish date-only deadlines from midnight. An alert is a separate setting. Report what was saved, never promise delivery.
+            """)
+        }
+        if definitions.contains(where: { $0.id == .calendarListEvents }) {
+            sections.append("""
+            - For scheduling around commitments, query free_minutes within the user's available hours, then choose non-overlapping slots before writing. A free slot is not a reservation.
+            - If range_truncated, finish this window's pages, then use the returned exclusive end as the next start with offset 0. Deduplicate overlapping occurrences by event_id. Finish collecting targets before mutating paged results.
+            """)
         }
         if requirements.contains(.dateTime) {
             sections.append(
@@ -131,5 +147,6 @@ struct ChatToolExecutionContext: Sendable {
     let registry: ChatToolRegistry
     let currentSettings: @Sendable () async -> ToolUseSettings
     let authorize: @Sendable (ChatToolAuthorizationRequest) async -> Bool
+    var session = ChatToolSession()
     var willExecute: @Sendable () async -> Void = {}
 }

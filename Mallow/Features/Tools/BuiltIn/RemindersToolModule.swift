@@ -5,6 +5,8 @@ extension ChatToolID {
     static let remindersCreateReminder = ChatToolID(rawValue: "reminders_create_reminder")
     static let remindersDeleteReminder = ChatToolID(rawValue: "reminders_delete_reminder")
     static let remindersShowReminders = ChatToolID(rawValue: "reminders_show_reminders")
+    static let remindersListLists = ChatToolID(rawValue: "reminders_list_lists")
+    static let remindersUpdateReminder = ChatToolID(rawValue: "reminders_update_reminder")
 }
 
 enum RemindersToolModule {
@@ -12,6 +14,30 @@ enum RemindersToolModule {
 
     static func registrations(services: ChatToolServices) -> [ChatToolRegistration] {
         [
+            containerAction(rename: false, services: services),
+            containerAction(rename: true, services: services),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
+                    id: .remindersListLists, operationKind: .read, requiresHighRiskAutoExecution: false,
+                    description: "Discover all reminder lists, including empty ones, account, default, stable IDs and write access. Use before choosing a destination if uncertain.",
+                    parametersSchema: ChatToolFormatting.emptyObjectSchema
+                ),
+                group: group,
+                title: { String(localized: "TOOLS_REMINDERS", defaultValue: "Reminders") },
+                execute: { _ in try await services.remindersTool.containers() }
+            ),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
+                    id: .remindersUpdateReminder, operationKind: .write, requiresHighRiskAutoExecution: true,
+                    generalRuleRequirements: [.dateTime],
+                    description: "Edit, reschedule, move, complete or reopen an existing reminder. Omitted fields stay unchanged. Use is_completed for completion. Never delete a completed task unless requested. Read the exact target first. Empty notes clears the field. Return the saved record.",
+                    parametersSchema: ChatToolFormatting.editSchema(from: remindersCreateReminderDefinition.parametersSchema, event: false)
+                ),
+                group: group,
+                title: { String(localized: "TOOLS_EDIT_REMINDER", defaultValue: "Edit Reminder") },
+                targetKey: "reminder_id",
+                execute: { try await services.remindersTool.updateReminder(arguments: $0) }
+            ),
             ChatToolRegistration(
                 definition: remindersListRemindersDefinition,
                 group: group,
@@ -40,6 +66,7 @@ enum RemindersToolModule {
                 definition: remindersDeleteReminderDefinition,
                 group: group,
                 title: { NSLocalizedString("TOOLS_REMINDERS_DELETING", value: "Deleting Reminder", comment: "Tool activity title") },
+                targetKey: "reminder_id",
                 execute: { try await services.remindersTool.deleteReminder(arguments: $0) }
             ),
             ChatToolRegistration(
@@ -50,6 +77,28 @@ enum RemindersToolModule {
                 execute: { try await services.remindersTool.showReminders(arguments: $0) }
             ),
         ]
+    }
+
+    private static func containerAction(rename: Bool, services: ChatToolServices) -> ChatToolRegistration {
+        var fields = ["name": ChatToolFormatting.stringDescription("New reminder list name.")]
+        if rename { fields["list_id"] = ChatToolFormatting.stringDescription("Exact ID from this turn's catalog.") }
+        return ChatToolRegistration(
+            definition: ChatToolDefinition(
+                id: ChatToolID(rawValue: rename ? "reminders_rename_list" : "reminders_create_list"),
+                operationKind: .write, requiresHighRiskAutoExecution: true,
+                description: rename ? "Rename an existing reminder list after checking its ID in the catalog." :
+                    "Create an empty reminder list in the default account only when explicitly requested.",
+                parametersSchema: ChatToolFormatting.schemaObject(required: fields.keys.sorted(), properties: fields)
+            ),
+            group: group,
+            title: {
+                let verb = rename ? String(localized: "COMMON_ACTION_RENAME", defaultValue: "Rename") : String(localized: "COMMON_ACTION_ADD", defaultValue: "Add")
+                return verb + " · " + String(localized: group.title)
+            },
+            targetKey: rename ? "list_id" : nil,
+            summary: { $0.string("name") },
+            execute: { try await services.remindersTool.saveContainer($0, rename: rename) }
+        )
     }
 
     private static let querySummary: @Sendable (ChatToolArgumentReader) -> String? = { arguments in
@@ -80,8 +129,11 @@ enum RemindersToolModule {
             ),
             "list_name": ChatToolFormatting.stringDescription(ChatToolFormatting.exactNameDescription("reminder list")),
             "keywords": ChatToolFormatting.keywordsDescription("Optional case-insensitive substring keywords matched against title, notes, or list name. Multiple values are OR matched."),
+            "list_id": ChatToolFormatting.stringDescription("Exact list id instead of name."),
+            "date_field": ChatToolFormatting.enumSchema("Filter and sort by due (default) or actual completion date. For completion history set status=completed.", values: ["due", "completed"]),
+            "unscheduled": ChatToolFormatting.boolSchema("Only reminders without a due date. Do not combine with a due range."),
             "limit": ChatToolFormatting.integerSchema(limitDescription)
-        ])
+        ].merging(ChatToolFormatting.pagingFields) { field, _ in field })
     }
 
     private static var remindersListRemindersDefinition: ChatToolDefinition {
@@ -111,20 +163,20 @@ enum RemindersToolModule {
             requiresHighRiskAutoExecution: false,
             generalRuleRequirements: [.dateTime],
             description: ChatToolFormatting.toolDescription(
-                purpose: "Create a reminder on the device.",
+                purpose: "Create a reminder. For a timed notification set due and alert_minutes=[0] unless the user requests another alert. For a date without time keep due date-only.",
                 useWhen: ["Use only when the user asks to add, create, save, or remind them about a task."],
                 returns: "Created reminder id, title, list, due time, timezone, and priority. The app also renders a reminder card.",
-                afterUse: "Briefly confirm creation."
+                afterUse: "Confirm only on success. Report applied times, repetition and alerts when relevant."
             ),
             parametersSchema: ChatToolFormatting.schemaObject(
                 required: ["title"],
                 properties: [
                     "title": ChatToolFormatting.stringDescription("Reminder title."),
-                    "notes": ChatToolFormatting.stringDescription("Optional reminder notes."),
+                    "notes": ChatToolFormatting.stringDescription("Optional notes."),
                     "due": ChatToolFormatting.temporalDescription(ChatToolFormatting.dueTimeDescription),
                     "list_name": ChatToolFormatting.stringDescription("Optional exact reminder list name; omit for the default list."),
-                    "priority": ChatToolFormatting.integerSchema("Optional priority from 0 to 9.", minimum: 0, maximum: 9)
-                ]
+                    "priority": ChatToolFormatting.integerSchema("Priority: 0 none, 1 high, 5 medium, 9 low.", minimum: 0, maximum: 9)
+                ].merging(ChatToolFormatting.scheduleFields(event: false)) { field, _ in field }
             )
         )
     }
@@ -133,16 +185,16 @@ enum RemindersToolModule {
         ChatToolDefinition(
             id: .remindersDeleteReminder,
             operationKind: .write,
-            requiresHighRiskAutoExecution: false,
+            requiresHighRiskAutoExecution: true,
             description: ChatToolFormatting.toolDescription(
                 purpose: "Delete one reminder from the device.",
                 useWhen: ["Use only when the user asks to delete or remove a reminder."],
                 arguments: [
                     "reminder_id is required. Use the exact reminder_id returned by a reminder read or create result; never guess or reconstruct it.",
-                    "If no exact reminder_id is available, first read the matching reminders. If more than one candidate remains, ask the user which reminder to delete."
+                    "Always first read the matching reminders. If more than one candidate remains, ask the user which reminder to delete."
                 ],
                 returns: "Deleted reminder id, title, list, due time, and completion status.",
-                afterUse: "Briefly confirm deletion."
+                afterUse: "Only confirm the exact scope after success."
             ),
             parametersSchema: ChatToolFormatting.schemaObject(
                 required: ["reminder_id"],

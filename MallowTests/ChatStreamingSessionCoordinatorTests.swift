@@ -300,7 +300,6 @@ final class ChatStreamingSessionCoordinatorTests: XCTestCase {
             includeImagesInUserContent: false,
             model: "model",
             endpoint: endpoint,
-            iteration: 0,
             previousResponseID: nil,
             toolRegistry: try ChatToolCatalog.prepareBuiltIn(settings: toolSettings)
         )

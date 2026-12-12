@@ -98,40 +98,38 @@ final class ToolUseSettingsCodecTests: XCTestCase {
     }
 
     func testHighRiskAuthorizationPolicyMatrix() {
-        let readWrite = highRiskSettings(mode: .readWrite, allowAutomatic: false)
-        let automatic = highRiskSettings(mode: .readWrite, allowAutomatic: true)
-        let askEveryTime = highRiskSettings(mode: .askEveryTime, allowAutomatic: true)
-        let highRiskTools: [ChatToolID] = [
-            .locationCurrent,
-            .clipboardGetText,
-            .clipboardSetText,
-            .systemOpenURL,
-            .javaScriptRun
+        let registry = ChatToolRegistry.builtIn
+        let ordinaryReads: Set<ChatToolID> = [
+            .calendarListCalendars, .calendarListEvents, .calendarShowEvents,
+            .remindersListLists, .remindersListReminders, .remindersShowReminders,
+            .deviceContext, .motionDevice, .systemGetTime
         ]
-        var cases = highRiskTools.map {
-            AuthorizationDecisionCase(
-                name: "Read-write still asks for \($0.rawValue)",
-                tool: $0,
-                settings: readWrite,
-                expected: .ask
-            )
-        }
-        cases += highRiskTools.map {
-            AuthorizationDecisionCase(
-                name: "Explicit automatic permission allows \($0.rawValue)",
-                tool: $0,
-                settings: automatic,
-                expected: .allow
-            )
-        }
-        cases.append(AuthorizationDecisionCase(
-            name: "Ask-every-time overrides automatic permission",
-            tool: .javaScriptRun,
-            settings: askEveryTime,
-            expected: .ask
-        ))
+        let sensitiveReads: Set<ChatToolID> = [.locationCurrent, .locationSearch, .locationRoute, .clipboardGetText]
+        let ordinaryWrites: Set<ChatToolID> = [.calendarCreateEvent, .remindersCreateReminder]
 
-        assertAuthorizationDecisions(cases)
+        for automatic in [false, true] {
+            for mode in ToolAuthorizationMode.allCases {
+                let settings = ToolUseSettings(
+                    isEnabled: true,
+                    enabledGroups: Set(registry.groups.map(\.id)),
+                    authorizationMode: mode,
+                    allowHighRiskToolAutoExecution: automatic
+                )
+                for definition in registry.definitions {
+                    let id = definition.id
+                    let allowed: Bool = switch mode {
+                    case .askEveryTime: false
+                    case .readOnly: ordinaryReads.contains(id) || (automatic && sensitiveReads.contains(id))
+                    case .readWrite: automatic || ordinaryReads.contains(id) || ordinaryWrites.contains(id)
+                    }
+                    XCTAssertEqual(
+                        ChatToolAuthorizationPolicy.decision(for: definition, settings: settings),
+                        allowed ? .allow : .ask,
+                        "\(definition.name), mode=\(mode), automatic=\(automatic)"
+                    )
+                }
+            }
+        }
     }
 
     func testReadAuthorizationPolicyMatrix() {
@@ -167,18 +165,6 @@ final class ToolUseSettingsCodecTests: XCTestCase {
             style: .openAIChatCompletions,
             chatURL: URL(string: "https://api.openai.com/v1/chat/completions")!,
             modelsURL: URL(string: "https://api.openai.com/v1/models")!
-        )
-    }
-
-    private func highRiskSettings(
-        mode: ToolAuthorizationMode,
-        allowAutomatic: Bool
-    ) -> ToolUseSettings {
-        ToolUseSettings(
-            isEnabled: true,
-            enabledGroups: ["location", "clipboard", "urlActions", "javaScriptRuntime"],
-            authorizationMode: mode,
-            allowHighRiskToolAutoExecution: allowAutomatic
         )
     }
 

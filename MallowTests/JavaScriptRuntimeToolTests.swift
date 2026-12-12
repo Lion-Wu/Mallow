@@ -7,6 +7,29 @@ import MapKit
 #endif
 
 final class JavaScriptRuntimeToolTests: XCTestCase {
+    func testLocalsCanShadowLockedGlobalsAndReturnFinalExpression() async throws {
+        let result = try await run("""
+        const top = 28;
+        let location = 19;
+        const sum = top + location + 13;
+        console.log(sum);
+        sum; // Keep the final expression
+        """)
+
+        XCTAssertEqual(result.payload["result"], .number(60))
+        XCTAssertEqual(result.payload["output"], .string("60"))
+    }
+
+    func testTableRendersScalarValuesWithoutSwiftTypeNames() async throws {
+        let arguments = try ChatToolArgumentReader(argumentsJSON: #"""
+        {"code":"[{score:9.5, count:14, enabled:true, note:null, name:'A'}]", "display":"table"}
+        """#)
+        let result = try await SandboxedJavaScriptRuntimeTool().run(arguments: arguments)
+        XCTAssertEqual(result.presentation?.items.first?.metadata, [
+            "score": "9.5", "count": "14", "enabled": "true", "note": "null", "name": "A"
+        ])
+    }
+
     func testKeepsJSONNumbersAndBooleansDistinct() async throws {
         let result = try await run("({ zero: input.zero, one: input.one, enabled: input.enabled });", input: [
             "zero": 0,

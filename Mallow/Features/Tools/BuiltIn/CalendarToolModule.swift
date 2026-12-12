@@ -5,6 +5,8 @@ extension ChatToolID {
     static let calendarCreateEvent = ChatToolID(rawValue: "calendar_create_event")
     static let calendarDeleteEvent = ChatToolID(rawValue: "calendar_delete_event")
     static let calendarShowEvents = ChatToolID(rawValue: "calendar_show_events")
+    static let calendarListCalendars = ChatToolID(rawValue: "calendar_list_calendars")
+    static let calendarUpdateEvent = ChatToolID(rawValue: "calendar_update_event")
 }
 
 enum CalendarToolModule {
@@ -12,6 +14,30 @@ enum CalendarToolModule {
 
     static func registrations(services: ChatToolServices) -> [ChatToolRegistration] {
         [
+            containerAction(rename: false, services: services),
+            containerAction(rename: true, services: services),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
+                    id: .calendarListCalendars, operationKind: .read, requiresHighRiskAutoExecution: false,
+                    description: "Discover all calendars, including empty ones, account, default, stable IDs and write access. Use before choosing a destination if uncertain.",
+                    parametersSchema: ChatToolFormatting.emptyObjectSchema
+                ),
+                group: group,
+                title: { String(localized: "TOOLS_CALENDAR", defaultValue: "Calendar") },
+                execute: { _ in try await services.calendarTool.containers() }
+            ),
+            ChatToolRegistration(
+                definition: ChatToolDefinition(
+                    id: .calendarUpdateEvent, operationKind: .write, requiresHighRiskAutoExecution: true,
+                    generalRuleRequirements: [.dateTime],
+                    description: "Move or edit an event in place. Omitted fields stay unchanged. A changed start alone preserves duration. To change a repeating rule use future_events=true with explicit user consent. Read the exact target first. Empty notes or location clears the field. Return the saved record.",
+                    parametersSchema: ChatToolFormatting.editSchema(from: calendarCreateEventDefinition.parametersSchema, event: true)
+                ),
+                group: group,
+                title: { String(localized: "TOOLS_EDIT_EVENT", defaultValue: "Edit Event") },
+                targetKey: "event_id",
+                execute: { try await services.calendarTool.updateEvent(arguments: $0) }
+            ),
             ChatToolRegistration(
                 definition: calendarListEventsDefinition,
                 group: group,
@@ -39,6 +65,7 @@ enum CalendarToolModule {
                 definition: calendarDeleteEventDefinition,
                 group: group,
                 title: { NSLocalizedString("TOOLS_CALENDAR_DELETING", value: "Deleting Calendar Event", comment: "Tool activity title") },
+                targetKey: "event_id",
                 execute: { try await services.calendarTool.deleteEvent(arguments: $0) }
             ),
             ChatToolRegistration(
@@ -49,6 +76,28 @@ enum CalendarToolModule {
                 execute: { try await services.calendarTool.showEvents(arguments: $0) }
             ),
         ]
+    }
+
+    private static func containerAction(rename: Bool, services: ChatToolServices) -> ChatToolRegistration {
+        var fields = ["name": ChatToolFormatting.stringDescription("New calendar name.")]
+        if rename { fields["calendar_id"] = ChatToolFormatting.stringDescription("Exact ID from this turn's catalog.") }
+        return ChatToolRegistration(
+            definition: ChatToolDefinition(
+                id: ChatToolID(rawValue: rename ? "calendar_rename_calendar" : "calendar_create_calendar"),
+                operationKind: .write, requiresHighRiskAutoExecution: true,
+                description: rename ? "Rename an existing calendar after checking its ID in the catalog." :
+                    "Create an empty calendar in the default account only when explicitly requested.",
+                parametersSchema: ChatToolFormatting.schemaObject(required: fields.keys.sorted(), properties: fields)
+            ),
+            group: group,
+            title: {
+                let verb = rename ? String(localized: "COMMON_ACTION_RENAME", defaultValue: "Rename") : String(localized: "COMMON_ACTION_ADD", defaultValue: "Add")
+                return verb + " · " + String(localized: group.title)
+            },
+            targetKey: rename ? "calendar_id" : nil,
+            summary: { $0.string("name") },
+            execute: { try await services.calendarTool.saveContainer($0, rename: rename) }
+        )
     }
 
     private static let querySummary: @Sendable (ChatToolArgumentReader) -> String? = { arguments in
@@ -62,8 +111,8 @@ enum CalendarToolModule {
         )
     }
 
-    private static func querySchema(limitDescription: String) -> JSONValue {
-        ChatToolFormatting.schemaObject(properties: [
+    private static func querySchema(limitDescription: String, availability: Bool = false) -> JSONValue {
+        var fields: [String: JSONValue] = [
             "start": ChatToolFormatting.temporalDescription(
                 ChatToolFormatting.startTimeDescription(defaultsToToday: true),
                 acceptsNamedWeekRanges: true
@@ -74,8 +123,12 @@ enum CalendarToolModule {
             ),
             "calendar_name": ChatToolFormatting.stringDescription(ChatToolFormatting.exactNameDescription("calendar")),
             "keywords": ChatToolFormatting.keywordsDescription("Optional case-insensitive substring keywords matched against title, location, notes, or calendar name. Multiple values are OR matched."),
+            "free_minutes": ChatToolFormatting.integerSchema("Only for availability checks. Return free intervals of at least this length instead of records. Use a precise window up to 31 days without keywords.", maximum: 44640),
+            "calendar_id": ChatToolFormatting.stringDescription("Exact calendar id instead of name."),
             "limit": ChatToolFormatting.integerSchema(limitDescription)
-        ])
+        ]
+        if !availability { fields.removeValue(forKey: "free_minutes") }
+        return ChatToolFormatting.schemaObject(properties: fields.merging(ChatToolFormatting.pagingFields) { field, _ in field })
     }
 
     private static var calendarListEventsDefinition: ChatToolDefinition {
@@ -85,7 +138,7 @@ enum CalendarToolModule {
             requiresHighRiskAutoExecution: false,
             generalRuleRequirements: [.dateTime],
             description: ChatToolFormatting.toolDescription(
-                purpose: "Read calendar events for a local time range.",
+                purpose: "Read calendar events or find free intervals. Each occurrence has its own event_id. Respect range_truncated and next_offset.",
                 useWhen: [
                     "Use for answering, summarizing, comparing, or filtering events.",
                     "Returns event records without rendering event cards in the chat UI."
@@ -93,7 +146,7 @@ enum CalendarToolModule {
                 returns: "Events with event_id, local/UTC times, timezone, calendar, location, notes, count, and truncation flags.",
                 afterUse: "Answer from the returned data."
             ),
-            parametersSchema: querySchema(limitDescription: "Maximum number of events to return. Defaults to 20, maximum 50.")
+            parametersSchema: querySchema(limitDescription: "Maximum number of events to return. Defaults to 20, maximum 50.", availability: true)
         )
     }
 
@@ -107,7 +160,7 @@ enum CalendarToolModule {
                 purpose: "Create a calendar event on the device.",
                 useWhen: ["Use only when the user asks to add, create, schedule, or save an event."],
                 returns: "Created event id, title, calendar, local/UTC times, timezone, and all-day status. The app also renders an event card.",
-                afterUse: "Briefly confirm creation."
+                afterUse: "Confirm only on success. Report applied times, repetition and alerts when relevant."
             ),
             parametersSchema: ChatToolFormatting.schemaObject(
                 required: ["title", "start", "end"],
@@ -119,7 +172,7 @@ enum CalendarToolModule {
                     "location": ChatToolFormatting.stringDescription("Optional event location."),
                     "notes": ChatToolFormatting.stringDescription("Optional event notes."),
                     "is_all_day": ChatToolFormatting.boolSchema("Whether this is an all-day event. Defaults to false.")
-                ]
+                ].merging(ChatToolFormatting.scheduleFields(event: true)) { field, _ in field }
             )
         )
     }
@@ -128,17 +181,17 @@ enum CalendarToolModule {
         ChatToolDefinition(
             id: .calendarDeleteEvent,
             operationKind: .write,
-            requiresHighRiskAutoExecution: false,
+            requiresHighRiskAutoExecution: true,
             description: ChatToolFormatting.toolDescription(
                 purpose: "Delete one calendar event from the device.",
                 useWhen: ["Use only when the user asks to delete or remove a calendar event."],
                 arguments: [
                     "event_id is required. Use the exact event_id returned by a calendar read or create result; never guess or reconstruct it.",
-                    "If no exact event_id is available, first read the matching events. If more than one candidate remains, ask the user which event to delete.",
+                    "Always first read the matching events. If more than one candidate remains, ask the user which event to delete.",
                     "Set delete_future_events to true only when the user explicitly asks to remove this occurrence and following occurrences of a recurring event. It defaults to false."
                 ],
                 returns: "Deleted event id, title, calendar, start/end times, and whether future recurring events were deleted.",
-                afterUse: "Briefly confirm deletion."
+                afterUse: "Only confirm the exact scope after success."
             ),
             parametersSchema: ChatToolFormatting.schemaObject(
                 required: ["event_id"],

@@ -30,10 +30,38 @@ struct SandboxedJavaScriptRuntimeTool: JavaScriptRuntimeToolServing {
         if let resultDisplay = result.resultDisplay {
             payload["result_display"] = .string(resultDisplay)
         }
+        let presentation = try Self.presentation(for: result, arguments: arguments)
         return ChatToolExecutionPayload(
             payload: payload,
-            summary: NSLocalizedString("TOOLS_JAVASCRIPT_EVALUATED", value: "JavaScript code was evaluated.", comment: "Tool summary")
+            summary: NSLocalizedString("TOOLS_JAVASCRIPT_EVALUATED", value: "JavaScript code was evaluated.", comment: "Tool summary"),
+            presentation: presentation
         )
+    }
+
+    private static func presentation(for result: JavaScriptExecutionResult, arguments: ChatToolArgumentReader) throws -> ChatToolPresentation? {
+        guard let display = arguments.string("display") else { return nil }
+        let invalid = ChatToolError.invalidArguments("Display requires 1–50 complete, uniform rows of scalar data matching the selected format.")
+        guard !result.truncated, case let .array(rows)? = result.value, (1...50).contains(rows.count),
+              case let .object(first) = rows.first, (1...8).contains(first.count) else { throw invalid }
+        var labels = Set<String>()
+        let items = try rows.enumerated().map { index, row -> ChatToolPresentationItem in
+            guard case let .object(fields) = row, fields.keys == first.keys else { throw invalid }
+            if display == "bar" {
+                guard case let .string(label)? = fields["label"], !label.isEmpty, labels.insert(label).inserted,
+                      case let .number(value)? = fields["value"], value.isFinite, fields.count == 2 else { throw invalid }
+                return ChatToolPresentationItem(id: String(index), title: label, subtitle: String(value), metadata: [:])
+            }
+            let cells = try fields.mapValues { value -> String in
+                switch value {
+                case let .string(text): return text
+                case .array, .object: throw invalid
+                default: return value.prettyPrintedJSONString
+                }
+            }
+            return ChatToolPresentationItem(id: String(index), title: String(index + 1), metadata: cells)
+        }
+        return ChatToolPresentation(title: arguments.string("title") ?? String(localized: "TOOLS_RESULT_DATA", defaultValue: "Result Data"),
+                                    items: items, kind: display == "bar" ? .barChart : .table)
     }
 }
 
@@ -253,7 +281,9 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
         timeoutSeconds: TimeInterval
     ) async throws -> JavaScriptExecutionResult {
         setupScript = try Self.setupScript(inputJSON: inputJSON)
-        userCode = code
+        // A lexical block lets local declarations shadow locked WebKit and helper
+        // globals without changing the script's final expression into a return.
+        userCode = "\"use strict\";{\(code)\n}"
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
