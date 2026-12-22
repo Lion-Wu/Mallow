@@ -16,6 +16,13 @@ extension GlobalAudioManager {
             guard let current = self.audioPlayer,
                   ObjectIdentifier(current) == finishedID else { return }
 
+            // Realtime audio is consumed in order, including preloaded chunks.
+            // Keep a non-nil slot so load tracking can distinguish it from pending audio.
+            let finishedIndex = self.currentPlayingIndex
+            if self.isRealtimeMode && self.audioChunks.indices.contains(finishedIndex) {
+                self.audioChunks[finishedIndex] = Data()
+                self.audioMotionTimelines[finishedIndex] = nil
+            }
             self.currentPlayingIndex += 1
 
             if self.parkPlaybackAtTerminalTTSFailureIfNeeded() {

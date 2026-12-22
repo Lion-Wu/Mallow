@@ -203,21 +203,26 @@ struct ChatGenerationRound: Codable, Equatable, Sendable, Identifiable {
     var providerCreatedAt: Date? { (number("created_at") ?? number("created")).map(Date.init(timeIntervalSince1970:)) }
     var providerCompletedAt: Date? { number("completed_at").map(Date.init(timeIntervalSince1970:)) }
 
+    private static let absorbedFieldKeys: [String] = [
+        "id", "response_id", "model", "provider", "created", "created_at", "completed_at",
+        "status", "finish_reason", "native_finish_reason", "stop_reason", "stop_sequence",
+        "usage", "stats", "timings", "service_tier", "system_fingerprint", "tool_usage",
+        "incomplete_details", "error"
+    ] + thinkingParameterKeys.sorted()
+
+    private static let topLevelUsageKeys = ["usage", "stats", "timings"]
+
     mutating func absorb(_ dictionary: [String: Any], eventType: String? = nil) {
         let type = (dictionary["type"] as? String) ?? eventType ?? ""
         let payload = (dictionary["response"] as? [String: Any])
             ?? (dictionary["result"] as? [String: Any])
             ?? (dictionary["message"] as? [String: Any]) ?? dictionary
-        let fields = ["id", "response_id", "model", "provider", "created", "created_at", "completed_at",
-                      "status", "finish_reason", "native_finish_reason", "stop_reason", "stop_sequence",
-                      "usage", "stats", "timings", "service_tier", "system_fingerprint", "tool_usage",
-                      "incomplete_details", "error"]
-        for key in fields + Self.thinkingParameterKeys.sorted() {
+        for key in Self.absorbedFieldKeys {
             if let value = payload[key] {
                 providerFields[key] = Self.merging(providerFields[key], JSONValue.normalized(value))
             }
         }
-        for key in ["usage", "stats", "timings"] where payload[key] == nil {
+        for key in Self.topLevelUsageKeys where payload[key] == nil {
             if let value = dictionary[key] {
                 providerFields[key] = Self.merging(providerFields[key], JSONValue.normalized(value))
             }

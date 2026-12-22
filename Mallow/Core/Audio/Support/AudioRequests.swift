@@ -280,11 +280,13 @@ extension GlobalAudioManager {
         audioChunks[index] = data
         audioMotionTimelines[index] = nil
         chunkDurations[index] = duration
-        scheduleAudioMotionTimeline(
-            for: data,
-            at: index,
-            generationID: context.generationID
-        )
+        if isRealtimeMode {
+            scheduleAudioMotionTimeline(
+                for: data,
+                at: index,
+                generationID: context.generationID
+            )
+        }
         recalcTotalDuration()
         refreshPlaybackLoadState()
 

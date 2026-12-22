@@ -17,11 +17,28 @@ enum ChatRequestContextBuilder {
         includeImagesInUserContent: Bool
     ) throws -> String {
         guard let data = request.httpBody,
-              var body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let url = request.url,
+              let body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ChatNetworkError.invalidRequestHistory
+        }
+        return try fingerprint(
+            requestBody: body,
+            request: request,
+            endpoint: endpoint,
+            includeImagesInUserContent: includeImagesInUserContent
+        )
+    }
+
+    static func fingerprint(
+        requestBody: [String: Any],
+        request: URLRequest,
+        endpoint: ChatAPIEndpointCandidate,
+        includeImagesInUserContent: Bool
+    ) throws -> String {
+        guard let url = request.url,
               let method = request.httpMethod else {
             throw ChatNetworkError.invalidRequestHistory
         }
+        var body = requestBody
         for key in ["input", "messages", "previous_response_id"] {
             body.removeValue(forKey: key)
         }

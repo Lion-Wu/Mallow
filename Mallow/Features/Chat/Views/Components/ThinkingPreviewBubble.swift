@@ -148,8 +148,14 @@ private struct ThinkingInlinePreview: View {
     let onOpenDetail: () -> Void
 
     @State private var displayWindow = TailVisualTextWindow.empty
-    @State private var lastComputedForTextCount = -1
-    @State private var lastWidth: CGFloat = 0
+
+    private struct Measurement: Equatable {
+        let text: String
+        let width: CGFloat
+        let lines: Int
+        let font: PlatformFontSpec
+        let needsToolOffsets: Bool
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -180,10 +186,14 @@ private struct ThinkingInlinePreview: View {
         .background {
             GeometryReader { geometry in
                 let width = max(1, floor(geometry.size.width))
-                Color.clear
-                    .onAppear { recomputeIfNeeded(width: width) }
-                    .onChange(of: text) { _, _ in recomputeIfNeeded(width: width) }
-                    .onChange(of: geometry.size) { _, _ in recomputeIfNeeded(width: width) }
+                let measurement = Measurement(text: text, width: width, lines: lines, font: font,
+                                              needsToolOffsets: !toolActivityPlacements.isEmpty)
+                Color.clear.onChange(of: measurement, initial: true) {
+                    displayWindow = computeTailVisualTextWindow(
+                        text: text, width: width, lines: lines, font: font,
+                        computeSourceStartOffset: measurement.needsToolOffsets
+                    )
+                }
             }
         }
     }
@@ -195,20 +205,6 @@ private struct ThinkingInlinePreview: View {
         )
     }
 
-    private func recomputeIfNeeded(width: CGFloat) {
-        let textCount = text.utf16.count
-        let needsUpdate = textCount != lastComputedForTextCount || abs(width - lastWidth) > 0.5
-        guard needsUpdate, width > 1 else { return }
-
-        displayWindow = computeTailVisualTextWindow(
-            text: text,
-            width: width,
-            lines: lines,
-            font: font
-        )
-        lastComputedForTextCount = textCount
-        lastWidth = width
-    }
 }
 
 private struct ThinkingDetailView: View {

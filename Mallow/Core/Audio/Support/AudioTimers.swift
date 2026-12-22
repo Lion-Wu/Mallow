@@ -119,19 +119,21 @@ extension GlobalAudioManager {
     private func handleAudioTick() {
         guard let p = audioPlayer, !isBuffering else { return }
 
-        if !p.isMeteringEnabled { p.isMeteringEnabled = true }
-        p.updateMeters()
-        let levels: VoiceAudioLevels
-        if audioMotionTimelines.indices.contains(currentPlayingIndex),
-           let timeline = audioMotionTimelines[currentPlayingIndex] {
-            levels = timeline.levels(at: p.currentTime)
-        } else {
-            let power = p.averagePower(forChannel: 0)
-            let linear = max(0, min(1, pow(10.0, power / 20.0)))
-            let rms = Float(min(1, max(0, (linear - 0.007) * 8.7)))
-            levels = VoiceAudioLevels(rms: rms, low: rms, mid: rms, high: rms)
+        if isRealtimeMode {
+            let levels: VoiceAudioLevels
+            if audioMotionTimelines.indices.contains(currentPlayingIndex),
+               let timeline = audioMotionTimelines[currentPlayingIndex] {
+                levels = timeline.levels(at: p.currentTime)
+            } else {
+                if !p.isMeteringEnabled { p.isMeteringEnabled = true }
+                p.updateMeters()
+                let power = p.averagePower(forChannel: 0)
+                let linear = max(0, min(1, pow(10.0, power / 20.0)))
+                let rms = Float(min(1, max(0, (linear - 0.007) * 8.7)))
+                levels = VoiceAudioLevels(rms: rms, low: rms, mid: rms, high: rms)
+            }
+            outputAudioLevels = levels
         }
-        outputAudioLevels = levels
 
         let segStart = startTime(forSegment: currentPlayingIndex)
         let newTime = segStart + p.currentTime
@@ -166,7 +168,7 @@ extension GlobalAudioManager {
             await MainActor.run {
                 guard let self else { return }
                 guard self.currentGenerationID == generationID else { return }
-                guard self.audioMotionTimelines.indices.contains(index) else {
+                guard index >= self.currentPlayingIndex, self.audioMotionTimelines.indices.contains(index) else {
                     return
                 }
                 self.audioMotionTimelines[index] = timeline

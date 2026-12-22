@@ -10,10 +10,6 @@ import Foundation
 struct SidebarSessionPreview: Equatable {
     let text: String
     let emphasizedRanges: [NSRange]
-
-    static func plain(_ text: String) -> SidebarSessionPreview {
-        SidebarSessionPreview(text: text, emphasizedRanges: [])
-    }
 }
 
 struct ChatSidebarBodySearchMatch {
@@ -28,9 +24,8 @@ struct ChatSidebarPresentationController {
         let title: String
         let lastMessageAt: Date?
         let lastMessageID: UUID?
-        let sidebarPreviewText: String
-        let subtitle: String
         var searchCorpus: String?
+        var searchPreview: (query: String, value: SidebarSessionPreview)?
     }
 
     private var cache: [UUID: CacheEntry] = [:]
@@ -61,12 +56,10 @@ struct ChatSidebarPresentationController {
         return matches
     }
 
-    mutating func subtitle(for session: ChatSession) -> String {
-        presentation(for: session).subtitle
-    }
-
-    mutating func preview(for session: ChatSession, matchingSearchQuery rawQuery: String) -> SidebarSessionPreview {
-        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    mutating func searchPreview(for session: ChatSession, matching query: String) -> SidebarSessionPreview? {
+        guard !query.isEmpty else { return nil }
+        let entry = presentation(for: session)
+        if let cached = entry.searchPreview, cached.query == query { return cached.value }
         let normalizedQuery = normalizedQuery(query)
         guard !normalizedQuery.isEmpty,
               let match = bodySearchMatch(
@@ -79,9 +72,10 @@ struct ChatSidebarPresentationController {
                   query: query,
                   foundRange: match.foundRange
               ) else {
-            return .plain(subtitle(for: session))
+            return nil
         }
 
+        cache[session.id]?.searchPreview = (query, preview)
         return preview
     }
 
@@ -112,27 +106,15 @@ struct ChatSidebarPresentationController {
     private mutating func presentation(for session: ChatSession) -> CacheEntry {
         if let cached = cache[session.id],
            cached.title == session.displayTitle,
-           cached.sidebarPreviewText == session.sidebarPreviewText,
            cached.lastMessageAt == session.lastMessageAt,
            cached.lastMessageID == session.lastMessageID {
             return cached
-        }
-
-        let subtitle: String
-        if session.lastMessageID == nil && session.lastMessageAt == nil {
-            subtitle = String(localized: "CHAT_FRESH_CONVERSATION", defaultValue: "No messages yet")
-        } else if session.sidebarPreviewText.isEmpty {
-            subtitle = String(localized: "CHAT_NO_RECENT_REPLIES", defaultValue: "No recent replies")
-        } else {
-            subtitle = session.sidebarPreviewText
         }
 
         let entry = CacheEntry(
             title: session.displayTitle,
             lastMessageAt: session.lastMessageAt,
             lastMessageID: session.lastMessageID,
-            sidebarPreviewText: session.sidebarPreviewText,
-            subtitle: subtitle,
             searchCorpus: nil
         )
         cache[session.id] = entry

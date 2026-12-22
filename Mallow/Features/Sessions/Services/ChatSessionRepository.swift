@@ -40,10 +40,9 @@ protocol ChatSessionRepository: ChatSessionPersisting {
     var didPersistSessions: ((Set<UUID>) -> Void)? { get set }
     func attach(context: ModelContext)
     func detach()
-    func fetchSessions() throws -> [ChatSession]
+    func fetchSessions(after loaded: [ChatSession], limit: Int?) throws -> [ChatSession]
     func flushForDataTransfer() throws
-    func hydrateTransientMessageState(in session: ChatSession)
-    func delete(_ session: ChatSession)
+    func delete(_ sessions: [ChatSession])
     func setImmediatePersistenceEnabled(_ enabled: Bool)
 }
 
@@ -83,34 +82,46 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
         onSaveError(nil)
     }
 
-    func fetchSessions() throws -> [ChatSession] {
-        guard let context else {
-            throw ChatSessionRepositoryReadError.contextUnavailable
-        }
-        let descriptor = FetchDescriptor<ChatSession>(
-            predicate: nil,
-            sortBy: [
-                SortDescriptor(\.updatedAt, order: .reverse),
-                SortDescriptor(\.createdAt, order: .reverse)
-            ]
+    func fetchSessions(after loaded: [ChatSession] = [], limit: Int? = nil) throws -> [ChatSession] {
+        guard let context else { throw ChatSessionRepositoryReadError.contextUnavailable }
+
+        // Match lastMessageAt ?? createdAt without sorting by metadata edits.
+        // Each ordered subset needs at most one page to determine the next page.
+        let creationOrder = [
+            SortDescriptor(\ChatSession.createdAt, order: .reverse),
+            SortDescriptor(\ChatSession.id, order: .reverse)
+        ]
+        let undatedCount = loaded.count { $0.lastMessageAt == nil }
+        var dated = FetchDescriptor<ChatSession>(
+            predicate: #Predicate { $0.lastMessageAt != nil },
+            sortBy: [SortDescriptor(\.lastMessageAt, order: .reverse)] + creationOrder
         )
-        let sessions = try context.fetch(descriptor)
-        for session in sessions {
-            session.prepareForMetadataOnlyPersistence()
+        dated.fetchOffset = loaded.count - undatedCount
+        dated.fetchLimit = limit
+        var undated = FetchDescriptor<ChatSession>(
+            predicate: #Predicate { $0.lastMessageAt == nil }, sortBy: creationOrder
+        )
+        undated.fetchOffset = undatedCount
+        undated.fetchLimit = limit
+        var sessions = try context.fetch(dated)
+        let others = try context.fetch(undated)
+        if !others.isEmpty {
+            sessions.append(contentsOf: others)
+            sessions.sort(by: ChatSession.moreRecent)
+            if let limit, sessions.count > limit { sessions.removeSubrange(limit...) }
         }
+        for session in sessions { session.prepareForMetadataOnlyPersistence() }
         return sessions
     }
 
-    func hydrateTransientMessageState(in session: ChatSession) {
-        session.hydrateTransientMessageState()
-    }
-
-    func delete(_ session: ChatSession) {
-        guard let context = context else { return }
-        pendingSessions.removeValue(forKey: session.id)
-        deletedImageDigests.formUnion(session.messages.flatMap { $0.imageAttachments.map(\.digest) })
-        context.delete(session)
-        saveContext(label: "delete session")
+    func delete(_ sessions: [ChatSession]) {
+        guard let context = context, !sessions.isEmpty else { return }
+        for session in sessions {
+            pendingSessions.removeValue(forKey: session.id)
+            deletedImageDigests.formUnion(session.messages.flatMap { $0.imageAttachments.map(\.digest) })
+            context.delete(session)
+        }
+        saveContext(label: sessions.count == 1 ? "delete session" : "delete sessions")
     }
 
     func setImmediatePersistenceEnabled(_ enabled: Bool) {
@@ -197,29 +208,38 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
             onSaveError(nil)
         }
         do {
-            for sessionID in savedSessionIDs {
-                try pendingSessions[sessionID]?.synchronizeTransientMessageStateForPersistence()
+            let didSave = try ChatImageStore.withWriteTransaction(for: context) {
+                for sessionID in savedSessionIDs {
+                    try pendingSessions[sessionID]?.synchronizeTransientMessageStateForPersistence()
+                }
+                guard context.hasChanges else {
+                    finishPendingSessions(recordingSaveTime: false)
+                    return false
+                }
+                try ChatImageStore.persistPending(in: context)
+                try context.save()
+                return true
             }
-            guard context.hasChanges else {
-                finishPendingSessions(recordingSaveTime: false)
-                return false
-            }
-
-            try ChatImageStore.persistPending(in: context)
-            try context.save()
+            guard didSave else { return false }
             finishPendingSessions(recordingSaveTime: true)
             if (notifyObserver || savedSessionIDs.count > 1), !savedSessionIDs.isEmpty {
                 didPersistSessions?(savedSessionIDs)
             }
-            if let configuration = context.container.configurations.first, !configuration.isStoredInMemoryOnly {
-                do {
-                    try ChatImageStore.removeUnreferenced(deletedImageDigests, at: configuration.url)
-                    deletedImageDigests.removeAll()
-                } catch {
-                    // The database has committed. Surface cleanup failure without
-                    // marking successfully saved messages as unpersisted.
-                    onSaveError(error)
-                    print("Image cleanup failed: \(error)")
+            if let configuration = context.container.configurations.first,
+               !configuration.isStoredInMemoryOnly,
+               !deletedImageDigests.isEmpty {
+                let digestsToSweep = deletedImageDigests
+                deletedImageDigests.removeAll()
+                let storeURL = configuration.url
+                // Run the secondary SQLite image-reference scan off the main actor
+                // so deleting image-heavy chats does not stall the UI thread.
+                Task.detached(priority: .utility) { [weak self] in
+                    do {
+                        try ChatImageStore.removeUnreferenced(digestsToSweep, at: storeURL)
+                    } catch {
+                        await MainActor.run { [weak self] in self?.onSaveError(error) }
+                        print("Image cleanup failed: \(error)")
+                    }
                 }
             }
             return true
@@ -234,8 +254,10 @@ final class SwiftDataChatSessionRepository: ChatSessionRepository {
 
     private func schedulePendingSave(for sessionID: UUID, after delay: TimeInterval) {
         guard delay.isFinite else { return }
+        // Keep an already-armed save timer instead of cancelling and spawning a new
+        // Swift Task on every streamed token.
+        guard pendingSaveTasks[sessionID] == nil else { return }
         let clampedDelay = max(0.05, delay)
-        cancelPendingSaveTask(for: sessionID)
         pendingSaveTasks[sessionID] = Task { [weak self] in
             let duration = UInt64(clampedDelay * 1_000_000_000)
             try? await Task.sleep(nanoseconds: duration)

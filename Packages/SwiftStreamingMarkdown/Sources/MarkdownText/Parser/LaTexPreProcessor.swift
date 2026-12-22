@@ -20,16 +20,35 @@ extension LaTexPreProcessor {
 
 final class LaTexPreProcessorImpl: LaTexPreProcessor {
 
-  private typealias BlockMathPattern = (
-    regex: Regex<(Substring, Substring, Substring)>,
-    indentation: Reference<Substring>,
-    latex: Reference<Substring>
-  )
+  // These RegexBuilder patterns contain no transform closures or Reference captures,
+  // so their compiled programs are immutable and safe to share across parsers.
+  private nonisolated(unsafe) static let dollarBlockMathRegex: Regex<(Substring, Substring, Substring)> = Regex {
+    Anchor.startOfLine
+    Capture { ZeroOrMore(.horizontalWhitespace) }
+    "$$"
+    Capture { OneOrMore(.any, .reluctant) }
+    ZeroOrMore(.horizontalWhitespace)
+    "$$"
+    ZeroOrMore(.horizontalWhitespace)
+    Anchor.endOfLine
+  }
 
-  private typealias InlineMathPattern = (
-    regex: Regex<(Substring, Substring)>,
-    latex: Reference<Substring>
-  )
+  private nonisolated(unsafe) static let slashBracketMathRegex: Regex<(Substring, Substring, Substring)> = Regex {
+    Anchor.startOfLine
+    Capture { ZeroOrMore(.horizontalWhitespace) }
+    "\\["
+    Capture { OneOrMore(.any, .reluctant) }
+    ZeroOrMore(.horizontalWhitespace)
+    "\\]"
+    ZeroOrMore(.horizontalWhitespace)
+    Anchor.endOfLine
+  }
+
+  private nonisolated(unsafe) static let inlineParenthesisMathRegex: Regex<(Substring, Substring)> = Regex {
+    "\\("
+    Capture { OneOrMore(.any, .reluctant) }
+    "\\)"
+  }
 
   static let customCodeType = "blockmath"
   static let inlineCodePrefix = "\\("
@@ -39,6 +58,9 @@ final class LaTexPreProcessorImpl: LaTexPreProcessor {
   init() {}
 
   func process(input: String, matchingRules: [MarkdownParseOption.LatexMatching]) -> String {
+    guard !matchingRules.isEmpty, input.contains("$") || input.contains("\\") else {
+      return input
+    }
     let rules = Set(matchingRules)
     let result = processBlockMath(input: input, rules: rules)
     return processInlineMath(input: result, rules: rules)
@@ -46,34 +68,32 @@ final class LaTexPreProcessorImpl: LaTexPreProcessor {
 
   /// This replace block math with a special code block node. By treating it as a code block it will avoid over escaping characters within latex.
   func processBlockMath(input: String, rules: Set<MarkdownParseOption.LatexMatching>) -> String {
+    let needsDollar = rules.contains(.blockDollar) && input.contains("$$")
+    let needsSlashBracket = rules.contains(.blockSlashBracket) && input.contains("\\[")
+    guard needsDollar || needsSlashBracket else { return input }
+
     var result = Self.transformingOutsideCode(in: input) { source in
       var transformed = source
-      if rules.contains(.blockDollar) {
-        let pattern = Self.dollarBlockMathPattern()
-        transformed.replace(pattern.regex, with: { match in
-          let indentation = match[pattern.indentation]
-          let latex = match[pattern.latex]
-          return Self.buildCodeBlock(indentation: indentation, latex: latex)
+      if needsDollar, transformed.contains("$$") {
+        transformed.replace(Self.dollarBlockMathRegex, with: { match in
+          Self.buildCodeBlock(indentation: match.1, latex: match.2)
         })
       }
 
-      if rules.contains(.blockSlashBracket) {
-        let pattern = Self.slashBracketMathPattern()
-        transformed.replace(pattern.regex, with: { match in
-          let indentation = match[pattern.indentation]
-          let latex = match[pattern.latex]
-          return Self.buildCodeBlock(indentation: indentation, latex: latex)
+      if needsSlashBracket, transformed.contains("\\[") {
+        transformed.replace(Self.slashBracketMathRegex, with: { match in
+          Self.buildCodeBlock(indentation: match.1, latex: match.2)
         })
       }
       return transformed
     }
 
-    if rules.contains(.blockDollar) || rules.contains(.blockSlashBracket) {
+    if (needsDollar && result.contains("$$")) || (needsSlashBracket && result.contains("\\[")) {
       result = Self.transformingOutsideCode(in: result) {
         Self.replacingEmbeddedBlockMath(
           in: $0,
-          recognizesDollar: rules.contains(.blockDollar),
-          recognizesSlashBracket: rules.contains(.blockSlashBracket)
+          recognizesDollar: needsDollar,
+          recognizesSlashBracket: needsSlashBracket
         )
       }
     }
@@ -82,16 +102,18 @@ final class LaTexPreProcessorImpl: LaTexPreProcessor {
 
   /// This wraps inline math as inline code to avoid over-unescaping issue
   func processInlineMath(input: String, rules: Set<MarkdownParseOption.LatexMatching>) -> String {
+    let needsSlashParen = rules.contains(.inlineSlashBracket) && input.contains("\\(")
+    let needsInlineDollar = rules.contains(.inlineDollar) && input.contains("$")
+    guard needsSlashParen || needsInlineDollar else { return input }
+
     return Self.transformingOutsideCode(in: input) { source in
       var result = source
-      if rules.contains(.inlineSlashBracket) {
-        let pattern = Self.inlineParenthesisMathPattern()
-        result = result.replacing(pattern.regex, with: { match in
-          let latex = String(match[pattern.latex])
-          return "`\\(\(latex)\\)`"
+      if needsSlashParen, result.contains("\\(") {
+        result = result.replacing(Self.inlineParenthesisMathRegex, with: { match in
+          "`\\(\(match.1)\\)`"
         })
       }
-      if rules.contains(.inlineDollar) {
+      if needsInlineDollar, result.contains("$") {
         result = Self.replacingInlineDollarMath(in: result)
       }
       return result
@@ -119,48 +141,6 @@ final class LaTexPreProcessorImpl: LaTexPreProcessor {
       in: .whitespacesAndNewlines
     )
     return "```\(customCodeType)\n\(processedLatex)\n```"
-  }
-
-  private static func dollarBlockMathPattern() -> BlockMathPattern {
-    let indentation = Reference(Substring.self)
-    let latex = Reference(Substring.self)
-    let regex = Regex {
-      Anchor.startOfLine
-      Capture(as: indentation) { ZeroOrMore(.horizontalWhitespace) }
-      "$$"
-      Capture(as: latex) { OneOrMore(.any, .reluctant) }
-      ZeroOrMore(.horizontalWhitespace)
-      "$$"
-      ZeroOrMore(.horizontalWhitespace)
-      Anchor.endOfLine
-    }
-    return (regex, indentation, latex)
-  }
-
-  private static func slashBracketMathPattern() -> BlockMathPattern {
-    let indentation = Reference(Substring.self)
-    let latex = Reference(Substring.self)
-    let regex = Regex {
-      Anchor.startOfLine
-      Capture(as: indentation) { ZeroOrMore(.horizontalWhitespace) }
-      "\\["
-      Capture(as: latex) { OneOrMore(.any, .reluctant) }
-      ZeroOrMore(.horizontalWhitespace)
-      "\\]"
-      ZeroOrMore(.horizontalWhitespace)
-      Anchor.endOfLine
-    }
-    return (regex, indentation, latex)
-  }
-
-  private static func inlineParenthesisMathPattern() -> InlineMathPattern {
-    let latex = Reference(Substring.self)
-    let regex = Regex {
-      "\\("
-      Capture(as: latex) { OneOrMore(.any, .reluctant) }
-      "\\)"
-    }
-    return (regex, latex)
   }
 
   /// Converts single-dollar math while leaving code spans, escaped dollars,

@@ -309,9 +309,12 @@ class ParagraphNSView: NSTextView {
   }
 
   private func setUpDisplayLink() {
+    let proxy = ParagraphDisplayLinkProxy { [weak self] in
+      self?.updateFadeAnimation()
+    }
     let link = displayLink(
-      target: self,
-      selector: #selector(updateFadeAnimation)
+      target: proxy,
+      selector: #selector(ParagraphDisplayLinkProxy.tick)
     )
     link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
     link.add(to: .main, forMode: .common)

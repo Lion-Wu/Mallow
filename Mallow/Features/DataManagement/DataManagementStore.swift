@@ -280,15 +280,16 @@ nonisolated enum DataManagementMutation: Sendable {
         case .deleteModelData(let preferences):
             for item in preferences { try deletePreference(item, in: context) }
         case .deleteChats(let ids):
-            let sessions = try context.fetch(FetchDescriptor<ChatSession>())
-            let selected = sessions.filter { ids.contains($0.id) }
+            let idList = Array(ids)
+            let selected = try context.fetch(FetchDescriptor<ChatSession>(predicate: #Predicate { idList.contains($0.id) }))
             guard selected.count == ids.count else { throw DataBackupError.dataChanged }
             for session in selected { context.delete(session) }
         case .deleteAllAttachments(let ids):
-            let messages = try context.fetch(FetchDescriptor<ChatMessage>())
+            let idList = Array(ids)
+            let messages = try context.fetch(FetchDescriptor<ChatMessage>(predicate: #Predicate { idList.contains($0.id) }))
             for id in ids { try message(id, in: messages).imageAttachments = [] }
         case .deleteAttachments(let id, let ids):
-            let messages = try context.fetch(FetchDescriptor<ChatMessage>())
+            let messages = try context.fetch(FetchDescriptor<ChatMessage>(predicate: #Predicate { $0.id == id }))
             let model = try message(id, in: messages)
             let attachments = model.imageAttachments
             guard Set(attachments.map(\.id)).isSuperset(of: ids) else { throw DataBackupError.dataChanged }

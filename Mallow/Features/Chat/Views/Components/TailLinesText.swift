@@ -67,33 +67,39 @@ func computeTailVisualTextWindow(
     text: String,
     width: CGFloat,
     lines: Int,
-    font: PlatformFontSpec
+    font: PlatformFontSpec,
+    computeSourceStartOffset: Bool = true
 ) -> TailVisualTextWindow {
     guard !text.isEmpty, width > 1, lines > 0 else { return .empty }
 
-    let ns = text as NSString
-    let total = ns.length
+    let utf16 = text.utf16
+    let total = utf16.count
     var windowLen = min(2048, total)
     let maxLen = min(32768, total)
+    let hasTrailingNewline = text.unicodeScalars.last.map(CharacterSet.newlines.contains) ?? false
+    let attrs: [CFString: Any] = [kCTFontAttributeName: font.ctFont]
 
     var lastResult = TailVisualTextWindow.empty
     while true {
-        let rawStart = max(0, total - windowLen)
-        let start = rawStart > 0
-            ? ns.rangeOfComposedCharacterSequence(at: rawStart).location
-            : 0
-        let range = NSRange(location: start, length: total - start)
-        let chunk = ns.substring(with: range) as NSString
+        let rawUTF16Start = utf16.index(utf16.endIndex, offsetBy: -windowLen, limitedBy: utf16.startIndex) ?? utf16.startIndex
+        // Align to a valid Character boundary so we never split a composed grapheme cluster.
+        var cursor = rawUTF16Start
+        while cursor > utf16.startIndex && cursor.samePosition(in: text) == nil {
+            cursor = utf16.index(before: cursor)
+        }
+        let chunkStart = cursor.samePosition(in: text) ?? text.startIndex
+        let chunkString = String(text[chunkStart...])
+        let chunk = chunkString as NSString
 
+        // Materialize the small window before layout to avoid costly bridged string access.
+        let measuredString = NSMutableString(string: chunk)
         // CoreText needs a following character to count a terminal empty line.
         // At other boundaries a sentinel can create a soft-wrapped line that
         // the displayed text does not contain, dropping a real preview row.
-        let measuredChunk = NSMutableString(string: chunk)
-        if let lastScalar = text.unicodeScalars.last, CharacterSet.newlines.contains(lastScalar) {
-            measuredChunk.append("\u{2060}")
+        if hasTrailingNewline {
+            measuredString.append("\u{2060}")
         }
-        let attrs: [CFString: Any] = [kCTFontAttributeName: font.ctFont]
-        guard let attrStr = CFAttributedStringCreate(nil, measuredChunk as CFString, attrs as CFDictionary) else {
+        guard let attrStr = CFAttributedStringCreate(nil, measuredString as CFString, attrs as CFDictionary) else {
             return lastResult
         }
         let framesetter = CTFramesetterCreateWithAttributedString(attrStr)
@@ -124,16 +130,19 @@ func computeTailVisualTextWindow(
             NSRange(location: 0, length: chunk.length)
         )
         let safeTailRange = chunk.rangeOfComposedCharacterSequences(for: tailRange)
-        let absoluteRange = NSRange(
-            location: start + safeTailRange.location,
-            length: safeTailRange.length
-        )
-        guard let stringRange = Range(absoluteRange, in: text) else {
+        guard let localRange = Range(safeTailRange, in: chunkString) else {
             return lastResult
         }
+        let startOffset: Int
+        if computeSourceStartOffset {
+            let globalStart = utf16.index(chunkStart, offsetBy: safeTailRange.location)
+            startOffset = text.distance(from: text.startIndex, to: globalStart)
+        } else {
+            startOffset = 0
+        }
         lastResult = TailVisualTextWindow(
-            text: String(text[stringRange]),
-            sourceStartOffset: text.distance(from: text.startIndex, to: stringRange.lowerBound)
+            text: String(chunkString[localRange]),
+            sourceStartOffset: startOffset
         )
 
         if count >= lines || windowLen >= maxLen || windowLen >= total {

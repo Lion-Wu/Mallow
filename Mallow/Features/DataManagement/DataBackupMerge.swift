@@ -168,11 +168,6 @@ nonisolated enum DataBackupMerge {
             }
             merged.sessions[index].lastMessageID = latest?.id
             merged.sessions[index].lastMessageAt = latest?.createdAt
-            // Keep the canonical projection until materializing the candidate;
-            // preview equality compares user-owned fields, not derived summaries.
-            if let original = originalSessions[merged.sessions[index].id] {
-                merged.sessions[index].sidebarPreviewText = original.sidebarPreviewText
-            }
             if incomingSessions[merged.sessions[index].id] != nil {
                 let value = merged.sessions[index]
                 let kind: DataImportChange.Kind = originalSessions[value.id].map { $0 == value ? .skipped : .updated } ?? .added

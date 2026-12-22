@@ -34,6 +34,13 @@ final class ChatSessionsViewModel: ObservableObject {
 
     // MARK: - Published State
     @Published private(set) var chatSessions: [ChatSession] = []
+    private static let sidebarPageSize = 30
+    private var sidebarLimit = sidebarPageSize
+    private var hasUnfetchedSessions = false
+
+    var sidebarSessions: [ChatSession] { Array(chatSessions.prefix(sidebarLimit)) }
+    var hasMoreSessions: Bool { hasUnfetchedSessions || chatSessions.count > sidebarLimit }
+
     @Published private(set) var draftSession: ChatSession = ChatSession()
     @Published private(set) var searchNavigationTarget: ChatSearchNavigationTarget? = nil
     @Published var selectedSessionID: UUID? = nil {
@@ -55,7 +62,9 @@ final class ChatSessionsViewModel: ObservableObject {
     let sidebarContentDidChange = PassthroughSubject<Void, Never>()
 
     // MARK: - Cached View Models
+    private static let maxCachedIdleViewModels = 16
     private var viewModelCache: [UUID: ChatViewModel] = [:]
+    private var viewModelAccessOrder: [UUID] = []
     private var activityCancellables: [UUID: AnyCancellable] = [:]
     private var sessionsWithActiveTextRequests: Set<UUID> = []
     private var textActivityPublishTask: Task<Void, Never>?
@@ -121,6 +130,10 @@ final class ChatSessionsViewModel: ObservableObject {
         isPersistentStoreAttached && !isRealtimeVoiceLocked
     }
 
+    func clearSidebarSearchCache() {
+        sidebarPresentation = ChatSidebarPresentationController()
+    }
+
     func normalizedSidebarSearchQuery(_ rawQuery: String) -> String {
         sidebarPresentation.normalizedQuery(rawQuery)
     }
@@ -132,8 +145,17 @@ final class ChatSessionsViewModel: ObservableObject {
         sidebarPresentation.sessions(candidateSessions, matchingNormalizedQuery: normalizedQuery)
     }
 
-    func sidebarPreview(for session: ChatSession, matchingSearchQuery rawQuery: String) -> SidebarSessionPreview {
-        sidebarPresentation.preview(for: session, matchingSearchQuery: rawQuery)
+    func sidebarSearchPreview(for session: ChatSession, matching query: String) -> SidebarSessionPreview? {
+        sidebarPresentation.searchPreview(for: session, matching: query)
+    }
+
+    func latestMessage(for session: ChatSession) -> ChatMessage? {
+        do {
+            return try session.latestMessage()
+        } catch {
+            onPersistentStoreReadFailure?(error)
+            return nil
+        }
     }
 
     func selectSession(_ session: ChatSession, matchingSidebarQuery rawQuery: String? = nil) {
@@ -161,15 +183,15 @@ final class ChatSessionsViewModel: ObservableObject {
     // MARK: - View Model Access
     func viewModel(for session: ChatSession) -> ChatViewModel {
         refreshChatConfigurationIfNeeded()
+        if viewModelAccessOrder.last != session.id {
+            viewModelAccessOrder.removeAll { $0 == session.id }
+            viewModelAccessOrder.append(session.id)
+        }
         if let cached = viewModelCache[session.id] {
-            if cached.chatSession !== session {
-                repository.hydrateTransientMessageState(in: session)
-            }
             cached.attach(session: session)
             bindActivity(for: cached, sessionID: session.id)
             return cached
         }
-        repository.hydrateTransientMessageState(in: session)
         let vm = ChatViewModel(
             chatSession: session,
             settingsManager: settingsManager,
@@ -181,7 +203,21 @@ final class ChatSessionsViewModel: ObservableObject {
         )
         viewModelCache[session.id] = vm
         bindActivity(for: vm, sessionID: session.id)
+        evictIdleViewModelsIfNeeded(preserving: session.id)
         return vm
+    }
+
+    private func evictIdleViewModelsIfNeeded(preserving protectedID: UUID) {
+        guard viewModelCache.count > Self.maxCachedIdleViewModels else { return }
+        for id in viewModelAccessOrder {
+            guard id != protectedID, id != selectedSessionID, id != draftSession.id,
+                  !sessionsWithActiveTextRequests.contains(id),
+                  let model = viewModelCache[id], !model.hasTransientUnsavedUserState else { continue }
+            viewModelCache.removeValue(forKey: id)
+            unbindActivity(for: id)
+            if viewModelCache.count <= Self.maxCachedIdleViewModels { break }
+        }
+        viewModelAccessOrder.removeAll { viewModelCache[$0] == nil }
     }
 
     // MARK: - Attach Context
@@ -213,10 +249,13 @@ final class ChatSessionsViewModel: ObservableObject {
         activityCancellables.values.forEach { $0.cancel() }
         activityCancellables.removeAll()
         viewModelCache.removeAll()
+        viewModelAccessOrder.removeAll()
         sessionsWithActiveTextRequests.removeAll()
         pendingOrderingUpdates.removeAll()
         deletedSessionIDs.removeAll()
         sidebarPresentation = ChatSidebarPresentationController()
+        sidebarLimit = Self.sidebarPageSize
+        hasUnfetchedSessions = false
         chatSessions = []
         draftSession = ChatSession()
         selectedSessionID = draftSession.id
@@ -245,14 +284,16 @@ final class ChatSessionsViewModel: ObservableObject {
     }
 
     func deleteSession(at offsets: IndexSet) {
-        for index in offsets {
-            let s = chatSessions[index]
+        let targets = offsets.map { chatSessions[$0] }
+        guard !targets.isEmpty else { return }
+        for s in targets {
             deletedSessionIDs.insert(s.id)
             pendingOrderingUpdates.removeValue(forKey: s.id)
+            viewModelAccessOrder.removeAll { $0 == s.id }
             viewModelCache.removeValue(forKey: s.id)?.invalidateForDeletion()
             unbindActivity(for: s.id)
-            repository.delete(s) // SwiftData cascades to remove related messages.
         }
+        repository.delete(targets) // Single SwiftData save + background image sweep.
         _ = loadChatSessions() // Keeps list in sync with persisted state.
     }
 
@@ -262,7 +303,8 @@ final class ChatSessionsViewModel: ObservableObject {
             deletedSessionIDs.insert(id)
             pendingOrderingUpdates.removeValue(forKey: id)
         }
-        guard loadChatSessions() else { return false }
+        // Deleting messages may move a previously loaded session past the page boundary.
+        guard loadChatSessions(includeAll: true) else { return false }
         for session in chatSessions {
             sidebarPresentation.invalidate(for: session.id)
             viewModelCache[session.id]?.didApplyStoredMessageChanges()
@@ -289,10 +331,11 @@ final class ChatSessionsViewModel: ObservableObject {
 
     // MARK: - Fetch
     @discardableResult
-    func loadChatSessions() -> Bool {
+    func loadChatSessions(includeAll: Bool = false) -> Bool {
         do {
-            let fetched = try repository.fetchSessions()
-            chatSessions = orderedSessions(fetched)
+            let limit = max(sidebarLimit, chatSessions.count)
+            let fetched = try fetchPage(after: [], limit: includeAll ? nil : limit)
+            chatSessions = fetched
             pruneStaleViewModels(keeping: fetched)
             refreshChatConfigurationIfNeeded()
             ensureValidSelection()
@@ -303,10 +346,52 @@ final class ChatSessionsViewModel: ObservableObject {
         }
     }
 
+    private func fetchPage(after loaded: [ChatSession], limit: Int?) throws -> [ChatSession] {
+        var sessions = try repository.fetchSessions(after: loaded, limit: limit.map { $0 + 1 })
+        hasUnfetchedSessions = false
+        if let limit, sessions.count > limit {
+            sessions.removeLast()
+            hasUnfetchedSessions = true
+        }
+        return sessions
+    }
+
+    func loadNextSidebarPage() {
+        guard hasMoreSessions else { return }
+        applyPendingOrderingUpdates()
+        do {
+            let newLimit = sidebarLimit + Self.sidebarPageSize
+            let remaining = newLimit - chatSessions.count
+            let next = hasUnfetchedSessions && remaining > 0
+                ? try fetchPage(after: chatSessions, limit: remaining) : []
+            sidebarLimit = newLimit
+            if next.isEmpty {
+                sidebarContentDidChange.send(())
+            } else {
+                chatSessions.append(contentsOf: next)
+            }
+        } catch {
+            onPersistentStoreReadFailure?(error)
+        }
+    }
+
+    /// Search all conversations while retaining the scroll depth of the normal list.
+    func loadHistoryForSearch() {
+        guard hasUnfetchedSessions else { return }
+        applyPendingOrderingUpdates()
+        do {
+            let history = try fetchPage(after: chatSessions, limit: nil)
+            chatSessions.append(contentsOf: history)
+        } catch {
+            onPersistentStoreReadFailure?(error)
+        }
+    }
+
     private func pruneStaleViewModels(keeping sessions: [ChatSession]) {
         let validIDs = Set(sessions.map(\.id)).union([draftSession.id])
         let staleKeys = viewModelCache.keys.filter { !validIDs.contains($0) }
         for key in staleKeys {
+            viewModelAccessOrder.removeAll { $0 == key }
             viewModelCache.removeValue(forKey: key)?.invalidateForDeletion()
             unbindActivity(for: key)
         }
@@ -315,20 +400,16 @@ final class ChatSessionsViewModel: ObservableObject {
     }
 
     private func updateInMemoryOrdering(with session: ChatSession) {
-        var updated = chatSessions
-        if let idx = updated.firstIndex(where: { $0.id == session.id }) {
-            updated[idx] = session
-        } else {
-            updated.append(session)
-        }
-
-        let reordered = orderedSessions(updated)
-        let needsPublication = chatSessions.count != reordered.count ||
-            zip(chatSessions, reordered).contains { $0.id != $1.id || $0 !== $1 }
-        if needsPublication {
-            chatSessions = reordered
-        } else {
+        let oldIndex = chatSessions.firstIndex { $0.id == session.id }
+        if oldIndex == nil, chatSessions.count >= sidebarLimit { sidebarLimit += 1 }
+        var reordered = chatSessions
+        if let oldIndex { reordered.remove(at: oldIndex) }
+        let position = reordered.firstIndex { ChatSession.moreRecent(session, $0) } ?? reordered.endIndex
+        if oldIndex == position, chatSessions[position] === session {
             sidebarContentDidChange.send(())
+        } else {
+            reordered.insert(session, at: position)
+            chatSessions = reordered
         }
         ensureValidSelection()
     }
@@ -337,22 +418,24 @@ final class ChatSessionsViewModel: ObservableObject {
         guard !deletedSessionIDs.contains(session.id) else { return }
         let promote = (pendingOrderingUpdates[session.id]?.shouldPromoteDraft ?? false) || shouldPromoteDraft
         pendingOrderingUpdates[session.id] = PendingOrderingUpdate(session: session, shouldPromoteDraft: promote)
-        orderingPublishTask?.cancel()
+        guard orderingPublishTask == nil else { return }
         orderingPublishTask = Task { @MainActor [weak self] in
-            // Publish outside the current update stack to avoid SwiftUI runtime warnings.
-            await Task.yield()
             guard let self, !Task.isCancelled else { return }
+            self.orderingPublishTask = nil
+            self.applyPendingOrderingUpdates()
+        }
+    }
 
-            let pending = Array(self.pendingOrderingUpdates.values)
-            self.pendingOrderingUpdates.removeAll()
-
-            guard !pending.isEmpty else { return }
-            for update in pending {
-                guard !self.deletedSessionIDs.contains(update.session.id) else { continue }
-                self.updateInMemoryOrdering(with: update.session)
-                if update.shouldPromoteDraft, update.session.id == self.draftSession.id {
-                    self.draftSession = ChatSession()
-                }
+    // A saved draft already occupies a database row. Include it in the loaded
+    // prefix before using that prefix to calculate the next fetch offset.
+    private func applyPendingOrderingUpdates() {
+        guard !pendingOrderingUpdates.isEmpty else { return }
+        let pending = pendingOrderingUpdates.values
+        pendingOrderingUpdates.removeAll()
+        for update in pending where !deletedSessionIDs.contains(update.session.id) {
+            updateInMemoryOrdering(with: update.session)
+            if update.shouldPromoteDraft, update.session.id == draftSession.id {
+                draftSession = ChatSession()
             }
         }
     }
@@ -360,21 +443,6 @@ final class ChatSessionsViewModel: ObservableObject {
     func updateRealtimeVoiceLock(_ active: Bool) {
         if isRealtimeVoiceLocked != active {
             isRealtimeVoiceLocked = active
-        }
-    }
-
-    private func orderedSessions(_ sessions: [ChatSession]) -> [ChatSession] {
-        let activityDates = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.lastActivityAt) })
-        return sessions.sorted { lhs, rhs in
-            let lhsActivity = activityDates[lhs.id] ?? lhs.updatedAt
-            let rhsActivity = activityDates[rhs.id] ?? rhs.updatedAt
-            if lhsActivity == rhsActivity {
-                if lhs.createdAt == rhs.createdAt {
-                    return lhs.id.uuidString > rhs.id.uuidString
-                }
-                return lhs.createdAt > rhs.createdAt
-            }
-            return lhsActivity > rhsActivity
         }
     }
 

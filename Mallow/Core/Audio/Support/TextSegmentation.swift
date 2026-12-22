@@ -8,12 +8,24 @@
 import Foundation
 import NaturalLanguage
 
-enum SpeechTextSegmentation {
+/// A single analysis of one text snapshot. All boundaries refer to this exact string.
+struct SpeechTextSegmentation {
     static let wordsPerSecond = 2.8
     static let cjkCharactersPerSecond = 4.5
     static let approximateCharactersPerWord = 5.5
 
     static let softPunctuation: Set<Character> = Set(",，、:：;；")
+
+    let text: String
+    let durationIndex: DurationIndex
+    let sentenceBoundaries: [String.Index]
+
+    init(text: String) {
+        self.text = text
+        let language = NLLanguageRecognizer.dominantLanguage(for: text)
+        durationIndex = DurationIndex(text: text, language: language)
+        sentenceBoundaries = Self.sentenceBoundaries(in: text, language: language)
+    }
 
     private struct DurationCounts {
         var cjkCharacters = 0
@@ -23,11 +35,14 @@ enum SpeechTextSegmentation {
 
     struct DurationIndex {
         private let prefixCounts: [String.Index: DurationCounts]
+        let wordBoundaries: [String.Index]
 
-        init(text: String) {
-            let tokenizer = SpeechTextSegmentation.tokenizer(unit: .word, for: text)
+        fileprivate init(text: String, language: NLLanguage?) {
+            let tokenizer = SpeechTextSegmentation.tokenizer(unit: .word, for: text, language: language)
+            var boundaries: [String.Index] = []
             var nonCJKWordEnds: [String.Index: Int] = [:]
             tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+                if range.upperBound < text.endIndex { boundaries.append(range.upperBound) }
                 let tokenContainsNonCJKAlphanumeric = text[range].contains { character in
                     !SpeechTextSegmentation.isCJKCharacter(character) &&
                         character.unicodeScalars.contains {
@@ -40,6 +55,7 @@ enum SpeechTextSegmentation {
                 return true
             }
 
+            wordBoundaries = boundaries
             var counts = DurationCounts()
             var countsByIndex: [String.Index: DurationCounts] = [text.startIndex: counts]
             var index = text.startIndex
@@ -112,24 +128,23 @@ enum SpeechTextSegmentation {
         }
     }
 
-    static func punctuationBoundaries(in text: String, includeTerminal: Bool = true) -> [String.Index] {
-        boundaries(in: text, includeSentences: includeTerminal) {
-            softPunctuation.contains($0) || $0.isNewline
+    func punctuationBoundaries(includeTerminal: Bool = true) -> [String.Index] {
+        boundaries(includeSentences: includeTerminal) {
+            Self.softPunctuation.contains($0) || $0.isNewline
         }
     }
 
-    static func terminalBoundaries(in text: String) -> [String.Index] {
-        boundaries(in: text, includeSentences: true) {
+    var terminalBoundaries: [String.Index] {
+        boundaries(includeSentences: true) {
             $0.isNewline || $0 == ";" || $0 == "；"
         }
     }
 
-    private static func boundaries(
-        in text: String,
+    private func boundaries(
         includeSentences: Bool,
         matching predicate: (Character) -> Bool
     ) -> [String.Index] {
-        var result = includeSentences ? sentenceBoundaries(in: text) : []
+        var result = includeSentences ? sentenceBoundaries : []
         var index = text.startIndex
         while index < text.endIndex {
             let next = text.index(after: index)
@@ -138,11 +153,11 @@ enum SpeechTextSegmentation {
             }
             index = next
         }
-        return sortedUniqueBoundaries(result)
+        return Self.sortedUniqueBoundaries(result)
     }
 
-    static func sentenceBoundaries(in text: String) -> [String.Index] {
-        let sentenceTokenizer = tokenizer(unit: .sentence, for: text)
+    private static func sentenceBoundaries(in text: String, language: NLLanguage?) -> [String.Index] {
+        let sentenceTokenizer = tokenizer(unit: .sentence, for: text, language: language)
         var boundaries: [String.Index] = []
         var pendingBoundary: String.Index?
 
@@ -201,23 +216,10 @@ enum SpeechTextSegmentation {
         return false
     }
 
-    static func wordBoundaries(in text: String, excludingEnd: Bool) -> [String.Index] {
-        let tokenizer = tokenizer(unit: .word, for: text)
-        var boundaries: [String.Index] = []
-
-        tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
-            if !excludingEnd || range.upperBound < text.endIndex {
-                boundaries.append(range.upperBound)
-            }
-            return true
-        }
-        return boundaries
-    }
-
-    private static func tokenizer(unit: NLTokenUnit, for text: String) -> NLTokenizer {
+    private static func tokenizer(unit: NLTokenUnit, for text: String, language: NLLanguage?) -> NLTokenizer {
         let tokenizer = NLTokenizer(unit: unit)
         tokenizer.string = text
-        if let language = NLLanguageRecognizer.dominantLanguage(for: text) {
+        if let language {
             tokenizer.setLanguage(language)
         }
         return tokenizer
@@ -257,16 +259,9 @@ actor TextSegmentationWorker {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
 
-        let durationIndex = SpeechTextSegmentation.DurationIndex(text: text)
-        let sentenceBoundaries = SpeechTextSegmentation.sentenceBoundaries(in: text)
-        let punctuationBoundaries = SpeechTextSegmentation.punctuationBoundaries(
-            in: text,
-            includeTerminal: false
-        )
-        let wordBoundaries = SpeechTextSegmentation.wordBoundaries(
-            in: text,
-            excludingEnd: true
-        )
+        let analysis = SpeechTextSegmentation(text: text)
+        let durationIndex = analysis.durationIndex
+        let punctuationBoundaries = analysis.punctuationBoundaries(includeTerminal: false)
         var segments: [String] = []
         var segmentStart = text.startIndex
 
@@ -275,9 +270,9 @@ actor TextSegmentationWorker {
                 after: segmentStart,
                 in: text,
                 durationIndex: durationIndex,
-                sentenceBoundaries: sentenceBoundaries,
+                sentenceBoundaries: analysis.sentenceBoundaries,
                 punctuationBoundaries: punctuationBoundaries,
-                wordBoundaries: wordBoundaries
+                wordBoundaries: durationIndex.wordBoundaries
             ) else {
                 break
             }

@@ -8,30 +8,37 @@
 import Foundation
 
 extension ChatService {
-    func handleOpenAICompatibleStreamPayload(_ jsonData: Data, fallbackType: String?) -> Bool {
+    func handleOpenAICompatibleStreamPayload(
+        _ jsonData: Data,
+        parsedDictionary dictionary: [String: Any],
+        fallbackType: String?
+    ) -> Bool {
         if activeStreamRequest?.endpoint.style == .openAIResponses {
-            if let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any],
-               let sequenceNumber = streamPayloadExtractor.sseSequenceNumber(from: dictionary),
+            if let sequenceNumber = streamPayloadExtractor.sseSequenceNumber(from: dictionary),
                let lastProcessed = stream.openAIResponses.lastProcessedSSESequenceNumber,
                sequenceNumber <= lastProcessed {
                 return true
             }
-            collectOpenAIResponsesOutputItems(from: jsonData, fallbackType: fallbackType)
-            collectOpenAIToolCalls(from: jsonData, fallbackType: fallbackType)
+            collectOpenAIResponsesOutputItems(from: dictionary, fallbackType: fallbackType)
+            collectOpenAIToolCalls(from: dictionary, fallbackType: fallbackType)
             let reduction = openAIResponsesStreamItemReducer.reduce(
                 jsonData: jsonData,
                 fallbackType: fallbackType,
-                state: &stream.openAIResponses
+                state: &stream.openAIResponses,
+                parsedDictionary: dictionary
             )
             applyOpenAICompatibleStreamActions(reduction.actions)
             return reduction.handled
         }
 
-        collectOpenAIToolCalls(from: jsonData, fallbackType: fallbackType)
+        let decodedChunk = try? decoder.decode(ChatCompletionChunk.self, from: jsonData)
+        collectOpenAIToolCalls(from: dictionary, decodedChunk: decodedChunk, fallbackType: fallbackType)
         let reduction = openAICompatibleStreamReducer.reduce(
             jsonData: jsonData,
             fallbackType: fallbackType,
-            state: &stream.openAICompatible
+            state: &stream.openAICompatible,
+            parsedDictionary: dictionary,
+            decodedChunk: decodedChunk
         )
         applyOpenAICompatibleStreamActions(reduction.actions)
         return reduction.handled

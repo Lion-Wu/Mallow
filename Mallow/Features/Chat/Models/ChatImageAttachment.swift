@@ -117,6 +117,21 @@ nonisolated enum ChatImageStore {
         ReadLease(lease: ChatImageFileLease(URL(fileURLWithPath: directory(for: storeURL).path, isDirectory: true)))
     }
 
+    static func withWriteTransaction<T>(for context: ModelContext, _ body: () throws -> T) rethrows -> T {
+        guard let configuration = context.container.configurations.first,
+              !configuration.isStoredInMemoryOnly else {
+            return try body()
+        }
+        return try withWriteTransaction(at: configuration.url, body)
+    }
+
+    static func withWriteTransaction<T>(at storeURL: URL, _ body: () throws -> T) rethrows -> T {
+        let dir = URL(fileURLWithPath: directory(for: storeURL).path, isDirectory: true)
+        ChatImageFileLease.registry.beginWriteTransaction(in: dir)
+        defer { ChatImageFileLease.registry.endWriteTransaction(in: dir) }
+        return try body()
+    }
+
     static func persistPending(in context: ModelContext) throws {
         for case let message as ChatMessage in context.insertedModelsArray + context.changedModelsArray {
             try message.persistImages()
@@ -137,12 +152,26 @@ nonisolated enum ChatImageStore {
         guard manager.fileExists(atPath: sourceDirectory.path) else { return }
         let destinationDirectory = directory(for: destination)
         try manager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
-        for file in try manager.contentsOfDirectory(at: sourceDirectory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) {
-            let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        for file in try manager.contentsOfDirectory(at: sourceDirectory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) {
+            let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard properties.isRegularFile == true, properties.isSymbolicLink != true,
                   file.pathExtension == "image" else { throw CocoaError(.fileReadCorruptFile) }
             let target = destinationDirectory.appendingPathComponent(file.lastPathComponent)
             ChatImageFileLease.registry.preserve(target)
+            // Only skip rewriting an existing target when its bytes cryptographically
+            // match the content-addressed digest; otherwise overwrite to repair damaged files.
+            let expectedDigest = file.deletingPathExtension().lastPathComponent
+            if manager.fileExists(atPath: target.path),
+               let targetValues = try? target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+               targetValues.isRegularFile == true,
+               targetValues.isSymbolicLink != true,
+               let sourceSize = properties.fileSize,
+               targetValues.fileSize == sourceSize,
+               let existingBytes = try? Data(contentsOf: target, options: .mappedIfSafe),
+               existingBytes.count == sourceSize,
+               SHA256.hash(data: existingBytes).map({ String(format: "%02x", $0) }).joined() == expectedDigest {
+                continue
+            }
             try Data(contentsOf: file, options: .mappedIfSafe).write(to: target, options: .atomic)
         }
     }
@@ -151,6 +180,13 @@ nonisolated enum ChatImageStore {
     /// Other images (including pending work) are never swept as a side effect.
     static func removeUnreferenced(_ digests: Set<String>, at storeURL: URL) throws {
         guard !digests.isEmpty else { return }
+        let dir = URL(fileURLWithPath: directory(for: storeURL).path, isDirectory: true)
+        // Snapshot the write/preserve generation before reading SQLite. If any write
+        // transaction is active or starts/commits concurrently, deletion is skipped
+        // so a newly re-sent or imported attachment can never be removed from a stale read.
+        guard let snapshotGeneration = ChatImageFileLease.registry.beginSweep(in: dir) else {
+            return
+        }
         var candidates = digests
         let reader = try RecoveryStoreReader(url: storeURL, allowSidecarCreation: true)
         try reader.query("SELECT ZIMAGEATTACHMENTREFERENCESDATA FROM ZCHATMESSAGE WHERE ZIMAGEATTACHMENTREFERENCESDATA IS NOT NULL") { row in
@@ -160,7 +196,7 @@ nonisolated enum ChatImageStore {
         }
         for digest in candidates {
             let file = directory(for: storeURL).appendingPathComponent(digest + ".image")
-            try ChatImageFileLease.registry.removeWhenUnused(file)
+            try ChatImageFileLease.registry.removeWhenUnused(file, ifUnmodifiedSince: snapshotGeneration)
         }
     }
 }
@@ -177,28 +213,84 @@ fileprivate final class ChatImageFileLease: @unchecked Sendable {
         private let lock = NSLock()
         private var counts: [URL: Int] = [:]
         private var pendingRemoval = Set<URL>()
+        private var generation: UInt64 = 0
+        private var activeWriteTransactions: [URL: Int] = [:]
+        private var directoryGenerations: [URL: UInt64] = [:]
+
+        private func normalized(_ url: URL) -> URL {
+            if url.hasDirectoryPath {
+                return URL(fileURLWithPath: url.standardizedFileURL.path, isDirectory: true)
+            }
+            return url.standardizedFileURL
+        }
+
+        private func directoryKey(for fileURL: URL) -> URL {
+            URL(fileURLWithPath: fileURL.standardizedFileURL.deletingLastPathComponent().path, isDirectory: true)
+        }
+
+        func beginWriteTransaction(in directory: URL) {
+            let key = normalized(directory)
+            lock.lock(); defer { lock.unlock() }
+            activeWriteTransactions[key, default: 0] += 1
+            generation &+= 1
+            directoryGenerations[key] = generation
+        }
+
+        func endWriteTransaction(in directory: URL) {
+            let key = normalized(directory)
+            lock.lock(); defer { lock.unlock() }
+            let remaining = max(0, activeWriteTransactions[key, default: 1] - 1)
+            if remaining == 0 {
+                activeWriteTransactions.removeValue(forKey: key)
+            } else {
+                activeWriteTransactions[key] = remaining
+            }
+            generation &+= 1
+            directoryGenerations[key] = generation
+        }
+
+        func beginSweep(in directory: URL) -> UInt64? {
+            let key = normalized(directory)
+            lock.lock(); defer { lock.unlock() }
+            guard activeWriteTransactions[key, default: 0] == 0 else { return nil }
+            return generation
+        }
 
         func retain(_ url: URL) {
+            let key = normalized(url)
             lock.lock(); defer { lock.unlock() }
-            counts[url, default: 0] += 1
+            counts[key, default: 0] += 1
         }
+
         func preserve(_ url: URL) {
+            let key = normalized(url)
             lock.lock(); defer { lock.unlock() }
-            pendingRemoval.remove(url)
+            generation &+= 1
+            directoryGenerations[directoryKey(for: key)] = generation
+            pendingRemoval.remove(key)
         }
-        func removeWhenUnused(_ url: URL) throws {
+
+        func removeWhenUnused(_ url: URL, ifUnmodifiedSince snapshotGeneration: UInt64? = nil) throws {
+            let key = normalized(url)
+            let dirKey = directoryKey(for: key)
             lock.lock(); defer { lock.unlock() }
-            if isRetained(url) { pendingRemoval.insert(url); return }
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            if let snapshotGeneration {
+                if activeWriteTransactions[dirKey, default: 0] > 0 { return }
+                if let dirGen = directoryGenerations[dirKey], dirGen > snapshotGeneration { return }
+            }
+            if isRetained(key) { pendingRemoval.insert(key); return }
+            if FileManager.default.fileExists(atPath: key.path) { try FileManager.default.removeItem(at: key) }
         }
+
         func release(_ url: URL) {
+            let key = normalized(url)
             lock.lock()
-            let count = counts[url, default: 1] - 1
-            if count > 0 { counts[url] = count; lock.unlock(); return }
-            counts.removeValue(forKey: url)
-            let candidates: [URL] = url.hasDirectoryPath
-                ? pendingRemoval.filter { $0.deletingLastPathComponent() == url }
-                : (pendingRemoval.contains(url) ? [url] : [])
+            let count = counts[key, default: 1] - 1
+            if count > 0 { counts[key] = count; lock.unlock(); return }
+            counts.removeValue(forKey: key)
+            let candidates: [URL] = key.hasDirectoryPath
+                ? pendingRemoval.filter { directoryKey(for: $0) == key }
+                : (pendingRemoval.contains(key) ? [key] : [])
             lock.unlock()
             guard !candidates.isEmpty else { return }
             DispatchQueue.global(qos: .utility).async {
@@ -206,15 +298,18 @@ fileprivate final class ChatImageFileLease: @unchecked Sendable {
             }
         }
 
-        private func isRetained(_ url: URL) -> Bool {
-            counts[url, default: 0] > 0 || counts[url.deletingLastPathComponent(), default: 0] > 0
+        private func isRetained(_ key: URL) -> Bool {
+            counts[key, default: 0] > 0 || counts[directoryKey(for: key), default: 0] > 0
         }
 
-        private func removePendingFile(_ url: URL) {
+        private func removePendingFile(_ key: URL) {
+            let dirKey = directoryKey(for: key)
             lock.lock(); defer { lock.unlock() }
-            guard !isRetained(url), pendingRemoval.remove(url) != nil else { return }
+            guard activeWriteTransactions[dirKey, default: 0] == 0,
+                  !isRetained(key),
+                  pendingRemoval.remove(key) != nil else { return }
             do {
-                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                if FileManager.default.fileExists(atPath: key.path) { try FileManager.default.removeItem(at: key) }
             } catch { print("Could not remove unused image: \(error)") }
         }
     }

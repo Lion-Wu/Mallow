@@ -14,6 +14,7 @@ final class ChatService: NSObject, @unchecked Sendable {
         var isCancelled = false
         var isToolContinuationStarting = false
         var isNonSSEJSONResponse = false
+        var isConfirmedSSEStream = false
         var httpStatusCode: Int?
         var errorResponseData = Data()
         var successResponseData = Data()
@@ -284,7 +285,12 @@ final class ChatService: NSObject, @unchecked Sendable {
                     activeContext.requestGeneration = self.requestGeneration
                     self.activeToolLoopContext = activeContext
                     self.stream.isCancelled = false
-                    self.startStreaming(endpoint: endpoint, requestBodyData: prepared.body, toolRegistry: prepared.toolContext.toolRegistry)
+                    self.startStreaming(
+                        endpoint: endpoint,
+                        requestBodyData: prepared.body,
+                        toolRegistry: prepared.toolContext.toolRegistry,
+                        requestRoundMetadata: prepared.roundMetadata
+                    )
                 }
             } catch is CancellationError {
             } catch {
@@ -298,6 +304,7 @@ final class ChatService: NSObject, @unchecked Sendable {
 
     private struct PreparedImageRequest: Sendable {
         let body: Data
+        let roundMetadata: ChatRequestRoundMetadata
         let toolContext: ChatToolLoopContext
         let continuationItems: [JSONValue]
         let continuationSeed: ChatContinuationSeed
@@ -320,18 +327,22 @@ final class ChatService: NSObject, @unchecked Sendable {
             endpoint: endpoint
         )
         let payload = initialPayload.messages
-        let fullBody = try requestBodyBuilder.buildRequestBodyData(
-            model: model, messagePayload: payload, developerPrompt: developerPrompt,
-            endpoint: endpoint, apiAdvancedSettings: configuration.apiAdvancedSettings,
-            toolUseSettings: configuration.toolUseSettings,
-            toolDefinitions: toolRegistry.definitions,
-            previousResponseID: nil,
-            thinkingCapability: configuration.thinkingCapability,
-            thinkingOption: configuration.thinkingOption
-        )
+        func requestBody(previousResponseID: String?) -> [String: Any] {
+            requestBodyBuilder.buildRequestBodyDictionary(
+                model: model, messagePayload: payload, developerPrompt: developerPrompt,
+                endpoint: endpoint, apiAdvancedSettings: configuration.apiAdvancedSettings,
+                toolUseSettings: configuration.toolUseSettings,
+                toolDefinitions: toolRegistry.definitions,
+                previousResponseID: previousResponseID,
+                thinkingCapability: configuration.thinkingCapability,
+                thinkingOption: configuration.thinkingOption
+            )
+        }
+        let fullBodyDictionary = requestBody(previousResponseID: nil)
         let configurationFingerprint = try ChatRequestContextBuilder.fingerprint(
+            requestBody: fullBodyDictionary,
             request: requestFactory.makeStreamingRequest(
-                endpoint: endpoint, requestBodyData: fullBody, apiKey: configuration.apiKey
+                endpoint: endpoint, requestBodyData: Data(), apiKey: configuration.apiKey
             ),
             endpoint: endpoint,
             includeImagesInUserContent: includeImagesInUserContent
@@ -363,8 +374,10 @@ final class ChatService: NSObject, @unchecked Sendable {
         } else {
             continuationItems = []
         }
+        let retainsPayloadInMemory = configuration.toolUseSettings.isEnabled
+            || (previousResponseID != nil && endpoint.style == .lmStudioRESTV1)
         let toolContext = ChatToolLoopContext(
-            currentPayload: initialPayload,
+            currentPayload: retainsPayloadInMemory ? initialPayload : ChatToolLoopPayload(messages: []),
             developerPrompt: developerPrompt,
             includeImagesInUserContent: includeImagesInUserContent,
             model: model,
@@ -373,26 +386,12 @@ final class ChatService: NSObject, @unchecked Sendable {
             toolRegistry: toolRegistry
         )
 
-        let requestBodyData: Data
-        if previousResponseID == nil {
-            requestBodyData = fullBody
-        } else {
-            requestBodyData = try requestBodyBuilder.buildRequestBodyData(
-                model: model,
-                messagePayload: payload,
-                developerPrompt: developerPrompt,
-                endpoint: endpoint,
-                apiAdvancedSettings: configuration.apiAdvancedSettings,
-                toolUseSettings: configuration.toolUseSettings,
-                toolDefinitions: toolRegistry.definitions,
-                previousResponseID: previousResponseID,
-                thinkingCapability: configuration.thinkingCapability,
-                thinkingOption: configuration.thinkingOption
-            )
-        }
+        let finalBodyDictionary = previousResponseID.map { requestBody(previousResponseID: $0) } ?? fullBodyDictionary
+        let roundMetadata = ChatRequestRoundMetadata(requestBody: finalBodyDictionary, fallbackModel: model)
+        let requestBodyData = try JSONSerialization.data(withJSONObject: finalBodyDictionary, options: [.sortedKeys])
         try Task.checkCancellation()
         return PreparedImageRequest(
-            body: requestBodyData, toolContext: toolContext,
+            body: requestBodyData, roundMetadata: roundMetadata, toolContext: toolContext,
             continuationItems: continuationItems, continuationSeed: continuationSeed,
             previousResponseID: previousResponseID
         )

@@ -33,6 +33,7 @@ struct OpenAICompatibleStreamReduction: Equatable {
 struct OpenAICompatibleStreamEventReducer {
     private let textExtractor: ChatResponseTextExtractor
     private let payloadExtractor: ChatStreamPayloadExtractor
+    private let decoder = JSONDecoder()
 
     init(
         textExtractor: ChatResponseTextExtractor = ChatResponseTextExtractor(),
@@ -45,9 +46,12 @@ struct OpenAICompatibleStreamEventReducer {
     func reduce(
         jsonData: Data,
         fallbackType: String?,
-        state: inout OpenAICompatibleStreamEventState
+        state: inout OpenAICompatibleStreamEventState,
+        parsedDictionary: [String: Any]? = nil,
+        decodedChunk: ChatCompletionChunk? = nil
     ) -> OpenAICompatibleStreamReduction {
-        let dictionary = (try? JSONSerialization.jsonObject(with: jsonData, options: [])) as? [String: Any]
+        let dictionary = parsedDictionary
+            ?? ((try? JSONSerialization.jsonObject(with: jsonData, options: [])) as? [String: Any])
         if let dictionary,
            let streamError = payloadExtractor.sseStreamErrorMessage(from: dictionary) {
             let action: OpenAICompatibleStreamAction = if let statusCode = ChatStreamErrorRetryClassifier.statusCode(from: dictionary) {
@@ -59,7 +63,7 @@ struct OpenAICompatibleStreamEventReducer {
         }
 
         let hasUsageOrTimings = dictionary?["usage"] != nil || dictionary?["timings"] != nil
-        if let decoded = try? JSONDecoder().decode(ChatCompletionChunk.self, from: jsonData),
+        if let decoded = decodedChunk ?? (try? decoder.decode(ChatCompletionChunk.self, from: jsonData)),
            decoded.choices != nil || decoded.id != nil || hasUsageOrTimings {
             return reduce(decodedChunk: decoded, state: &state)
         }

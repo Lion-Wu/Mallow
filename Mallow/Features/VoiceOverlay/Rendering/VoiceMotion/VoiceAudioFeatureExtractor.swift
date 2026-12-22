@@ -69,6 +69,7 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
     private var writeIndex = 0
     private var availableSampleCount = 0
     private var sampleRate = 48_000.0
+    private var sampleGeneration: UInt64 = 0
 
     private var timeDomain = [Float](repeating: 0, count: fftSize)
     private var window = [Float](repeating: 0, count: fftSize)
@@ -78,6 +79,8 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
     private var outputImaginary = [Float](repeating: 0, count: frequencyBinCount)
     private var smoothedSpectrum = [Float](repeating: 0, count: frequencyBinCount)
     private var analysisSampleRate = 48_000.0
+    private var lastAnalyzedGeneration: UInt64 = 0
+    private var lastTargetLevels = VoiceAudioLevels.silent
     private var current = VoiceAudioLevels.silent
     private let fftSetup: vDSP_DFT_Setup?
 
@@ -123,6 +126,7 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
             writeIndex = (writeIndex + 1) % Self.fftSize
             availableSampleCount = min(Self.fftSize, availableSampleCount + 1)
         }
+        sampleGeneration &+= 1
         captureLock.unlock()
 
         return sqrt(allChannelEnergy / Float(frameCount * channelCount))
@@ -131,19 +135,22 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
     func reset() {
         analysisLock.lock()
         captureLock.lock()
-        ring = [Float](repeating: 0, count: Self.fftSize)
+        ring.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
         writeIndex = 0
         availableSampleCount = 0
         sampleRate = 48_000
+        sampleGeneration &+= 1
         captureLock.unlock()
 
-        timeDomain = [Float](repeating: 0, count: Self.fftSize)
-        inputReal = [Float](repeating: 0, count: Self.frequencyBinCount)
-        inputImaginary = [Float](repeating: 0, count: Self.frequencyBinCount)
-        outputReal = [Float](repeating: 0, count: Self.frequencyBinCount)
-        outputImaginary = [Float](repeating: 0, count: Self.frequencyBinCount)
-        smoothedSpectrum = [Float](repeating: 0, count: Self.frequencyBinCount)
+        timeDomain.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
+        inputReal.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
+        inputImaginary.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
+        outputReal.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
+        outputImaginary.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
+        smoothedSpectrum.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
         analysisSampleRate = 48_000
+        lastAnalyzedGeneration = 0
+        lastTargetLevels = .silent
         current = .silent
         analysisLock.unlock()
     }
@@ -154,25 +161,29 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
         analysisLock.lock()
         defer { analysisLock.unlock() }
 
-        copyLatestTimeDomainWindow()
+        let target: VoiceAudioLevels
+        if copyLatestTimeDomainWindowIfChanged() {
+            var sumSquares: Float = 0
+            vDSP_svesq(
+                timeDomain,
+                1,
+                &sumSquares,
+                vDSP_Length(Self.fftSize)
+            )
+            let rawRMS = sqrt(sumSquares / Float(Self.fftSize))
+            let rms = VoiceAudioDSP.normalize(rawRMS, floor: 0.007, gain: 8.7)
 
-        var sumSquares: Float = 0
-        vDSP_svesq(
-            timeDomain,
-            1,
-            &sumSquares,
-            vDSP_Length(Self.fftSize)
-        )
-        let rawRMS = sqrt(sumSquares / Float(Self.fftSize))
-        let rms = VoiceAudioDSP.normalize(rawRMS, floor: 0.007, gain: 8.7)
-
-        let bands = frequencyBands()
-        let target = VoiceAudioLevels(
-            rms: rms,
-            low: bands.low,
-            mid: bands.mid,
-            high: bands.high
-        )
+            let bands = frequencyBands()
+            target = VoiceAudioLevels(
+                rms: rms,
+                low: bands.low,
+                mid: bands.mid,
+                high: bands.high
+            )
+            lastTargetLevels = target
+        } else {
+            target = lastTargetLevels
+        }
         current = VoiceAudioDSP.smoothed(
             current: current,
             target: target,
@@ -183,8 +194,11 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
         return current
     }
 
-    private func copyLatestTimeDomainWindow() {
+    private func copyLatestTimeDomainWindowIfChanged() -> Bool {
         captureLock.lock()
+        defer { captureLock.unlock() }
+        guard sampleGeneration != lastAnalyzedGeneration else { return false }
+        lastAnalyzedGeneration = sampleGeneration
         let count = availableSampleCount
         let missing = Self.fftSize - count
         if missing > 0 {
@@ -199,7 +213,7 @@ final class VoiceMicrophoneAudioSource: VoiceMotionAudioSource, @unchecked Senda
             ]
         }
         analysisSampleRate = sampleRate
-        captureLock.unlock()
+        return true
     }
 
     private func frequencyBands() -> (

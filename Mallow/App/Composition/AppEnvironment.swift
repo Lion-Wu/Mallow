@@ -163,27 +163,32 @@ final class AppEnvironment: ObservableObject {
     }
 
     func stageRawDataExport() async throws -> RawDataExport.StagedSnapshot {
-        return try await stageDataSnapshot(sources: RawDataExport.applicationSources())
+        return try await stageDataSnapshot(sources: RawDataExport.applicationSources(), includeKeychain: true)
     }
 
-    func stageDataManagementRead() async throws -> RawDataExport.StagedSnapshot {
+    func stageDataManagementRead(includeKeychain: Bool = false) async throws -> RawDataExport.StagedSnapshot {
         let current = StartupPersistentStore.defaultURL
         let sources = Dictionary(uniqueKeysWithValues: ["", "-wal", "-shm", ".images"].map {
             ("default.store" + $0, URL(fileURLWithPath: current.path + $0))
         })
-        return try await stageDataSnapshot(sources: sources)
+        return try await stageDataSnapshot(sources: sources, includeKeychain: includeKeychain)
     }
 
-    private func stageDataSnapshot(sources: [String: URL]) async throws -> RawDataExport.StagedSnapshot {
+    private func stageDataSnapshot(sources: [String: URL], includeKeychain: Bool) async throws -> RawDataExport.StagedSnapshot {
         try flushForDataManagement()
         guard let containerID = boundModelContainer.map(ObjectIdentifier.init) else { throw ChatSessionRepositoryReadError.contextUnavailable }
         let lease = ChatImageStore.retainFiles(at: StartupPersistentStore.defaultURL)
         let imageDirectoryPath = ChatImageStore.directory(for: StartupPersistentStore.defaultURL).path
         let backgroundSources = sources.filter { $0.key == "Documents" || $0.value.path == imageDirectoryPath }
-        // Fix the database and keychain before yielding to another app-owned writer.
+        // Fix the database (and keychain only when needed) before yielding to another app-owned writer.
         // Images are immutable and the lease defers deletion until copying finishes.
-        let staged = try RawDataExport.stage(sources: sources.filter { backgroundSources[$0.key] == nil },
-            keychain: RawDataExport.keychainSnapshot(service: Bundle.main.bundleIdentifier ?? "Mallow"))
+        let keychainData = includeKeychain
+            ? try RawDataExport.keychainSnapshot(service: Bundle.main.bundleIdentifier ?? "Mallow")
+            : nil
+        let staged = try RawDataExport.stage(
+            sources: sources.filter { backgroundSources[$0.key] == nil },
+            keychain: keychainData
+        )
         let worker = Task.detached(priority: .userInitiated) {
             try withExtendedLifetime(lease) { try staged.append(sources: backgroundSources) }
         }
@@ -281,10 +286,12 @@ final class AppEnvironment: ObservableObject {
         context.autosaveEnabled = false
         defer { context.autosaveEnabled = autosaveEnabled }
         do {
-            try mutation.apply(in: context, storeURL: storeURL)
-            try Task.checkCancellation()
-            try ChatImageStore.persistPending(in: context)
-            try context.save()
+            try ChatImageStore.withWriteTransaction(for: context) {
+                try mutation.apply(in: context, storeURL: storeURL)
+                try Task.checkCancellation()
+                try ChatImageStore.persistPending(in: context)
+                try context.save()
+            }
         } catch {
             context.rollback()
             throw error

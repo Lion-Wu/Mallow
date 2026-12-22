@@ -20,7 +20,7 @@ final class ChatSession {
     var updatedAt: Date
     var lastMessageAt: Date?
     var lastMessageID: UUID?
-    /// Persisted sidebar-only projection; an empty string is a valid summary.
+    /// Kept empty for compatibility with the version 1 store.
     var sidebarPreviewText: String
     var activeRootMessageID: UUID?
 
@@ -57,6 +57,12 @@ extension ChatSession {
         lastMessageAt ?? createdAt
     }
 
+    static func moreRecent(_ lhs: ChatSession, _ rhs: ChatSession) -> Bool {
+        if lhs.lastActivityAt != rhs.lastActivityAt { return lhs.lastActivityAt > rhs.lastActivityAt }
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+        return lhs.id > rhs.id
+    }
+
     func registerMessageActivity(_ message: ChatMessage) {
         if let createdAt = message.createdAt {
             if let current = lastMessageAt, createdAt <= current { return }
@@ -65,7 +71,6 @@ extension ChatSession {
             return
         }
         lastMessageID = message.id
-        sidebarPreviewText = Self.sidebarPreviewText(for: message)
     }
 
     func synchronizeTransientMessageStateForPersistence() throws {
@@ -79,16 +84,6 @@ extension ChatSession {
         for message in messagesNeedingTransientPersistence.values {
             try message.synchronizeAssistantSegmentsForPersistence()
         }
-    }
-
-    func hydrateTransientMessageState() {
-        for message in messages {
-            message.hydrateAssistantSegmentsIfNeeded()
-            if message.assistantSegmentsNeedPersistence {
-                messagesNeedingTransientPersistence[message.id] = message
-            }
-        }
-        didInitializeTransientPersistenceTracking = true
     }
 
     func markTransientMessageStatePersisted() {
@@ -118,31 +113,20 @@ extension ChatSession {
         messagesNeedingTransientPersistence[message.id] = message
     }
 
-    func refreshSidebarPreviewIfLatest(_ message: ChatMessage) {
-        guard lastMessageID == message.id else { return }
-        let preview = Self.sidebarPreviewText(for: message)
-        if sidebarPreviewText != preview {
-            sidebarPreviewText = preview
-        }
-    }
-
     func rebuildSidebarSummary(from messages: [ChatMessage]) {
         let latest = messages.max(by: ChatMessageBranchResolver.stableMessageOrder)
         lastMessageID = latest?.id
         lastMessageAt = latest?.createdAt
-        sidebarPreviewText = Self.sidebarPreviewText(for: latest)
     }
 
-    static func sidebarPreviewText(for message: ChatMessage?) -> String {
-        guard let message else { return "" }
-        let bodyText = message.content
-            .extractThinkParts()
-            .body
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !bodyText.isEmpty else { return "" }
-
-        // Preserve the existing sidebar presentation contract exactly.
-        let snippet = bodyText.prefix(60)
-        return snippet.endIndex != bodyText.endIndex ? "\(snippet)…" : String(snippet)
+    /// Constrain the lookup to the owning relationship, even when importing copies.
+    func latestMessage() throws -> ChatMessage? {
+        guard let lastMessageID, let modelContext else { return nil }
+        let owner = persistentModelID
+        var descriptor = FetchDescriptor<ChatMessage>(predicate: #Predicate {
+            $0.session?.persistentModelID == owner && $0.id == lastMessageID
+        })
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
     }
 }

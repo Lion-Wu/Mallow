@@ -437,7 +437,7 @@ enum ChatProviderMessagePayloadEncoder {
 
     private static func parseDataURL(_ raw: String) -> (mimeType: String, base64Data: String)? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("data:"),
+        guard trimmed.prefix(5).caseInsensitiveCompare("data:") == .orderedSame,
               let separator = trimmed.firstIndex(of: ",") else {
             return nil
         }

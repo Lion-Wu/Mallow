@@ -160,8 +160,15 @@ private actor StreamingMarkdownParser {
       }
       blocks.append(block)
     }
-    previousBlocks = blocks
-    previousRenderables = renderables
+    if config.shouldAnimateText {
+      previousBlocks = blocks
+      previousRenderables = renderables
+    } else {
+      // Completed messages do not stream incremental chunks; drop the swift-markdown
+      // AST after rendering so long transcripts do not retain idle parse trees.
+      previousBlocks = []
+      previousRenderables = []
+    }
     return RenderableDocument(renderables: renderables)
   }
 }

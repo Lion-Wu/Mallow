@@ -232,8 +232,10 @@ nonisolated struct AppDataBackup: Equatable, Sendable {
         for record in voicePresets { context.insert(record.makeModel()) }
         for record in prompts { context.insert(record.makeModel()) }
         try Task.checkCancellation()
-        for message in messageModels.values { try message.persistDocument() }
-        try context.save()
+        try ChatImageStore.withWriteTransaction(for: context) {
+            for message in messageModels.values { try message.persistDocument() }
+            try context.save()
+        }
         complete = true
         return DataRecoveryPlan(id: id, storeURL: url, container: candidate, categories: [])
     }
@@ -241,14 +243,23 @@ nonisolated struct AppDataBackup: Equatable, Sendable {
 
 nonisolated struct DataBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.zip] }
-    let data: Data
+    private enum Storage {
+        case url(URL)
+        case data(Data)
+    }
+    private let storage: Storage
 
-    init(data: Data) { self.data = data }
+    init(url: URL) { self.storage = .url(url) }
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else { throw DataBackupError.unsupportedFormat }
-        self.data = data
+        self.storage = .data(data)
     }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+        switch storage {
+        case .url(let url):
+            return try FileWrapper(url: url, options: [])
+        case .data(let data):
+            return FileWrapper(regularFileWithContents: data)
+        }
     }
 }

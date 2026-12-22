@@ -9,7 +9,7 @@ import Foundation
 import Combine
 import AVFoundation
 
-struct AppleSpeechVoiceOption: Identifiable, Equatable {
+struct AppleSpeechVoiceOption: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let language: String
@@ -242,6 +242,7 @@ final class SettingsViewModel: ObservableObject {
 
     // MARK: - Dependency
     let settingsManager: SettingsManager
+    private var voiceEnumerationTask: Task<Void, Never>?
 
     // MARK: - Init
     init(settingsManager: SettingsManager = .shared) {
@@ -450,8 +451,20 @@ final class SettingsViewModel: ObservableObject {
 
     func refreshAvailableAppleSpeechVoices() {
         personalVoiceAuthorizationStatus = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
-        availableAppleSpeechVoices = AppleSpeechVoiceOption.installedVoices()
-        ensurePersonalVoiceSelection()
+        voiceEnumerationTask?.cancel()
+        let locale = Locale.current
+        voiceEnumerationTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let voices = await Task.detached(priority: .utility) {
+                AppleSpeechVoiceOption.installedVoices(locale: locale)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.voiceEnumerationTask = nil
+            if self.availableAppleSpeechVoices != voices {
+                self.availableAppleSpeechVoices = voices
+            }
+            self.ensurePersonalVoiceSelection()
+        }
     }
 
     var availableSystemVoices: [AppleSpeechVoiceOption] {
@@ -464,10 +477,7 @@ final class SettingsViewModel: ObservableObject {
 
     private func activatePersonalVoiceProvider() {
         refreshAvailableAppleSpeechVoices()
-        guard personalVoiceAuthorizationStatus == .notDetermined else {
-            ensurePersonalVoiceSelection()
-            return
-        }
+        guard personalVoiceAuthorizationStatus == .notDetermined else { return }
         requestPersonalVoiceAuthorization()
     }
 

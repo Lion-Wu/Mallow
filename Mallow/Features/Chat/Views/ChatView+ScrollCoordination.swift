@@ -177,8 +177,11 @@ extension ChatView {
     func updateScrollMetrics(_ metrics: ChatScrollViewportMetrics) {
         scrollStateStorage.latestViewportMetrics = metrics
         // Scroll geometry is owned by the scroll container. UIKit-backed SwiftUI
-        // scroll views do not reliably emit KVO notifications for their bounds.
+        // scroll views do not reliably emit KVO notifications for their bounds,
+        // while AppKit NSClipView already emits boundsDidChangeNotification directly.
+        #if !os(macOS)
         markdownViewportCoordinator.invalidateViewport()
+        #endif
         let viewportChanged = abs(metrics.viewportHeight - scrollState.viewportHeight) > 0.5
         let layoutChanged = abs(metrics.contentHeight - scrollState.contentHeight) > 0.5 || viewportChanged
         // Layout growth temporarily increases the distance to the bottom;

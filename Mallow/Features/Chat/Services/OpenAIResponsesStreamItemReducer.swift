@@ -30,10 +30,11 @@ struct OpenAIResponsesStreamItemReducer {
     func reduce(
         jsonData: Data,
         fallbackType: String?,
-        state: inout OpenAIResponsesStreamItemState
+        state: inout OpenAIResponsesStreamItemState,
+        parsedDictionary: [String: Any]? = nil
     ) -> OpenAICompatibleStreamReduction {
-        guard let object = try? JSONSerialization.jsonObject(with: jsonData, options: []),
-              let dictionary = object as? [String: Any] else {
+        guard let dictionary = parsedDictionary
+                ?? ((try? JSONSerialization.jsonObject(with: jsonData, options: [])) as? [String: Any]) else {
             return OpenAICompatibleStreamReduction(handled: false)
         }
 

@@ -90,7 +90,7 @@ nonisolated struct RawDataExport: BackgroundDiscardable {
     }
 
     static func stage(
-        sources: [String: URL], keychain: Data,
+        sources: [String: URL], keychain: Data?,
         temporaryDirectory: URL = FileManager.default.temporaryDirectory
     ) throws -> StagedSnapshot {
         let manager = FileManager.default
@@ -116,7 +116,15 @@ nonisolated struct RawDataExport: BackgroundDiscardable {
         ]
         try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
             .write(to: contents.appendingPathComponent("Manifest.json"))
-        try keychain.write(to: contents.appendingPathComponent("Keychain.plist"))
+        if let keychain {
+            let keychainURL = contents.appendingPathComponent("Keychain.plist")
+            #if os(iOS) || os(visionOS)
+            try keychain.write(to: keychainURL, options: [.atomic, .completeFileProtectionUnlessOpen])
+            #else
+            try keychain.write(to: keychainURL, options: [.atomic])
+            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keychainURL.path)
+            #endif
+        }
         keepArchive = true
         return StagedSnapshot(directory: directory)
     }

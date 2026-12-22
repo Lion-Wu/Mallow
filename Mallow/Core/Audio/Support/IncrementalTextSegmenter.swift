@@ -18,6 +18,7 @@ struct IncrementalTextSegmenter {
     }
 
     private var buffer = ""
+    private var pendingMarkerBuffer = ""
     private var inThink = false
     private var lastCharacter: Character?
     private var emittedSegmentCount = 0
@@ -35,6 +36,7 @@ struct IncrementalTextSegmenter {
 
     mutating func reset() {
         buffer = ""
+        pendingMarkerBuffer = ""
         inThink = false
         lastCharacter = nil
         emittedSegmentCount = 0
@@ -44,54 +46,66 @@ struct IncrementalTextSegmenter {
     mutating func append(_ delta: String) -> [String] {
         guard !delta.isEmpty else { return [] }
 
-        var index = delta.startIndex
-        while index < delta.endIndex {
-            if isStandaloneMarker(delta, at: index, marker: openMarker) {
-                inThink = true
-                lastCharacter = delta[delta.index(index, offsetBy: openMarker.count - 1)]
-                index = delta.index(index, offsetBy: openMarker.count)
-                continue
-            }
-            if isStandaloneMarker(delta, at: index, marker: closeMarker) {
-                inThink = false
-                lastCharacter = delta[delta.index(index, offsetBy: closeMarker.count - 1)]
-                index = delta.index(index, offsetBy: closeMarker.count)
-                continue
+        var appendedText = false
+        let combined = pendingMarkerBuffer.isEmpty ? delta : (pendingMarkerBuffer + delta)
+        pendingMarkerBuffer = ""
+
+        var index = combined.startIndex
+        while index < combined.endIndex {
+            let atLineStart = (index == combined.startIndex)
+                ? (lastCharacter == nil || lastCharacter?.isNewline == true)
+                : combined[combined.index(before: index)].isNewline
+
+            if atLineStart {
+                let remaining = combined[index...]
+                if isStandaloneMarker(combined, at: index, marker: openMarker) {
+                    inThink = true
+                    lastCharacter = combined[combined.index(index, offsetBy: openMarker.count - 1)]
+                    index = combined.index(index, offsetBy: openMarker.count)
+                    continue
+                }
+                if isStandaloneMarker(combined, at: index, marker: closeMarker) {
+                    inThink = false
+                    lastCharacter = combined[combined.index(index, offsetBy: closeMarker.count - 1)]
+                    index = combined.index(index, offsetBy: closeMarker.count)
+                    continue
+                }
+                // Hold a partial `<think>` / `</think>` prefix at chunk end until the
+                // next delta arrives so split tags cannot leak reasoning into TTS.
+                if openMarker.hasPrefix(remaining) || closeMarker.hasPrefix(remaining) {
+                    pendingMarkerBuffer = String(remaining)
+                    break
+                }
             }
 
-            let character = delta[index]
+            let character = combined[index]
             if !inThink {
                 buffer.append(character)
+                appendedText = true
             }
             lastCharacter = character
-            index = delta.index(after: index)
+            index = combined.index(after: index)
         }
 
+        // Even a single letter can confirm a sentence ending in the previous delta.
+        guard appendedText else { return [] }
         return drainReadySegments(allowBoundaryAtBufferEnd: false)
     }
 
     /// Flushes any remaining text when the assistant stream ends.
     mutating func finalize() -> [String] {
-        var produced = drainReadySegments(allowBoundaryAtBufferEnd: true)
-
-        while !buffer.isEmpty {
-            let durationIndex = SpeechTextSegmentation.DurationIndex(text: buffer)
-            guard durationIndex.estimatedSeconds(
-                from: buffer.startIndex,
-                to: buffer.endIndex
-            ) > currentProfile.maximumSeconds else {
-                break
+        if !pendingMarkerBuffer.isEmpty {
+            let pending = pendingMarkerBuffer
+            pendingMarkerBuffer = ""
+            if pending == openMarker {
+                inThink = true
+            } else if pending == closeMarker {
+                inThink = false
+            } else if !inThink {
+                buffer.append(contentsOf: pending)
             }
-            guard let boundary = preferredForcedBoundary(
-                in: buffer,
-                profile: currentProfile,
-                durationIndex: durationIndex
-            ) else {
-                break
-            }
-            guard let segment = emitPrefix(endingAt: boundary) else { break }
-            produced.append(segment)
         }
+        var produced = drainReadySegments(allowBoundaryAtBufferEnd: true)
 
         let tail = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
         buffer = ""
@@ -131,11 +145,11 @@ struct IncrementalTextSegmenter {
 
         while !buffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let profile = currentProfile
-            let durationIndex = SpeechTextSegmentation.DurationIndex(text: buffer)
+            let analysis = SpeechTextSegmentation(text: buffer)
+            let durationIndex = analysis.durationIndex
             let terminalBoundary = eligibleTerminalBoundary(
-                in: buffer,
+                in: analysis,
                 profile: profile,
-                durationIndex: durationIndex,
                 allowBoundaryAtBufferEnd: allowBoundaryAtBufferEnd
             )
 
@@ -157,11 +171,7 @@ struct IncrementalTextSegmenter {
             )
             guard bufferedDuration >= profile.maximumSeconds else { break }
 
-            if let forcedBoundary = preferredForcedBoundary(
-                in: buffer,
-                profile: profile,
-                durationIndex: durationIndex
-            ),
+            if let forcedBoundary = preferredForcedBoundary(in: analysis, profile: profile),
                let segment = emitPrefix(endingAt: forcedBoundary) {
                 produced.append(segment)
                 continue
@@ -180,16 +190,15 @@ struct IncrementalTextSegmenter {
     }
 
     private func eligibleTerminalBoundary(
-        in text: String,
+        in analysis: SpeechTextSegmentation,
         profile: SegmentProfile,
-        durationIndex: SpeechTextSegmentation.DurationIndex,
         allowBoundaryAtBufferEnd: Bool
     ) -> String.Index? {
-        let boundaries = SpeechTextSegmentation.terminalBoundaries(in: text)
+        let text = analysis.text
         let twoSentenceMinimum = max(1.0, min(4.0, profile.minimumSeconds * 0.5))
 
-        for (offset, boundary) in boundaries.enumerated() {
-            let duration = durationIndex.estimatedSeconds(
+        for (offset, boundary) in analysis.terminalBoundaries.enumerated() {
+            let duration = analysis.durationIndex.estimatedSeconds(
                 from: text.startIndex,
                 to: boundary
             )
@@ -207,13 +216,14 @@ struct IncrementalTextSegmenter {
     }
 
     private func preferredForcedBoundary(
-        in text: String,
-        profile: SegmentProfile,
-        durationIndex: SpeechTextSegmentation.DurationIndex
+        in analysis: SpeechTextSegmentation,
+        profile: SegmentProfile
     ) -> String.Index? {
+        let text = analysis.text
+        let durationIndex = analysis.durationIndex
         let minimumUsefulDuration = max(0.8, profile.minimumSeconds * 0.7)
         let punctuation = bestBoundary(
-            SpeechTextSegmentation.punctuationBoundaries(in: text),
+            analysis.punctuationBoundaries(),
             in: text,
             profile: profile,
             durationIndex: durationIndex,
@@ -222,7 +232,7 @@ struct IncrementalTextSegmenter {
         if let punctuation { return punctuation }
 
         return bestBoundary(
-            SpeechTextSegmentation.wordBoundaries(in: text, excludingEnd: true),
+            durationIndex.wordBoundaries,
             in: text,
             profile: profile,
             durationIndex: durationIndex,

@@ -159,10 +159,12 @@ struct SidebarView: View {
 
             let normalizedQuery = chatSessionsViewModel.normalizedSidebarSearchQuery(requestedKeyword)
             if normalizedQuery.isEmpty {
+                // A cancelled search can populate the cache before publishing its first result.
+                chatSessionsViewModel.clearSidebarSearchCache()
                 isSidebarSearchLoading = false
                 publishSidebarGroups(
                     SidebarSessionGrouping.groupedSessions(
-                        chatSessionsViewModel.chatSessions,
+                        chatSessionsViewModel.sidebarSessions,
                         calendar: calendar
                     )
                 )
@@ -171,6 +173,8 @@ struct SidebarView: View {
                 return
             }
 
+            chatSessionsViewModel.loadHistoryForSearch()
+            guard !Task.isCancelled else { return }
             let candidates = chatSessionsViewModel.chatSessions
             var matchedSessions: [ChatSession] = []
             isSidebarSearchLoading = !candidates.isEmpty
@@ -342,8 +346,22 @@ struct SidebarView: View {
     }
     #endif
 
-    private func sidebarPreview(for session: ChatSession) -> SidebarSessionPreview {
-        chatSessionsViewModel.sidebarPreview(for: session, matchingSearchQuery: visibleSearchKeyword)
+    private var nextPageAnchor: UUID? {
+        guard searchKeyword.isEmpty, visibleSearchKeyword.isEmpty,
+              chatSessionsViewModel.hasMoreSessions else { return nil }
+        return sidebarGroups.last?.sessions.last?.id
+    }
+
+    private func pageFooter(after anchor: UUID) -> some View {
+        sidebarLoadingRow(title: "COMMON_LOADING")
+            .task(id: anchor) {
+                guard !Task.isCancelled, anchor == chatSessionsViewModel.sidebarSessions.last?.id else { return }
+                chatSessionsViewModel.loadNextSidebarPage()
+            }
+    }
+
+    private func searchPreview(for session: ChatSession) -> SidebarSessionPreview? {
+        chatSessionsViewModel.sidebarSearchPreview(for: session, matching: visibleSearchKeyword)
     }
 
     private func sidebarPreviewText(for preview: SidebarSessionPreview) -> Text {
@@ -421,10 +439,16 @@ struct SidebarView: View {
                     key: .init(title: String(describing: group.id), calendarDay: Calendar.autoupdatingCurrent.startOfDay(for: Date())), content: AnyView(group.section.title.font(.caption).foregroundStyle(.secondary))))
                 for session in group.sessions {
                     rows.append(NativeSidebarRow(id: session.id, selectionID: session.id, isGroup: false,
-                        key: .init(title: session.displayTitle, preview: sidebarPreview(for: session), isRenaming: renamingSession?.id == session.id),
+                        key: .init(title: session.displayTitle, lastMessageID: session.lastMessageID, preview: searchPreview(for: session), isRenaming: renamingSession?.id == session.id),
                         content: AnyView(macSessionRow(session).contextMenu { sessionContextMenu(for: session) }),
                         measurementContent: AnyView(sessionRowContent(session)), canDelete: true))
                 }
+            }
+            if let anchor = nextPageAnchor {
+                rows.append(NativeSidebarRow(id: "next-page", selectionID: nil, isGroup: false,
+                    key: .init(title: "next-page", lastMessageID: anchor),
+                    content: AnyView(pageFooter(after: anchor)),
+                    measurementContent: AnyView(sidebarLoadingRow(title: "COMMON_LOADING"))))
             }
             if shouldShowSidebarSearchLoading {
                 rows.append(NativeSidebarRow(id: "status", selectionID: nil, isGroup: false,
@@ -487,6 +511,10 @@ struct SidebarView: View {
                 } header: {
                     group.section.title
                 }
+            }
+            if let anchor = nextPageAnchor {
+                pageFooter(after: anchor)
+                    .listRowBackground(clearStatusBackground ? Color.clear : nil)
             }
             if shouldShowSidebarSearchLoading {
                 Section {
@@ -606,10 +634,16 @@ struct SidebarView: View {
                 Text(session.displayTitle)
                     .font(sidebarRowTitleFont)
                     .lineLimit(1)
-                sidebarPreviewText(for: sidebarPreview(for: session))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Group {
+                    if let match = searchPreview(for: session) {
+                        sidebarPreviewText(for: match)
+                    } else {
+                        SidebarLatestMessage(session: session, viewModel: chatSessionsViewModel)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
             Spacer()
         }
@@ -660,12 +694,42 @@ struct SidebarView: View {
     .modelContainer(container)
     .environmentObject(chatSessions)
 }
+
+/// Only mounted rows retain their last message. Measuring the native table
+/// or grouping history never needs to read a conversation's message bodies.
+private struct SidebarLatestMessage: View {
+    let session: ChatSession
+    let viewModel: ChatSessionsViewModel
+    @State private var message: ChatMessage?
+
+    var body: some View {
+        subtitle
+            .task(id: session.lastMessageID) {
+                guard !Task.isCancelled else { return }
+                message = viewModel.latestMessage(for: session)
+            }
+            .onDisappear { message = nil }
+    }
+
+    private var subtitle: Text {
+        if session.lastMessageID == nil && session.lastMessageAt == nil {
+            return Text(LocalizedStringResource("CHAT_FRESH_CONVERSATION", defaultValue: "No messages yet"))
+        }
+        if let message, message.id == session.lastMessageID {
+            let text = message.sidebarPreviewText
+            if !text.isEmpty { return Text(verbatim: text) }
+        }
+        return Text(LocalizedStringResource("CHAT_NO_RECENT_REPLIES", defaultValue: "No recent replies"))
+    }
+}
+
 #if os(macOS)
 import AppKit
 
 private struct NativeSidebarRow {
     struct Key: Equatable {
         let title: String
+        var lastMessageID: UUID? = nil
         var preview: SidebarSessionPreview? = nil
         var isRenaming = false
         var calendarDay: Date? = nil

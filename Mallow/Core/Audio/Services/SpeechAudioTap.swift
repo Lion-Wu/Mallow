@@ -11,12 +11,16 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// Feeds audio buffers into the recognition request and reports amplitude.
+/// Feeds audio buffers into the recognition request and reports speech activity.
 final class SpeechAudioTap: @unchecked Sendable {
     private let requestLock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private let motionAudioSource: VoiceMicrophoneAudioSource
-    var amplitudeHandler: (@Sendable (Float) -> Void)?
+    private var speechActive = false
+    // Linear amplitude with hysteresis to avoid repeated resets in background noise.
+    private let speechThreshold: Float = 0.006
+    private let silenceThreshold: Float = 0.003
+    var speechActivityHandler: (@Sendable (Bool) -> Void)?
 
     init(
         request: SFSpeechAudioBufferRecognitionRequest,
@@ -39,9 +43,14 @@ final class SpeechAudioTap: @unchecked Sendable {
 
         requestLock.lock()
         request?.append(buffer)
+        // Preserve every active sample for the recognizer's duration and sample count.
+        // During silence only the transition needs to cross the actor boundary.
+        let isSpeaking = rms >= speechThreshold
+        let becameSilent = speechActive && rms < silenceThreshold
+        if isSpeaking || becameSilent { speechActive = isSpeaking }
         requestLock.unlock()
 
-        amplitudeHandler?(rms)
+        if isSpeaking || becameSilent { speechActivityHandler?(isSpeaking) }
     }
 }
 

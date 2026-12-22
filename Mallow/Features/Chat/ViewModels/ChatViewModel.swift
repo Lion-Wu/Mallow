@@ -107,12 +107,13 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var longWaitNotice: ChatStreamLongWaitNotice?
     @Published private(set) var isToolContinuationLoading: Bool = false
     @Published private(set) var toolActivities: [ChatToolActivity] = []
-    @Published private(set) var messageToolActivityPlacements: [UUID: [ChatToolActivityPlacement]] = [:]
-    @Published var chatSession: ChatSession
-
-    var messageToolActivities: [UUID: [ChatToolActivity]] {
-        messageToolActivityPlacements.mapValues { $0.map(\.activity) }
+    @Published private(set) var messageToolActivityPlacements: [UUID: [ChatToolActivityPlacement]] = [:] {
+        didSet {
+            messageToolActivities = messageToolActivityPlacements.mapValues { $0.map(\.activity) }
+        }
     }
+    private(set) var messageToolActivities: [UUID: [ChatToolActivity]] = [:]
+    @Published var chatSession: ChatSession
 
     @Published var editingBaseMessageID: UUID? = nil
     var isEditing: Bool { editingBaseMessageID != nil }
@@ -232,6 +233,15 @@ final class ChatViewModel: ObservableObject {
     }
 
     var hasPendingImageAttachments: Bool { !pendingImageAttachments.isEmpty }
+    var hasTransientUnsavedUserState: Bool {
+        hasActiveTextRequest
+            || isRetrying
+            || isToolContinuationLoading
+            || isEditingComposerDraft
+            || hasQueuedDrafts
+            || !userMessage.isEmpty
+            || hasPendingImageAttachments
+    }
     var isModelReady: Bool { settingsManager.isChatModelReady }
 
     @discardableResult
@@ -430,7 +440,6 @@ final class ChatViewModel: ObservableObject {
             captureStreamAttemptRetryCheckpoint()
         }
         let fingerprint = ContentFingerprint.make(message.renderFingerprintSource)
-        chatSession.refreshSidebarPreviewIfLatest(message)
         messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
     }
 
@@ -502,7 +511,6 @@ final class ChatViewModel: ObservableObject {
         if streamingAssistantMessageID == message.id {
             textRequestRuntime.streamingAssistantFingerprint = fingerprint
         }
-        chatSession.refreshSidebarPreviewIfLatest(message)
         messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
         persistSession(reason: .immediate)
     }
@@ -528,7 +536,6 @@ final class ChatViewModel: ObservableObject {
         for messageID in changedMessageIDs {
             guard let message = lookup[messageID] else { continue }
             let fingerprint = ContentFingerprint.make(message.renderFingerprintSource)
-            chatSession.refreshSidebarPreviewIfLatest(message)
             messageContentDidChange.send(.init(messageID: message.id, fingerprint: fingerprint))
         }
         return true
@@ -667,9 +674,6 @@ final class ChatViewModel: ObservableObject {
         textRequestRuntime.applyStreamMetadata(to: message)
         textRequestRuntime.activity.markAssistantDeltaStarted()
 
-        // Keep the persisted sidebar projection in the same transaction as the
-        // streamed message content. The UI event remains after persistence.
-        chatSession.refreshSidebarPreviewIfLatest(message)
         if didCreate {
             textRequestRuntime.telemetry.resetStreamingPersistenceState()
             persistSession(reason: .immediate)

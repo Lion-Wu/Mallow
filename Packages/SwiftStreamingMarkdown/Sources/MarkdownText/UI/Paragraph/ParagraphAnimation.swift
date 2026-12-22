@@ -16,6 +16,21 @@ struct FadeAnimationData {
   let range: NSRange
 }
 
+/// Breaks the strong retain cycle between `CADisplayLink` and paragraph views.
+@MainActor
+final class ParagraphDisplayLinkProxy: NSObject {
+  private let handler: @MainActor () -> Void
+
+  init(handler: @escaping @MainActor () -> Void) {
+    self.handler = handler
+    super.init()
+  }
+
+  @objc func tick() {
+    handler()
+  }
+}
+
 /// Cubic Bezier ease-out curve shared between iOS and macOS paragraph views.
 func paragraphEaseOut(_ t: CGFloat) -> CGFloat {
   let c2: CGFloat = 0.1

@@ -69,7 +69,7 @@ extension ChatService {
             return
         }
 
-        if stream.successResponseData.count < successBodyCaptureLimit {
+        if !stream.isConfirmedSSEStream && stream.successResponseData.count < successBodyCaptureLimit {
             stream.successResponseData.append(data.prefix(successBodyCaptureLimit - stream.successResponseData.count))
         }
 
@@ -83,6 +83,11 @@ extension ChatService {
                 message: NSLocalizedString("PROVIDER_STREAM_PAYLOAD_TOO_LARGE", value: "Stream payload exceeded safety limit", comment: "Shown when streamed SSE data exceeds the configured memory safety cap")
             ))
             return
+        }
+
+        if !frames.isEmpty, !stream.isConfirmedSSEStream {
+            stream.isConfirmedSSEStream = true
+            stream.successResponseData.removeAll(keepingCapacity: false)
         }
 
         for frame in frames {
@@ -112,7 +117,8 @@ extension ChatService {
             }
 
             guard let jsonData = frame.jsonData else { continue }
-            if let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] {
+            let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any]
+            if let dictionary {
                 let sequence = streamPayloadExtractor.sseSequenceNumber(from: dictionary)
                 let previous = stream.openAIResponses.lastProcessedSSESequenceNumber
                 if activeEndpoint.style == .openAIResponses, let sequence, let previous, sequence <= previous {
@@ -124,7 +130,11 @@ extension ChatService {
 
             switch activeEndpoint.style {
             case .openAIResponses, .openAIChatCompletions:
-                if handleOpenAICompatibleStreamPayload(jsonData, fallbackType: frame.eventType) {
+                if let dictionary, handleOpenAICompatibleStreamPayload(
+                    jsonData,
+                    parsedDictionary: dictionary,
+                    fallbackType: frame.eventType
+                ) {
                     stream.sseParser.clearPendingEventType()
                 }
 

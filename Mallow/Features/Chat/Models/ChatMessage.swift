@@ -161,11 +161,20 @@ extension ChatMessage {
             preconditionFailure("Missing message document")
         }
         set {
-            cachedDocument = newValue
+            // Streaming updates the in-memory document before the throttled store write.
+            withMutation(keyPath: \.sidebarPreviewText) { cachedDocument = newValue }
             assistantSegmentsNeedPersistence = true
             assistantSegmentsSynchronizedForPersistence = false
             session?.registerTransientMessagePersistence(self)
         }
+    }
+
+    var sidebarPreviewText: String {
+        access(keyPath: \.sidebarPreviewText)
+        // Preserve the body across line breaks. SwiftUI handles truncation at the actual row width.
+        let body = content.extractThinkParts().body
+        guard body.first?.isWhitespace == true || body.last?.isWhitespace == true else { return body }
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var content: String {
@@ -183,7 +192,12 @@ extension ChatMessage {
 
     var generationRounds: [ChatGenerationRound] {
         get { document.generationRounds }
-        set { var value = document; value.generationRounds = newValue; document = value }
+        set {
+            guard document.generationRounds != newValue else { return }
+            var value = document
+            value.generationRounds = newValue
+            document = value
+        }
     }
 
     var resolvedStreamStartedAt: Date? {
@@ -217,7 +231,7 @@ extension ChatMessage {
 
     func installDocument(_ data: Data) throws {
         let decoded = try JSONDecoder().decode(ChatMessageDocument.self, from: data)
-        cachedDocument = decoded
+        withMutation(keyPath: \.sidebarPreviewText) { cachedDocument = decoded }
         transientAssistantSegments = nil
         messageDocumentData = data
         assistantSegmentsNeedPersistence = false
@@ -279,7 +293,9 @@ extension ChatMessage {
             transientAssistantSegments = newValue
             var value = document
             value.segments = newValue
-            if value.text == newValue.filter({ $0.kind == .text }).map(\.text).joined() { value.text = "" }
+            if !value.text.isEmpty && value.text == newValue.filter({ $0.kind == .text }).map(\.text).joined() {
+                value.text = ""
+            }
             document = value
         }
     }
@@ -382,13 +398,6 @@ extension ChatMessage {
         assistantSegments = segments
     }
 
-    func hydrateAssistantSegmentsIfNeeded() {
-        guard transientAssistantSegments == nil else { return }
-        transientAssistantSegments = document.segments
-        assistantSegmentsNeedPersistence = false
-        assistantSegmentsSynchronizedForPersistence = false
-    }
-
     @discardableResult
     func synchronizeAssistantSegmentsForPersistence() throws -> Bool {
         guard assistantSegmentsNeedPersistence,
@@ -449,7 +458,12 @@ struct ChatMessageDocument: Codable, Equatable, Sendable {
     var generationRounds: [ChatGenerationRound] = []
 
     var content: String {
-        segments.isEmpty || !text.isEmpty ? text : segments.filter { $0.kind == .text }.map(\.text).joined()
+        if segments.isEmpty || !text.isEmpty { return text }
+        var body = ""
+        for segment in segments where segment.kind == .text {
+            if body.isEmpty { body = segment.text } else { body += segment.text }
+        }
+        return body
     }
 
     init(text: String = "", isError: Bool = false, segments: [ChatAssistantSegment] = [],

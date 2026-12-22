@@ -10,7 +10,6 @@ nonisolated struct ChatSessionBackup: Equatable, Sendable {
     var updatedAt: Date
     var lastMessageAt: Date?
     var lastMessageID: UUID?
-    var sidebarPreviewText: String
     var activeRootMessageID: UUID?
 
     var displayTitle: String { AppLocalization.chatTitle(title) }
@@ -22,7 +21,6 @@ nonisolated struct ChatSessionBackup: Equatable, Sendable {
         updatedAt = model.updatedAt
         lastMessageAt = model.lastMessageAt
         lastMessageID = model.lastMessageID
-        sidebarPreviewText = model.sidebarPreviewText
         activeRootMessageID = model.activeRootMessageID
     }
 
@@ -34,7 +32,6 @@ nonisolated struct ChatSessionBackup: Equatable, Sendable {
         model.updatedAt = updatedAt
         model.lastMessageAt = lastMessageAt
         model.lastMessageID = lastMessageID
-        model.sidebarPreviewText = sidebarPreviewText
         model.activeRootMessageID = activeRootMessageID
         return model
     }

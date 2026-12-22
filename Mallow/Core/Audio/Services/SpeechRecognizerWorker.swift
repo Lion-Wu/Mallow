@@ -148,11 +148,8 @@ actor SpeechRecognizerWorker {
     private var silenceLimit: TimeInterval = 1.2
     private var monitorTask: Task<Void, Never>?
 
-    // Energy threshold (linear amplitude, roughly -44 dB). Lower values make voice detection more sensitive.
-    private let vadLevelThreshold: Float = 0.006
     private let speechActivityStartMinimumDuration: TimeInterval = 0.25
     private let speechActivityStartMinimumSamples = 4
-    private let speechActivityResetLevelThreshold: Float = 0.003
     private var didEndAudioForSilence = false
 
     /// Grace period after non-empty text is recognized; silence will not end the session during this window.
@@ -374,9 +371,9 @@ actor SpeechRecognizerWorker {
             request: request,
             motionAudioSource: motionAudioSource
         )
-        tap.amplitudeHandler = { [weak self] level in
+        tap.speechActivityHandler = { [weak self] isSpeaking in
             guard let self else { return }
-            Task { await self.registerVoiceActivity(level) }
+            Task { await self.registerVoiceActivity(isSpeaking: isSpeaking) }
         }
         let recordingFormat = inputNode.outputFormat(forBus: 0)
         guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
@@ -548,13 +545,13 @@ actor SpeechRecognizerWorker {
         if firstTextAt == nil { firstTextAt = .now }
     }
 
-    private func registerVoiceActivity(_ level: Float) {
+    private func registerVoiceActivity(isSpeaking: Bool) {
         // Track only the timestamps to avoid ending the session early due to background noise.
         let now = Date()
-        if level >= vadLevelThreshold {
+        if isSpeaking {
             lastSpeechAt = now
             registerSustainedSpeechActivity(now: now)
-        } else if level < speechActivityResetLevelThreshold {
+        } else {
             resetSustainedSpeechActivity()
         }
     }

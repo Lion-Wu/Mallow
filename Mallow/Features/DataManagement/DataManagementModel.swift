@@ -250,7 +250,7 @@ final class DataManagementModel: ObservableObject {
         let thumbnails = includeThumbnails || attachmentThumbnails != nil
         let cleanup = includeCleanupReport || cleanupReport != nil
         needsStorageUpdate = false
-        let staged = try await environment.stageDataManagementRead()
+        let staged = try await environment.stageDataManagementRead(includeKeychain: cleanup)
         defer { staged.discardInBackground() }
         let snapshot = try await Self.background {
             try DataManagementStore.snapshot(at: staged.directory.appendingPathComponent(staged.contentsName),
@@ -262,7 +262,7 @@ final class DataManagementModel: ObservableObject {
     }
 
     private func readCurrentData(environment: AppEnvironment) async throws -> DataBackupReadResult {
-        let staged = try await environment.stageDataManagementRead()
+        let staged = try await environment.stageDataManagementRead(includeKeychain: true)
         defer { staged.discardInBackground() }
         return try await Self.background {
             let contents = staged.directory.appendingPathComponent(staged.contentsName)
@@ -327,12 +327,7 @@ nonisolated final class DataPreparedExport: Sendable {
         self.archive = archive
         self.source = source
         #if os(macOS)
-        do {
-            document = DataBackupDocument(data: try Data(contentsOf: archive.url))
-        } catch {
-            archive.discard()
-            throw error
-        }
+        document = DataBackupDocument(url: archive.url)
         #endif
     }
 

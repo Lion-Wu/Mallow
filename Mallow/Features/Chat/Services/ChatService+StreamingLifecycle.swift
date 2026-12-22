@@ -9,23 +9,28 @@ import Foundation
 
 extension ChatService {
     /// Builds the request and starts the URLSession stream on the serial state queue.
-    func startStreaming(endpoint: ChatAPIEndpointCandidate, requestBodyData: Data, toolRegistry: ChatToolRegistry) {
+    func startStreaming(
+        endpoint: ChatAPIEndpointCandidate,
+        requestBodyData: Data,
+        toolRegistry: ChatToolRegistry,
+        requestRoundMetadata: ChatRequestRoundMetadata? = nil
+    ) {
         let request = requestFactory.makeStreamingRequest(
             endpoint: endpoint,
             requestBodyData: requestBodyData,
             apiKey: configurationProvider.apiKey
         )
 
-        let body = (try? JSONSerialization.jsonObject(with: requestBodyData)) as? [String: Any]
+        let resolvedMetadata = requestRoundMetadata ?? ChatRequestRoundMetadata(
+            requestBody: (try? JSONSerialization.jsonObject(with: requestBodyData)) as? [String: Any],
+            fallbackModel: configurationProvider.modelIdentifier
+        )
         stream.pendingResponseMetadata.generationRound = ChatGenerationRound(
             id: UUID(), requestStyle: endpoint.style,
-            requestedModel: body?["model"] as? String ?? configurationProvider.modelIdentifier,
+            requestedModel: resolvedMetadata.requestedModel,
             requestURL: endpoint.chatURL.absoluteString,
-            startedAt: Date(), previousResponseID: body?["previous_response_id"] as? String,
-            requestedThinking: body.map { body in
-                body.filter { ChatGenerationRound.thinkingParameterKeys.contains($0.key) }
-                    .mapValues(JSONValue.normalized)
-            }
+            startedAt: Date(), previousResponseID: resolvedMetadata.previousResponseID,
+            requestedThinking: resolvedMetadata.requestedThinking
         )
         deliverResponseMetadata(stream.pendingResponseMetadata)
         let task = session.dataTask(with: request)
@@ -107,6 +112,8 @@ extension ChatService {
     }
 
     private func isValidStreamCallbackToken(_ token: ChatStreamCallbackToken) -> Bool {
+        // A single state-queue operation can emit a delta and then invalidate its
+        // attempt. Validate only after that operation has finished.
         stateQueue.sync {
             token.epoch == streamCallbackEpoch &&
                 !invalidatedStreamCallbackAttempts.contains(token.attempt)

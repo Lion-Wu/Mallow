@@ -86,7 +86,25 @@ nonisolated enum StartupPersistentStore {
             guard let data = message.messageDocumentData else { throw CocoaError(.fileReadCorruptFile) }
             _ = try JSONDecoder().decode(ChatMessageDocument.self, from: data)
         }
-        try ChatImageStore.removeUnreferencedFiles(at: url)
+        // Older builds copied message bodies into session rows. Retire those
+        // copies after document validation without changing activity timestamps.
+        let obsolete = FetchDescriptor<ChatSession>(predicate: #Predicate { $0.sidebarPreviewText != "" })
+        for session in try context.fetch(obsolete) {
+            session.sidebarPreviewText = ""
+        }
+        if context.hasChanges { try context.save() }
+        // Defer orphaned-image sweeping off the cold-launch critical path so
+        // opening the store does not block UI readiness on a second SQLite scan.
+        let imageDirectory = ChatImageStore.directory(for: url)
+        if FileManager.default.fileExists(atPath: imageDirectory.path) {
+            Task.detached(priority: .utility) {
+                do {
+                    try ChatImageStore.removeUnreferencedFiles(at: url)
+                } catch {
+                    print("Startup image cleanup failed: \(error)")
+                }
+            }
+        }
         return container
     }
 
@@ -105,9 +123,11 @@ nonisolated enum StartupPersistentStore {
         var metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(type: .sqlite, at: plan.storeURL)
         metadata[replacementKey] = plan.id.uuidString
         try NSPersistentStoreCoordinator.setMetadata(metadata, type: .sqlite, at: plan.storeURL)
-        try ChatImageStore.copy(from: plan.storeURL, to: defaultURL)
-        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: NSManagedObjectModel())
-        try coordinator.replacePersistentStore(at: defaultURL, withPersistentStoreFrom: plan.storeURL, type: .sqlite)
+        try ChatImageStore.withWriteTransaction(at: defaultURL) {
+            try ChatImageStore.copy(from: plan.storeURL, to: defaultURL)
+            let coordinator = NSPersistentStoreCoordinator(managedObjectModel: NSManagedObjectModel())
+            try coordinator.replacePersistentStore(at: defaultURL, withPersistentStoreFrom: plan.storeURL, type: .sqlite)
+        }
     }
 
     static func replacementID() throws -> UUID? {
@@ -371,8 +391,10 @@ nonisolated enum StartupDataRecovery {
         try recover("VoicePreset", title: String(localized: "DATA_VOICE_PRESETS", defaultValue: "Voice Presets"), make: recoverVoice)
         try recover("SystemPromptPreset", title: String(localized: "DATA_SYSTEM_PROMPT_PRESETS", defaultValue: "System Prompt Presets"), make: recoverPrompt)
         if persist {
-            for message in try context.fetch(FetchDescriptor<ChatMessage>()) { try message.persistDocument() }
-            try context.save()
+            try ChatImageStore.withWriteTransaction(for: context) {
+                for message in try context.fetch(FetchDescriptor<ChatMessage>()) { try message.persistDocument() }
+                try context.save()
+            }
         }
         return categories
     }

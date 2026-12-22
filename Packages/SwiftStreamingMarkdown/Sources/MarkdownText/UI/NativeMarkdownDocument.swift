@@ -378,6 +378,9 @@ final class MarkdownDocumentLayoutView: MarkdownViewportView {
         }
       } else if item.view?.superview === self {
         item.view?.removeFromSuperview()
+        // Recreate only finished text. Code blocks, tables and nested lists
+        // own horizontal scroll positions, and streaming text has a live animation.
+        if item.renderable.nativeParagraph && !config.shouldAnimateText { item.view = nil }
       }
       y += height + config.blockSpacing
     }

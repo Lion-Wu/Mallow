@@ -60,17 +60,19 @@ struct VoiceMessageView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
 
+                let versions = versionsForCurrentMessage()
                 messageFooter(
                     showActionControls: false,
                     isUserMessage: false,
-                    hasBranchControls: hasMessageBranchControls
+                    versions: versions
                 )
             }
             .padding(.vertical, 4)
             .padding(.horizontal, 8)
         } else {
             let userAttachments = message.imageAttachments
-            let hasBranchControls = hasMessageBranchControls
+            let versions = versionsForCurrentMessage()
+            let hasBranchControls = versions.count > 1 && versions.contains(where: { $0.id == message.id })
             let showFooterActions = !message.isUser &&
                 shouldShowAssistantActionControls
             let systemTextBubble = SystemTextBubble(
@@ -103,7 +105,7 @@ struct VoiceMessageView: View {
                         messageFooter(
                             showActionControls: false,
                             isUserMessage: true,
-                            hasBranchControls: hasBranchControls
+                            versions: versions
                         )
                     }
                 } else {
@@ -114,7 +116,7 @@ struct VoiceMessageView: View {
                         messageFooter(
                             showActionControls: showFooterActions,
                             isUserMessage: false,
-                            hasBranchControls: hasBranchControls
+                            versions: versions
                         )
                     }
                     .animation(
@@ -313,8 +315,9 @@ struct VoiceMessageView: View {
     private func messageFooter(
         showActionControls: Bool,
         isUserMessage: Bool,
-        hasBranchControls: Bool
+        versions: [ChatMessage]
     ) -> some View {
+        let hasBranchControls = versions.count > 1 && versions.contains(where: { $0.id == message.id })
         let alignment: Alignment = isUserMessage ? .trailing : .leading
         let maxWidth = contentMaxWidthForAssistant(availableWidth: maxBubbleWidth)
         if showActionControls || hasBranchControls {
@@ -322,7 +325,7 @@ struct VoiceMessageView: View {
                 if showActionControls {
                     assistantActionControls
                 }
-                branchControls
+                branchControls(versions: versions)
             }
             .frame(maxWidth: maxWidth, alignment: alignment)
             .frame(maxWidth: .infinity, alignment: isUserMessage ? .trailing : .center)
@@ -386,14 +389,8 @@ struct VoiceMessageView: View {
         message.hasAssistantSegments ? message.assistantText : message.content.extractThinkParts().body
     }
 
-    private var hasMessageBranchControls: Bool {
-        let versions = versionsForCurrentMessage()
-        return versions.count > 1 && versions.contains(where: { $0.id == message.id })
-    }
-
     @ViewBuilder
-    private var branchControls: some View {
-        let versions = versionsForCurrentMessage()
+    private func branchControls(versions: [ChatMessage]) -> some View {
         if versions.count > 1,
            let idx = versions.firstIndex(where: { $0.id == message.id }) {
             MessageBranchControls(

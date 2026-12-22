@@ -439,7 +439,10 @@ class ParagraphUIView: UITextView {
   }
 
   private func setUpDisplayLink() {
-    fadeAnimationDisplayLink = CADisplayLink(target: self, selector: #selector(updateFadeAnimation))
+    let proxy = ParagraphDisplayLinkProxy { [weak self] in
+      self?.updateFadeAnimation()
+    }
+    fadeAnimationDisplayLink = CADisplayLink(target: proxy, selector: #selector(ParagraphDisplayLinkProxy.tick))
     fadeAnimationDisplayLink?.preferredFramesPerSecond = 60
     fadeAnimationDisplayLink?.add(to: .main, forMode: .common)
   }

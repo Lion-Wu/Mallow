@@ -8,13 +8,13 @@
 import Foundation
 
 extension ChatService {
-    func collectOpenAIToolCalls(from jsonData: Data, fallbackType: String?) {
-        guard configurationProvider.toolUseSettings.isEnabled,
-              let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
-            return
-        }
-        if activeStreamRequest?.endpoint.style == .openAIChatCompletions,
-           let chunk = try? decoder.decode(ChatCompletionChunk.self, from: jsonData) {
+    func collectOpenAIToolCalls(
+        from dictionary: [String: Any],
+        decodedChunk: ChatCompletionChunk? = nil,
+        fallbackType: String?
+    ) {
+        guard configurationProvider.toolUseSettings.isEnabled else { return }
+        if let chunk = decodedChunk {
             let details = chunk.choices?.flatMap { $0.delta?.reasoning_details ?? [] } ?? []
             stream.openAIChatCompletionsReasoningDetails.append(contentsOf: details)
             for choice in chunk.choices ?? [] {
@@ -37,13 +37,7 @@ extension ChatService {
         appendPendingToolCalls(calls)
     }
 
-    func collectOpenAIResponsesOutputItems(from jsonData: Data, fallbackType: String?) {
-        guard let endpoint = activeStreamRequest?.endpoint,
-              endpoint.style == .openAIResponses,
-              let dictionary = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
-            return
-        }
-
+    func collectOpenAIResponsesOutputItems(from dictionary: [String: Any], fallbackType: String?) {
         let eventType = ((dictionary["type"] as? String) ?? fallbackType ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
