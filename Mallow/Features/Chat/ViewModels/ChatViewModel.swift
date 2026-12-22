@@ -884,6 +884,23 @@ final class ChatViewModel: ObservableObject {
         textRequestRuntime.streamingAssistantFingerprint = ContentFingerprint.make(assistant.renderFingerprintSource)
     }
 
+    func invalidateForDeletion() {
+        sessionPersistence = nil
+        modelCatalogSubscription?.cancel()
+        modelCatalogSubscription = nil
+        cancelQueuedDraftAutostart()
+        longWaitNotice = nil
+        isToolContinuationLoading = false
+        streamAttemptRetryCheckpoint = nil
+        if sending || isLoading || isPriming || isToolContinuationLoading {
+            _ = textRequestRuntime.cancelCurrentRequest(in: chatSession, finishedAt: Date())
+        } else {
+            textRequestRuntime.streamingSession.cancelStreaming()
+        }
+        clearToolActivities()
+        realtimeNarrationCoordinator.finishActiveStream(flushingBufferedText: false)
+    }
+
     func cancelCurrentRequest(autostartQueuedDraft: Bool = true) {
         guard sending || isLoading || isPriming || isToolContinuationLoading else { return }
         longWaitNotice = nil

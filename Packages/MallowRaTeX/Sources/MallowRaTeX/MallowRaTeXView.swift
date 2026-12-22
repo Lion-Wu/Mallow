@@ -157,6 +157,10 @@ public final class MallowRaTeXView: UIView {
         renderSequence &+= 1
         let sequence = renderSequence
         renderTask?.cancel()
+        if let cached = MallowRaTeXEngine.shared.cachedFormula(for: request) {
+            commit(cached, for: request, sequence: sequence)
+            return
+        }
         renderTask = Task { [weak self] in
             let formula = await MallowRaTeXEngine.shared.renderAsynchronously(request)
             guard !Task.isCancelled else { return }

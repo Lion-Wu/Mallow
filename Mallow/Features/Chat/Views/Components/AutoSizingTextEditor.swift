@@ -237,9 +237,9 @@ struct AutoSizingTextEditor: NSViewRepresentable {
                 overflow: measured.shouldOverflow
             )
 
-            if !tv.hasMarkedText() {
-                let end = NSRange(location: (tv.string as NSString).length, length: 0)
-                tv.scrollRangeToVisible(end)
+            if !tv.hasMarkedText(),
+               let selectedRange = tv.selectedRanges.first?.rangeValue {
+                tv.scrollRangeToVisible(selectedRange)
             }
         }
 

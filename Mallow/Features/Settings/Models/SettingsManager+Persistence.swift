@@ -49,6 +49,7 @@ extension SettingsManager {
             // routing an ordinary write failure to destructive recovery.
             reportSettingsWriteFailure(error)
         }
+        storeReloadRevision &+= 1
         return true
     }
 

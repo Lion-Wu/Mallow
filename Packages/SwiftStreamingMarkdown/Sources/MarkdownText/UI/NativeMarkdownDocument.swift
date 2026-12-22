@@ -262,6 +262,15 @@ final class MarkdownDocumentLayoutView: MarkdownViewportView {
         self.invalidateMeasuredHeight()
       }
     }
+    #if os(visionOS)
+    if !measurementOnly, let paragraph = item.view as? ParagraphUIView {
+      paragraph.onSizeChange = { [weak self, weak item] in
+        guard let self, let item else { return }
+        item.size = nil
+        self.invalidateMeasuredHeight()
+      }
+    }
+    #endif
   }
 
   private func measurementItem(for item: Item) -> Item {

@@ -111,8 +111,7 @@ struct AutoSizingTextEditor: UIViewRepresentable {
         scheduleStateUpdate(measuredHeight: newH, overflow: shouldScroll)
 
         if shouldScroll, tv.markedTextRange == nil {
-            let end = NSRange(location: (tv.text as NSString).length, length: 0)
-            tv.scrollRangeToVisible(end)
+            tv.scrollRangeToVisible(tv.selectedRange)
         }
     }
 
@@ -139,10 +138,6 @@ struct AutoSizingTextEditor: UIViewRepresentable {
             }
             parent.recalcHeight(textView)
             recordLayout(width: textView.bounds.width, maxLines: parent.maxLines)
-            if textView.isScrollEnabled, textView.markedTextRange == nil {
-                let end = NSRange(location: (textView.text as NSString).length, length: 0)
-                textView.scrollRangeToVisible(end)
-            }
         }
     }
 

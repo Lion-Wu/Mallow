@@ -88,6 +88,7 @@ final class SettingsManager: ObservableObject {
     @Published var selectedVoiceSystemPromptPresetID: UUID?
 
     @Published var presetApplyStatus: TTSPresetApplyStatus = .idle
+    @Published var storeReloadRevision: UInt64 = 0
 
     let persistence = SettingsPersistenceController()
     var pendingPreferences = PendingStoredPreferences()

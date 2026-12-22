@@ -30,7 +30,7 @@ struct ChatSSEStreamParser {
     private var pendingEventType: String?
     private let maxBufferedBytes: Int
 
-    init(maxBufferedBytes: Int = 512 * 1024) {
+    init(maxBufferedBytes: Int = 8 * 1024 * 1024) {
         self.maxBufferedBytes = maxBufferedBytes
     }
 
@@ -45,9 +45,6 @@ struct ChatSSEStreamParser {
 
     mutating func append(_ data: Data) -> ChatSSEStreamParserAppendResult {
         bufferedData.append(data)
-        guard bufferedData.count <= maxBufferedBytes else {
-            return .exceededBufferLimit
-        }
 
         var frames: [ChatSSEStreamFrame] = []
         var lineStart = bufferedData.startIndex
@@ -66,6 +63,9 @@ struct ChatSSEStreamParser {
                 continue
             }
 
+            if bufferedData.distance(from: lineStart, to: index) > maxBufferedBytes {
+                return .exceededBufferLimit
+            }
             let lineData = bufferedData[lineStart..<index]
             processLine(String(decoding: lineData, as: UTF8.self), frames: &frames)
             index = bufferedData.index(index, offsetBy: terminatorLength)
@@ -74,6 +74,9 @@ struct ChatSSEStreamParser {
 
         if lineStart > bufferedData.startIndex {
             bufferedData.removeSubrange(bufferedData.startIndex..<lineStart)
+        }
+        guard bufferedData.count <= maxBufferedBytes else {
+            return .exceededBufferLimit
         }
         return .frames(frames)
     }

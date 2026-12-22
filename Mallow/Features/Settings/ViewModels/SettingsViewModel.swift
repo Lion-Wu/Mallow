@@ -426,6 +426,15 @@ final class SettingsViewModel: ObservableObject {
                 self.refreshFromSettingsManager()
             }
             .store(in: &cancellables)
+        settingsManager.$storeReloadRevision
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.didSyncAfterStoreLoad = true
+                self.refreshFromSettingsManager()
+            }
+            .store(in: &cancellables)
     }
 
     private func bindAppleSpeechVoiceChanges() {
@@ -490,9 +499,17 @@ final class SettingsViewModel: ObservableObject {
 
     // MARK: - Persist settings
 
+    func hasCurrentEditingContext() -> Bool {
+        editingContextID == settingsManager.context.map(ObjectIdentifier.init)
+    }
+
     @discardableResult
     func commitVoiceServerEdits() -> Bool {
         guard !isSynchronizingFromManager else { return true }
+        guard hasCurrentEditingContext() else {
+            refreshFromSettingsManager()
+            return false
+        }
         let didCommit = settingsManager.commitSelectedVoiceServerSettings(
             name: voiceServerPresetName,
             serverAddress: serverAddress,
@@ -510,6 +527,10 @@ final class SettingsViewModel: ObservableObject {
     @discardableResult
     func commitChatServerEdits() -> Bool {
         guard !isSynchronizingFromManager else { return true }
+        guard hasCurrentEditingContext() else {
+            refreshFromSettingsManager()
+            return false
+        }
         let didCommit = settingsManager.commitSelectedChatServerSettings(
             name: chatServerPresetName,
             apiURL: apiURL,
@@ -527,7 +548,7 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func commitPendingEdits() {
-        guard editingContextID == settingsManager.context.map(ObjectIdentifier.init) else {
+        guard hasCurrentEditingContext() else {
             refreshFromSettingsManager()
             return
         }

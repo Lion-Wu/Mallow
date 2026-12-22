@@ -22,6 +22,9 @@ extension ChatService {
         if let http = response as? HTTPURLResponse {
             connectionReporter(ServerConnectionObservation(baseURL: configurationProvider.apiBaseURL))
             stream.httpStatusCode = http.statusCode
+            let mimeType = http.mimeType?.lowercased()
+            stream.isNonSSEJSONResponse = (200...299).contains(http.statusCode)
+                && (mimeType == "application/json" || mimeType?.hasSuffix("+json") == true)
             if var round = stream.pendingResponseMetadata.generationRound {
                 round.providerFields["http_status"] = .number(Double(http.statusCode))
                 let metricHeaders = ["x-request-id", "request-id", "openai-processing-ms", "x-processing-ms", "server-timing"]
@@ -68,6 +71,10 @@ extension ChatService {
 
         if stream.successResponseData.count < successBodyCaptureLimit {
             stream.successResponseData.append(data.prefix(successBodyCaptureLimit - stream.successResponseData.count))
+        }
+
+        if stream.isNonSSEJSONResponse {
+            return
         }
 
         guard case let .frames(frames) = stream.sseParser.append(data) else {

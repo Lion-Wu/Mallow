@@ -32,6 +32,9 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
     private let orientation = VoiceVisionVideoOrientation()
     private var captureRotation: (angle: CGFloat, deviceID: String)?
     private var isConfigured = false
+    private var sessionSamplingEnabled = false
+    private var isTorchOn = false
+    private var configuredCameraID: String?
     private var isSamplingActive = false
     private var isFrameEncodingInFlight = false
     private var samplingGeneration: UInt64 = 0
@@ -123,6 +126,12 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
             }
             self.isFrameEncodingInFlight = false
         }
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.sessionSamplingEnabled != active else { return }
+            self.sessionSamplingEnabled = active
+            self.videoOutput.connection(with: .video)?.isEnabled = active
+        }
     }
 
     func resetVisualHistory() {
@@ -160,13 +169,16 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
     func toggleFlash() {
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            self.setTorchEnabled(!self.isFlashEnabled, requireTorch: true)
+            self.setTorchEnabled(!self.isTorchOn, requireTorch: true)
         }
     }
 
     private func setTorchEnabled(_ enabled: Bool, requireTorch: Bool = false) {
         guard let device = currentInput?.device, device.hasTorch else {
-            if !requireTorch { updateFlashEnabled(false) }
+            if !requireTorch {
+                isTorchOn = false
+                updateFlashEnabled(false)
+            }
             return
         }
         do {
@@ -177,6 +189,7 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
             } else if device.torchMode != .off {
                 device.torchMode = .off
             }
+            isTorchOn = enabled
             updateFlashEnabled(enabled)
         } catch {
             updateUI(statusMessage: error.localizedDescription, isPreviewVisible: session.isRunning)
@@ -191,11 +204,10 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
 
     func selectCamera(id: String) {
         guard !id.isEmpty else { return }
-        guard id != selectedCameraID else { return }
-        updateSelectedCamera(id: id)
-
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            guard id != self.configuredCameraID else { return }
+            self.updateSelectedCamera(id: id)
             do {
                 guard let device = self.availableDevices.first(where: { $0.uniqueID == id }) else {
                     throw VoiceVisionCameraError.noCameraAvailable
@@ -238,6 +250,7 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         session.addInput(input)
         currentInput = input
         currentPosition = device.position
+        configuredCameraID = device.uniqueID
         updateSelectedCamera(id: device.uniqueID)
 
         videoOutput.alwaysDiscardsLateVideoFrames = true
@@ -266,6 +279,7 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
             session.addInput(newInput)
             currentInput = newInput
             currentPosition = device.position
+            configuredCameraID = device.uniqueID
             updateSelectedCamera(id: device.uniqueID)
             configureCameraConnections()
             resetVisualHistory()
@@ -278,17 +292,24 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
 
     private func configureCameraConnections() {
         guard let device = currentInput?.device else { return }
-        // Keep input, preview rotation/mirroring and sample rotation in one session
-        // transaction. Main-thread entry points only enqueue work on sessionQueue.
-        let angle = DispatchQueue.main.sync {
-            orientation.setDevice(device)
-        }
-        captureRotation = (angle, device.uniqueID)
         configureVideoOutputConnection()
+        // Never block sessionQueue on the main thread while holding AVCaptureSession's
+        // configuration lock; bind RotationCoordinator asynchronously on MainActor and
+        // receive the capture rotation angle back via onCaptureRotationChange.
+        Task { @MainActor [weak self, device] in
+            guard let self else { return }
+            if self.orientation.onCaptureRotationChange == nil {
+                self.orientation.onCaptureRotationChange = { [weak self] angle, deviceID in
+                    self?.updateCaptureRotation(angle, deviceID: deviceID)
+                }
+            }
+            self.orientation.setDevice(device)
+        }
     }
 
     private func configureVideoOutputConnection() {
         guard let connection = videoOutput.connection(with: .video) else { return }
+        connection.isEnabled = sessionSamplingEnabled
         if let rotation = captureRotation,
            rotation.deviceID == currentInput?.device.uniqueID,
            connection.isVideoRotationAngleSupported(rotation.angle) {
@@ -330,13 +351,17 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
         let options = availableDevices.map {
             CameraOption(id: $0.uniqueID, name: $0.localizedName)
         }
-        let selectedID = currentInput?.device.uniqueID ?? preferredCameraDevice()?.uniqueID
+        configuredCameraID = currentInput?.device.uniqueID
+        let selectedID = configuredCameraID ?? preferredCameraDevice()?.uniqueID
 #if os(iOS)
         let canFlip = !discoverCameras(position: .back).isEmpty && !discoverCameras(position: .front).isEmpty
 #else
         let canFlip = false
 #endif
         let flashAvailable = currentInput?.device.hasTorch == true
+        if !flashAvailable {
+            isTorchOn = false
+        }
         DispatchQueue.main.async { [weak self] in
             self?.canFlipCamera = canFlip
             self?.canUseFlash = flashAvailable
@@ -356,8 +381,8 @@ final class VoiceVisionCameraController: NSObject, ObservableObject, @unchecked 
     }
 
     private func preferredCameraDevice() -> AVCaptureDevice? {
-        if let selectedCameraID,
-           let selected = availableDevices.first(where: { $0.uniqueID == selectedCameraID }) {
+        if let configuredCameraID,
+           let selected = availableDevices.first(where: { $0.uniqueID == configuredCameraID }) {
             return selected
         }
 

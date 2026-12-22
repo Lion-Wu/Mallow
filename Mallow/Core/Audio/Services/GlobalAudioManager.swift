@@ -200,6 +200,11 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
     var stallWatchdog: Timer?
     var lastObservedPlaybackTime: TimeInterval = 0
     var lastProgressTimestamp: Date = .init()
+    #if os(iOS) || os(visionOS)
+    private nonisolated(unsafe) var audioSessionObservers: [NSObjectProtocol] = []
+    var shouldResumeAfterSystemInterruption = false
+    var interruptedGenerationID: UUID?
+    #endif
 
     // MARK: - Segmented Buffer
     var textSegments: [String] = []
@@ -277,7 +282,48 @@ final class GlobalAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegat
         self.ttsSettingsSnapshotProvider = ttsSettingsSnapshotProvider
         self.noticePublisher = noticePublisher
         super.init()
+        #if os(iOS) || os(visionOS)
+        installAudioSessionObservers()
+        #endif
     }
+
+    deinit {
+        #if os(iOS) || os(visionOS)
+        let center = NotificationCenter.default
+        for observer in audioSessionObservers {
+            center.removeObserver(observer)
+        }
+        #endif
+    }
+
+    #if os(iOS) || os(visionOS)
+    private func installAudioSessionObservers() {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        let interruptionObserver = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsValue = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor [weak self] in
+                self?.handleAudioSessionInterruption(typeValue: typeValue, optionsValue: optionsValue)
+            }
+        }
+        let routeChangeObserver = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            Task { @MainActor [weak self] in
+                self?.handleAudioSessionRouteChange(reasonValue: reasonValue)
+            }
+        }
+        audioSessionObservers = [interruptionObserver, routeChangeObserver]
+    }
+    #endif
 
     func currentTTSSettingsSnapshot() -> TTSSettingsSnapshot {
         ttsSettingsSnapshotProvider()

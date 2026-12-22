@@ -78,7 +78,12 @@ extension SettingsViewModel {
     }
 
     func commitVoicePresetEdits() {
-        guard !isSynchronizingFromManager, let id = settingsManager.selectedPresetID else { return }
+        guard !isSynchronizingFromManager else { return }
+        guard hasCurrentEditingContext() else {
+            refreshFromSettingsManager()
+            return
+        }
+        guard let id = settingsManager.selectedPresetID else { return }
         settingsManager.updatePreset(
             id: id,
             name: presetName,
@@ -138,7 +143,12 @@ extension SettingsViewModel {
     }
 
     func commitNormalSystemPromptEdits() {
-        guard !isSynchronizingFromManager, let id = settingsManager.selectedNormalSystemPromptPresetID else { return }
+        guard !isSynchronizingFromManager else { return }
+        guard hasCurrentEditingContext() else {
+            refreshFromSettingsManager()
+            return
+        }
+        guard let id = settingsManager.selectedNormalSystemPromptPresetID else { return }
         settingsManager.updateNormalSystemPromptPreset(
             id: id,
             name: normalSystemPromptPresetName,
@@ -149,7 +159,12 @@ extension SettingsViewModel {
     }
 
     func commitVoiceSystemPromptEdits() {
-        guard !isSynchronizingFromManager, let id = settingsManager.selectedVoiceSystemPromptPresetID else { return }
+        guard !isSynchronizingFromManager else { return }
+        guard hasCurrentEditingContext() else {
+            refreshFromSettingsManager()
+            return
+        }
+        guard let id = settingsManager.selectedVoiceSystemPromptPresetID else { return }
         settingsManager.updateVoiceSystemPromptPreset(
             id: id,
             name: voiceSystemPromptPresetName,

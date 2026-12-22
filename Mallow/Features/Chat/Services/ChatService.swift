@@ -13,6 +13,7 @@ final class ChatService: NSObject, @unchecked Sendable {
         var streamFinishedEmitted = false
         var isCancelled = false
         var isToolContinuationStarting = false
+        var isNonSSEJSONResponse = false
         var httpStatusCode: Int?
         var errorResponseData = Data()
         var successResponseData = Data()
@@ -250,8 +251,9 @@ final class ChatService: NSObject, @unchecked Sendable {
             self.beginNewStreamCallbackEpoch()
             return self.requestGeneration
         }
-        let worker = Task.detached(priority: .userInitiated) { [self] in
-            try await prepareRequest(
+        let worker = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await self.prepareRequest(
                 sourceMessages: sourceMessages, lastMessageIndex: lastMessageIndex,
                 continuesAssistantMessage: continuesAssistantMessage, configuration: configuration,
                 developerPrompt: developerPrompt, includeImagesInUserContent: includeImagesInUserContent,

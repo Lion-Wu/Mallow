@@ -57,10 +57,12 @@ struct BlockMathView: UIViewRepresentable {
     let traits = UITraitCollection(
       userInterfaceStyle: colorScheme == .dark ? .dark : .light
     )
-    view.fontSize = pointSize
-    view.displayMode = true
-    view.color = UIColor(color).resolvedColor(with: traits)
-    view.latex = latex
+    view.configure(
+      latex: latex,
+      fontSize: pointSize,
+      displayMode: true,
+      color: UIColor(color).resolvedColor(with: traits)
+    )
   }
 }
 #endif

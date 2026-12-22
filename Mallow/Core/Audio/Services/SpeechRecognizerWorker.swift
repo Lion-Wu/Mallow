@@ -86,10 +86,10 @@ private final class SpeechRecognitionAudioSessionController: @unchecked Sendable
     func deactivateAfterRecognition() async {
         let session = AVAudioSession.sharedInstance()
         if #available(iOS 27.0, visionOS 27.0, *) {
-            _ = try? await session.deactivate(options: [])
+            _ = try? await session.deactivate(options: .notifyOthersOnDeactivation)
         } else {
             try? await performConfiguration {
-                try session.setActive(false, options: [])
+                try session.setActive(false, options: .notifyOthersOnDeactivation)
             }
         }
 
@@ -130,6 +130,10 @@ actor SpeechRecognizerWorker {
 
     private var tapInstalled = false
     private var audioTap: SpeechAudioTap?
+    private var engineConfigurationObserver: NSObjectProtocol?
+    #if os(iOS) || os(visionOS)
+    private var audioSessionInterruptionObserver: NSObjectProtocol?
+    #endif
 
     // MARK: - Callbacks
     private var onPartialHandler: (@Sendable (String) -> Void)?
@@ -263,6 +267,10 @@ actor SpeechRecognizerWorker {
         // A long-lived engine can retain the client format of an input device that has
         // since disconnected. Build the I/O graph from the current route for each session.
         audioEngine = AVAudioEngine()
+        installEngineConfigurationObserver()
+        #if os(iOS) || os(visionOS)
+        installAudioSessionInterruptionObserver()
+        #endif
         try makeNewRequestAndTap()
 
         audioEngine.prepare()
@@ -311,6 +319,7 @@ actor SpeechRecognizerWorker {
     }
 
     private func stopSession() async {
+        removeSystemAudioObservers()
         cancelActiveRecognitionRequest()
 
         if tapInstalled {
@@ -592,6 +601,104 @@ actor SpeechRecognizerWorker {
             return
         }
         await restartRecognitionTask()
+    }
+
+    // MARK: - System audio observers
+
+    private func installEngineConfigurationObserver() {
+        removeEngineConfigurationObserver()
+        guard let activeSessionID = sessionID else { return }
+        engineConfigurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { await self.handleAudioEngineConfigurationChange(sessionID: activeSessionID) }
+        }
+    }
+
+    private func removeEngineConfigurationObserver() {
+        if let observer = engineConfigurationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            engineConfigurationObserver = nil
+        }
+    }
+
+    #if os(iOS) || os(visionOS)
+    private func installAudioSessionInterruptionObserver() {
+        removeAudioSessionInterruptionObserver()
+        guard let activeSessionID = sessionID else { return }
+        audioSessionInterruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard let typeValue,
+                  AVAudioSession.InterruptionType(rawValue: typeValue) == .began,
+                  let self else { return }
+            Task { await self.handleAudioSessionInterruptionBegan(sessionID: activeSessionID) }
+        }
+    }
+
+    private func removeAudioSessionInterruptionObserver() {
+        if let observer = audioSessionInterruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            audioSessionInterruptionObserver = nil
+        }
+    }
+
+    private func handleAudioSessionInterruptionBegan(sessionID expectedID: UUID) async {
+        guard self.sessionID == expectedID, !isStopping else { return }
+        await finishRecognitionSession()
+    }
+    #endif
+
+    private func removeSystemAudioObservers() {
+        removeEngineConfigurationObserver()
+        #if os(iOS) || os(visionOS)
+        removeAudioSessionInterruptionObserver()
+        #endif
+    }
+
+    private func handleAudioEngineConfigurationChange(sessionID expectedID: UUID) async {
+        guard self.sessionID == expectedID, !isStopping, !isRestartingRecognitionTask else { return }
+        isRestartingRecognitionTask = true
+        defer { isRestartingRecognitionTask = false }
+
+        if holdToSpeakActive && !lastNonEmptyText.isEmpty {
+            holdToSpeakAccumulatedText = lastNonEmptyText
+        }
+
+        cancelActiveRecognitionRequest()
+        removeEngineConfigurationObserver()
+        if tapInstalled {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+            audioTap = nil
+        }
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+
+        currentTaskHasRecognizedText = false
+        didEndAudioForSilence = false
+        if !sessionHasRecognizedText {
+            resetSpeechWindow()
+        }
+
+        do {
+            audioEngine = AVAudioEngine()
+            installEngineConfigurationObserver()
+            try makeNewRequestAndTap()
+            audioEngine.prepare()
+            try audioEngine.start()
+            isStopping = false
+            attachRecognitionTask()
+        } catch {
+            await failAndStop(with: error)
+        }
     }
 
     // MARK: - End-of-speech silence monitor

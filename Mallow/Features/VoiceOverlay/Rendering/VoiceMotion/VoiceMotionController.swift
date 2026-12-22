@@ -43,6 +43,7 @@ public final class VoiceMotionController: @unchecked Sendable {
     private var speakingLayoutCode: Float
     private var errorApertureProgress: Float
     private var errorApertureVelocity: Float = 0
+    internal var onStateChange: (@Sendable () -> Void)?
 
     public init(
         initialState: VoiceMotionState = .connecting,
@@ -68,26 +69,34 @@ public final class VoiceMotionController: @unchecked Sendable {
 
     public var appearance: VoiceMotionAppearance {
         get { lock.voiceMotionWithLock { currentAppearance } }
-        set { lock.voiceMotionWithLock { currentAppearance = newValue } }
+        set {
+            let callback = lock.voiceMotionWithLock { () -> (@Sendable () -> Void)? in
+                currentAppearance = newValue
+                return onStateChange
+            }
+            callback?()
+        }
     }
 
     public var isReducedMotionEnabled: Bool {
         get { lock.voiceMotionWithLock { reducedMotion } }
         set {
-            lock.voiceMotionWithLock {
+            let callback = lock.voiceMotionWithLock { () -> (@Sendable () -> Void)? in
                 reducedMotion = newValue
                 if newValue {
                     connectingStartTime = elapsedTime
                     connectingEndTime = elapsedTime
                     settleStateTransition()
                 }
+                return onStateChange
             }
+            callback?()
         }
     }
 
     public func setState(_ state: VoiceMotionState, immediate: Bool = false) {
-        lock.voiceMotionWithLock {
-            guard state != currentState || immediate else { return }
+        let callback = lock.voiceMotionWithLock { () -> (@Sendable () -> Void)? in
+            guard state != currentState || immediate else { return nil }
             let previousState = currentState
             let speakingWeight = weights[VoiceMotionState.speaking.rawValue]
             let thinkingWeight = weights[VoiceMotionState.thinking.rawValue]
@@ -112,7 +121,9 @@ public final class VoiceMotionController: @unchecked Sendable {
             for index in target.indices { target[index] = 0 }
             target[state.rawValue] = 1
             if immediate || reducedMotion { settleStateTransition() }
+            return onStateChange
         }
+        callback?()
     }
 
     public func setAudioLevels(_ levels: VoiceAudioLevels) {
@@ -124,7 +135,7 @@ public final class VoiceMotionController: @unchecked Sendable {
     }
 
     public func setAccentSRGB(red: Float, green: Float, blue: Float, alpha: Float = 1) {
-        lock.voiceMotionWithLock {
+        let callback = lock.voiceMotionWithLock { () -> (@Sendable () -> Void)? in
             currentAppearance = .sRGB(
                 red: red,
                 green: green,
@@ -133,7 +144,29 @@ public final class VoiceMotionController: @unchecked Sendable {
                 motionScale: currentAppearance.motionScale,
                 glowStrength: currentAppearance.glowStrength
             )
+            return onStateChange
         }
+        callback?()
+    }
+
+    internal func setStateChangeObserver(_ observer: (@Sendable () -> Void)?) {
+        lock.voiceMotionWithLock { onStateChange = observer }
+    }
+
+    internal var needsContinuousRendering: Bool {
+        lock.voiceMotionWithLock { needsContinuousRenderingLocked }
+    }
+
+    private var needsContinuousRenderingLocked: Bool {
+        let stateSettled = abs(weights[currentState.rawValue] - 1) < 0.0002
+            && velocity.allSatisfy { abs($0) < 0.0005 }
+        let apertureGoal: Float = currentState == .error ? 1 : 0
+        let apertureSettled = abs(errorApertureProgress - apertureGoal) < 0.0002
+            && abs(errorApertureVelocity) < 0.0005
+        guard stateSettled && apertureSettled else { return true }
+        if effectiveMotionScale <= 0 { return false }
+        if currentState == .error { return false }
+        return true
     }
 
     internal func advance(deltaTime: TimeInterval) -> VoiceMotionSnapshot {

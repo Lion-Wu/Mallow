@@ -207,6 +207,12 @@ final class StartupDataCoordinator: ObservableObject {
                 launchState = .failed(Self.formatErrorMessage(error))
                 throw error
             }
+            // If replacement failed before committing the new store, the original
+            // store and Keychain are intact—reattach the original container instead
+            // of stranding the user on the corruption recovery screen.
+            if (try? StartupPersistentStore.replacementID()) != plan.id {
+                beginPersistentContainerLoad()
+            }
             throw error
         }
         do { try DataImportTransaction.finish() }

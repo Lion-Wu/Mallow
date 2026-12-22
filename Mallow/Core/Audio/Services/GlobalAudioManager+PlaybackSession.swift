@@ -132,11 +132,80 @@ extension GlobalAudioManager {
             isAudioPlaying = false
             audioPlayer?.pause()
             stopAudioTimer()
-            startStallWatchdog()
+            stopStallWatchdog()
             isBuffering = false
             isLoading = false
+            outputAudioLevels = .silent
+            #if os(iOS) || os(visionOS)
+            shouldResumeAfterSystemInterruption = false
+            interruptedGenerationID = nil
+            #endif
         }
     }
+
+    #if os(iOS) || os(visionOS)
+    func handleAudioSessionInterruption(typeValue: UInt?, optionsValue: UInt?) {
+        guard let typeValue,
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+        switch type {
+        case .began:
+            let wasActive = isPlaybackRequested || isAudioPlaying || isBuffering
+            guard wasActive else { return }
+            if isRealtimeMode {
+                shouldResumeAfterSystemInterruption = false
+                interruptedGenerationID = nil
+                resetPlayer(releasingAudioSession: false)
+            } else {
+                shouldResumeAfterSystemInterruption = true
+                interruptedGenerationID = currentGenerationID
+                pausePlaybackForSystemEvent()
+            }
+        case .ended:
+            defer {
+                shouldResumeAfterSystemInterruption = false
+                interruptedGenerationID = nil
+            }
+            guard shouldResumeAfterSystemInterruption,
+                  interruptedGenerationID == currentGenerationID,
+                  !isRealtimeMode,
+                  let optionsValue,
+                  AVAudioSession.InterruptionOptions(rawValue: optionsValue).contains(.shouldResume),
+                  !(isPlaybackRequested || isAudioPlaying),
+                  !playbackFinished() else { return }
+            togglePlayback()
+        @unknown default:
+            break
+        }
+    }
+
+    func handleAudioSessionRouteChange(reasonValue: UInt?) {
+        guard let reasonValue,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
+              reason == .oldDeviceUnavailable else { return }
+        // Always cancel any pending post-interruption auto-resume when an output
+        // route (such as headphones) disconnects, even if playback is already paused
+        // during a phone call or system interruption.
+        shouldResumeAfterSystemInterruption = false
+        interruptedGenerationID = nil
+        guard isPlaybackRequested || isAudioPlaying || isBuffering else { return }
+        if isRealtimeMode {
+            resetPlayer(releasingAudioSession: false)
+        } else {
+            pausePlaybackForSystemEvent()
+        }
+    }
+
+    private func pausePlaybackForSystemEvent() {
+        isPlaybackRequested = false
+        isAudioPlaying = false
+        audioPlayer?.pause()
+        stopAudioTimer()
+        stopStallWatchdog()
+        isBuffering = false
+        isLoading = false
+        outputAudioLevels = .silent
+    }
+    #endif
 
     // MARK: - Seek
 
@@ -245,6 +314,10 @@ extension GlobalAudioManager {
 
         lastObservedPlaybackTime = 0
         lastProgressTimestamp = Date()
+        #if os(iOS) || os(visionOS)
+        shouldResumeAfterSystemInterruption = false
+        interruptedGenerationID = nil
+        #endif
 
         if releasingAudioSession {
             deactivateSystemPlaybackSession()

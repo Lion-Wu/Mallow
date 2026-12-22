@@ -199,6 +199,11 @@ final class MarkdownNativeQuoteBlock: MarkdownNativeBlock {
     layer.addSublayer(divider)
     #endif
     addSubview(text)
+    #if os(visionOS)
+    text.onSizeChange = { [weak self] in
+      self?.onSizeChange?()
+    }
+    #endif
   }
   required init?(coder: NSCoder) { nil }
 

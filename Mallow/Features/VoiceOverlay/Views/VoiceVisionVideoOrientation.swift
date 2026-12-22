@@ -22,10 +22,10 @@ final class VoiceVisionVideoOrientation {
         onCaptureRotationChange?(angle, device.uniqueID)
     }
 
-    func setDevice(_ device: AVCaptureDevice) -> CGFloat {
+    func setDevice(_ device: AVCaptureDevice) {
         self.device = device
-        // Called before the session commits its new input and starts delivering frames.
-        return startObserving(device: device)
+        let angle = startObserving(device: device)
+        onCaptureRotationChange?(angle, device.uniqueID)
     }
 
     private func startObserving(device: AVCaptureDevice) -> CGFloat {
@@ -39,13 +39,13 @@ final class VoiceVisionVideoOrientation {
 
         observations = [
             coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { [weak self] coordinator, _ in
-                MainActor.assumeIsolated {
+                Task { @MainActor [weak self] in
                     guard self?.coordinator === coordinator else { return }
                     self?.applyPreviewRotation()
                 }
             },
             coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: .new) { [weak self] coordinator, _ in
-                MainActor.assumeIsolated {
+                Task { @MainActor [weak self] in
                     guard let self, self.coordinator === coordinator, let device = self.device else { return }
                     self.onCaptureRotationChange?(coordinator.videoRotationAngleForHorizonLevelCapture, device.uniqueID)
                 }

@@ -120,6 +120,12 @@ public final class MallowRaTeXEngine: Sendable {
         Self.renderUncached(configuration)
     }
 
+    public func cachedFormula(
+        for configuration: MallowRaTeXRenderConfiguration
+    ) -> MallowRaTeXFormula? {
+        renderPipeline.cachedFormula(for: configuration)
+    }
+
     public func renderAsynchronously(
         _ configuration: MallowRaTeXRenderConfiguration
     ) async -> MallowRaTeXFormula? {
@@ -285,7 +291,7 @@ private final class MallowRaTeXCachedFormula: NSObject {
     }
 }
 
-private actor MallowRaTeXRenderPipeline {
+private final class MallowRaTeXFormulaCache: @unchecked Sendable {
     private let cache: NSCache<
         MallowRaTeXRenderCacheKey,
         MallowRaTeXCachedFormula
@@ -297,24 +303,41 @@ private actor MallowRaTeXRenderPipeline {
         cache.totalCostLimit = 65_536
     }
 
+    func formula(for configuration: MallowRaTeXRenderConfiguration) -> MallowRaTeXFormula? {
+        cache.object(forKey: MallowRaTeXRenderCacheKey(configuration))?.formula
+    }
+
+    func store(_ formula: MallowRaTeXFormula, for configuration: MallowRaTeXRenderConfiguration) {
+        cache.setObject(
+            MallowRaTeXCachedFormula(formula),
+            forKey: MallowRaTeXRenderCacheKey(configuration),
+            cost: max(1, formula.cacheCost)
+        )
+    }
+}
+
+private actor MallowRaTeXRenderPipeline {
+    private let cache = MallowRaTeXFormulaCache()
+
+    nonisolated func cachedFormula(
+        for configuration: MallowRaTeXRenderConfiguration
+    ) -> MallowRaTeXFormula? {
+        cache.formula(for: configuration)
+    }
+
     func render(
         _ configuration: MallowRaTeXRenderConfiguration
     ) -> MallowRaTeXFormula? {
         guard !Task.isCancelled else { return nil }
 
-        let key = MallowRaTeXRenderCacheKey(configuration)
-        if let cached = cache.object(forKey: key) {
-            return cached.formula
+        if let cached = cache.formula(for: configuration) {
+            return cached
         }
 
         let formula = MallowRaTeXEngine.renderUncached(configuration)
         guard !Task.isCancelled, let formula else { return nil }
 
-        cache.setObject(
-            MallowRaTeXCachedFormula(formula),
-            forKey: key,
-            cost: max(1, formula.cacheCost)
-        )
+        cache.store(formula, for: configuration)
         return formula
     }
 }

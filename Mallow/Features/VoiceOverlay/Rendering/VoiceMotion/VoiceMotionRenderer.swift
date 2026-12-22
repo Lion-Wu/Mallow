@@ -9,6 +9,8 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let pipelineState: MTLRenderPipelineState
     private var lastTimestamp: CFTimeInterval = 0
+    internal var isRenderingAllowed: Bool = true
+    internal var onFrameRendered: ((_ needsContinuousRendering: Bool) -> Void)?
 
     @MainActor
     public init(view: MTKView, controller: VoiceMotionController) throws {
@@ -54,21 +56,30 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
         lastTimestamp = 0
     }
 
-    public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        guard isRenderingAllowed, size.width > 0, size.height > 0, view.isPaused else { return }
+        #if os(macOS)
+        view.setNeedsDisplay(view.bounds)
+        #else
+        view.setNeedsDisplay()
+        #endif
+    }
 
     public func draw(in view: MTKView) {
-        autoreleasepool {
+        guard isRenderingAllowed else { return }
+        let size = view.drawableSize
+        guard size.width > 0, size.height > 0 else { return }
+        let needsContinuous: Bool = autoreleasepool {
             guard let descriptor = view.currentRenderPassDescriptor,
                   let drawable = view.currentDrawable,
                   let commandBuffer = commandQueue.makeCommandBuffer(),
                   let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor)
-            else { return }
+            else { return controller.needsContinuousRendering }
 
             let timestamp = CACurrentMediaTime()
             let delta = lastTimestamp == 0 ? 1.0 / 60.0 : min(0.1, max(0, timestamp - lastTimestamp))
             lastTimestamp = timestamp
             let snapshot = controller.advance(deltaTime: delta)
-            let size = view.drawableSize
             var uniforms = VoiceMotionUniforms(
                 resolution: SIMD2(Float(size.width), Float(size.height)),
                 time: snapshot.time,
@@ -105,6 +116,8 @@ public final class VoiceMotionRenderer: NSObject, MTKViewDelegate {
             encoder.endEncoding()
             commandBuffer.present(drawable)
             commandBuffer.commit()
+            return controller.needsContinuousRendering
         }
+        onFrameRendered?(needsContinuous)
     }
 }

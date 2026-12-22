@@ -146,8 +146,10 @@ extension GlobalAudioManager {
             currentTime = newTime
         }
 
-        lastObservedPlaybackTime = p.currentTime
-        lastProgressTimestamp = Date()
+        if p.isPlaying && abs(p.currentTime - lastObservedPlaybackTime) >= 0.01 {
+            lastObservedPlaybackTime = p.currentTime
+            lastProgressTimestamp = Date()
+        }
     }
 
     func scheduleAudioMotionTimeline(

@@ -116,17 +116,53 @@ final class LatexViewProvider: NSTextAttachmentViewProvider {
     let latex = latex
     let textColor = textColor
     let fontSize = fontSize
+    #if os(visionOS)
+    let providerReference = WeakLatexViewProviderReference(self)
+    #endif
     let mathView = MainActor.assumeIsolated {
       let mathView = MarkdownAttachmentMathView()
+      #if os(visionOS)
+      mathView.onLayout = { _, _ in
+        providerReference.value?.invalidateAttachmentLayout()
+      }
+      mathView.configure(
+        latex: latex,
+        fontSize: fontSize,
+        displayMode: false,
+        color: textColor
+      )
+      #else
       mathView.color = textColor
       mathView.displayMode = false
       mathView.fontSize = fontSize
       mathView.latex = latex
+      #endif
       mathView.setContentHuggingPriority(.defaultHigh, for: .vertical)
       return MathViewReference(mathView)
     }
     view = mathView.value
   }
+
+  #if os(visionOS)
+  @MainActor
+  private func invalidateAttachmentLayout() {
+    if let textLayoutManager,
+       let contentManager = textLayoutManager.textContentManager {
+      let endLocation = contentManager.location(location, offsetBy: 1) ?? location
+      if let range = NSTextRange(location: location, end: endLocation) {
+        textLayoutManager.invalidateLayout(for: range)
+      }
+    }
+    var ancestor = view?.superview
+    while let current = ancestor {
+      if let paragraphView = current as? ParagraphUIView {
+        paragraphView.handleInlineAttachmentLayoutChange()
+        break
+      }
+      ancestor = current.superview
+    }
+  }
+  #endif
 
   override func attachmentBounds(for attributes: [NSAttributedString.Key: Any],
                                  location: any NSTextLocation,
@@ -159,6 +195,18 @@ private struct MathViewReference: @unchecked Sendable {
     self.value = value
   }
 }
+
+#if os(visionOS)
+/// A weak isolation bridge for `LatexViewProvider`, which is only accessed on
+/// `MainActor` during TextKit 2 layout callbacks.
+private struct WeakLatexViewProviderReference: @unchecked Sendable {
+  weak var value: LatexViewProvider?
+
+  init(_ value: LatexViewProvider) {
+    self.value = value
+  }
+}
+#endif
 
 // TextKit 1 consumes attachment images and bounds rather than view providers.
 // Use the same formula view for both paths so measurement and drawing agree.

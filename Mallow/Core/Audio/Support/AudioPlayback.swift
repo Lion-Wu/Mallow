@@ -170,7 +170,10 @@ extension GlobalAudioManager {
                         if self.isRealtimeMode { self.isLoading = true }
                         return
                     }
+                    self.lastObservedPlaybackTime = player.currentTime
+                    self.lastProgressTimestamp = Date()
                     self.startAudioTimer()
+                    self.startStallWatchdog()
                     self.isAudioPlaying = true
                 }
                 self.prepareNextAudioChunk(at: index + 1)

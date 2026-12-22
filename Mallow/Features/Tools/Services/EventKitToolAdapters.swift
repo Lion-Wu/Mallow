@@ -76,7 +76,7 @@ struct EventKitCalendarTool: CalendarToolServing {
     }
 
     private func save(_ args: ChatToolArgumentReader, creating: Bool) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .event, store: store)
         let event = creating ? EKEvent(eventStore: store) : try existing(args, store)
         let future = try args.bool("future_events")
@@ -135,7 +135,7 @@ struct EventKitCalendarTool: CalendarToolServing {
     }
 
     func editorRecord(_ item: ChatToolPresentationItem) async throws -> [String: JSONValue] {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .event, store: store)
         let event = try occurrence(item.id, startText: item.metadata["start"], calendarID: item.metadata["calendar_id"], store: store)
         return Self.record(event).fields
@@ -153,7 +153,7 @@ struct EventKitCalendarTool: CalendarToolServing {
     }
 
     func deleteEvent(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .event, store: store)
         let event = try existing(arguments, store)
         let future = try arguments.bool("delete_future_events")
@@ -195,7 +195,7 @@ struct EventKitCalendarTool: CalendarToolServing {
     }
 
     private func queryEvents(arguments args: ChatToolArgumentReader, includePresentation: Bool) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .event, store: store)
         let calendar = Calendar.autoupdatingCurrent
         guard let range = try args.temporalRange(defaultRange: .today), range.isValid,
@@ -266,7 +266,7 @@ struct EventKitRemindersTool: RemindersToolServing {
     }
 
     func editorRecord(_ item: ChatToolPresentationItem) async throws -> [String: JSONValue] {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .reminder, store: store)
         guard let reminder = store.calendarItem(withIdentifier: item.id) as? EKReminder,
               reminder.calendar.allowsContentModifications else { throw ChatToolError.staleItem }
@@ -282,7 +282,7 @@ struct EventKitRemindersTool: RemindersToolServing {
     }
 
     private func save(_ args: ChatToolArgumentReader, creating: Bool) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .reminder, store: store)
         let reminder = creating ? EKReminder(eventStore: store) : try existing(args, store)
         guard !args.keys.subtracting(["reminder_id"]).isEmpty else { throw Schedule.invalid }
@@ -321,7 +321,7 @@ struct EventKitRemindersTool: RemindersToolServing {
     }
 
     func deleteReminder(arguments: ChatToolArgumentReader) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .reminder, store: store)
         let reminder = try existing(arguments, store)
         var fields = Self.record(reminder).fields
@@ -356,7 +356,7 @@ struct EventKitRemindersTool: RemindersToolServing {
     }
 
     private func queryReminders(_ args: ChatToolArgumentReader, show: Bool) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await EventKitHelper.requestAccess(for: .reminder, store: store)
         let completion = args.string("date_field") == "completed"
         let status = args.string("status") ?? (completion ? "completed" : "incomplete")
@@ -373,34 +373,113 @@ struct EventKitRemindersTool: RemindersToolServing {
                                     keywords: keywords, clipped: false, show: show, event: false)
         }
         let predicate = store.predicateForReminders(in: calendars)
-        // Only materialize detailed records for the requested page. Keep EventKit objects in the callback.
-        return try await withCheckedThrowingContinuation { continuation in
-            store.fetchReminders(matching: predicate) { reminders in
-                guard let reminders else {
-                    continuation.resume(throwing: ChatToolError.failed(String(localized: "TOOLS_CALL_FAILED", defaultValue: "Tool call failed.")))
-                    return
-                }
-                let matches = reminders.compactMap { reminder -> (date: Date, id: String, item: EKReminder)? in
-                    guard status == "all" || (status == "completed") == reminder.isCompleted,
-                          !unscheduled || reminder.dueDateComponents == nil,
-                          EventKitHelper.matches(fields: [reminder.title, reminder.notes, reminder.calendar.title], keywords: keywords) else { return nil }
-                    let date = completion ? reminder.completionDate : reminder.dueDateComponents?.date
-                    if let range {
-                        guard let date, date >= range.start && date < range.end else { return nil }
+        // Only materialize detailed records for the requested page. Keep EventKit objects in the callback,
+        // retain the store for the full fetch lifetime, and cancel the request on task cancellation.
+        let cancellationBox = EventKitReminderFetchBox(store: store)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                cancellationBox.start(continuation: continuation) {
+                    store.fetchReminders(matching: predicate) { reminders in
+                        withExtendedLifetime(store) {
+                            guard let reminders else {
+                                cancellationBox.finish(.failure(ChatToolError.failed(String(localized: "TOOLS_CALL_FAILED", defaultValue: "Tool call failed."))))
+                                return
+                            }
+                            let matches = reminders.compactMap { reminder -> (date: Date, id: String, item: EKReminder)? in
+                                guard status == "all" || (status == "completed") == reminder.isCompleted,
+                                      !unscheduled || reminder.dueDateComponents == nil,
+                                      EventKitHelper.matches(fields: [reminder.title, reminder.notes, reminder.calendar.title], keywords: keywords) else { return nil }
+                                let date = completion ? reminder.completionDate : reminder.dueDateComponents?.date
+                                if let range {
+                                    guard let date, date >= range.start && date < range.end else { return nil }
+                                }
+                                return (date ?? .distantFuture, reminder.calendarItemIdentifier, reminder)
+                            }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+                            do {
+                                let page = try Schedule.page(args, total: matches.count)
+                                let records = matches[page].map { Self.record($0.item) }
+                                cancellationBox.finish(.success(Schedule.results(records, total: matches.count, page: page, start: range?.start,
+                                    end: range?.end, keywords: keywords, clipped: false, show: show, event: false)))
+                            } catch {
+                                cancellationBox.finish(.failure(error))
+                            }
+                        }
                     }
-                    return (date ?? .distantFuture, reminder.calendarItemIdentifier, reminder)
-                }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
-                do {
-                    let page = try Schedule.page(args, total: matches.count)
-                    let records = matches[page].map { Self.record($0.item) }
-                    continuation.resume(returning: Schedule.results(records, total: matches.count, page: page, start: range?.start,
-                        end: range?.end, keywords: keywords, clipped: false, show: show, event: false))
-                } catch { continuation.resume(throwing: error) }
+                }
             }
+        } onCancel: {
+            cancellationBox.cancel()
         }
     }
 }
+
+private final class EventKitReminderFetchBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private let store: EKEventStore
+    private var continuation: CheckedContinuation<ChatToolExecutionPayload, Error>?
+    private var fetchHandle: Any?
+    private var isCancelled = false
+
+    init(store: EKEventStore) {
+        self.store = store
+    }
+
+    func start(
+        continuation: CheckedContinuation<ChatToolExecutionPayload, Error>,
+        launch: () -> Any
+    ) {
+        let alreadyCancelled: Bool = lock.withLock {
+            if isCancelled {
+                return true
+            }
+            self.continuation = continuation
+            return false
+        }
+        if alreadyCancelled {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        let handle = launch()
+        let shouldCancelHandle: Bool = lock.withLock {
+            if isCancelled || self.continuation == nil {
+                return true
+            }
+            fetchHandle = handle
+            return false
+        }
+        if shouldCancelHandle {
+            store.cancelFetchRequest(handle)
+        }
+    }
+
+    func finish(_ result: Result<ChatToolExecutionPayload, Error>) {
+        let continuationToResume: CheckedContinuation<ChatToolExecutionPayload, Error>? = lock.withLock {
+            fetchHandle = nil
+            guard let continuation else { return nil }
+            self.continuation = nil
+            return continuation
+        }
+        continuationToResume?.resume(with: result)
+    }
+
+    func cancel() {
+        let (handleToCancel, continuationToResume): (Any?, CheckedContinuation<ChatToolExecutionPayload, Error>?) = lock.withLock {
+            isCancelled = true
+            let handle = fetchHandle
+            fetchHandle = nil
+            let continuation = self.continuation
+            self.continuation = nil
+            return (handle, continuation)
+        }
+        if let handleToCancel {
+            store.cancelFetchRequest(handleToCancel)
+        }
+        continuationToResume?.resume(throwing: CancellationError())
+    }
+}
+
 private enum EventKitHelper {
+    nonisolated(unsafe) static let sharedStore = EKEventStore()
     static func requestAccess(for entityType: EKEntityType, store: EKEventStore) async throws {
         let granted: Bool
         let deniedMessage: String
@@ -490,7 +569,7 @@ private extension EventKitHelper {
     }
 
     static func saveContainer(_ args: ChatToolArgumentReader, type: EKEntityType, rename: Bool) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await requestAccess(for: type, store: store)
         let primary = type == .event ? store.defaultCalendarForNewEvents : store.defaultCalendarForNewReminders()
         let name = try args.requiredString("name")
@@ -517,7 +596,7 @@ private extension EventKitHelper {
     }
 
     static func catalog(_ type: EKEntityType) async throws -> ChatToolExecutionPayload {
-        let store = EKEventStore()
+        let store = EventKitHelper.sharedStore
         try await requestAccess(for: type, store: store)
         let event = type == .event
         let primary = event ? store.defaultCalendarForNewEvents : store.defaultCalendarForNewReminders()

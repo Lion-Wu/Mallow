@@ -52,6 +52,9 @@ class ParagraphUIView: UITextView {
 
   var textContextMenu: TextContextMenu?
   var markdownController: MarkdownController?
+  #if os(visionOS)
+  var onSizeChange: (() -> Void)?
+  #endif
 
   var onUrlTap: (URL) -> Void = { UIApplication.shared.open($0) }
 
@@ -133,6 +136,15 @@ class ParagraphUIView: UITextView {
     cachedSize = CachedParagraphUIViewSize(size: roundedUpSize, targetWidth: targetWidth)
     return roundedUpSize
   }
+
+  #if os(visionOS)
+  func handleInlineAttachmentLayoutChange() {
+    invalidateCachedSize()
+    invalidateIntrinsicContentSize()
+    setNeedsLayout()
+    onSizeChange?()
+  }
+  #endif
 
   override func layoutSubviews() {
     super.layoutSubviews()

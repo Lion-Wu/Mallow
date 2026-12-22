@@ -70,7 +70,7 @@ final class ChatSessionsViewModel: ObservableObject {
     private let runtimeConfigurationResolver: ChatRuntimeConfigurationResolver
     private let reachability: ServerReachabilityMonitor
     private let audioManager: GlobalAudioManager
-    private let chatServiceFactory: (ChatServiceConfiguring) -> ChatStreamingService
+    private let chatServiceFactory: ((ChatServiceConfiguration) -> ChatStreamingService)?
     private let repository: ChatSessionRepository
     private var cachedChatConfiguration: ChatServiceConfiguration
     private var configurationUpdateTask: Task<Void, Never>?
@@ -80,7 +80,7 @@ final class ChatSessionsViewModel: ObservableObject {
         settingsManager: SettingsManager,
         reachability: ServerReachabilityMonitor,
         audioManager: GlobalAudioManager,
-        chatServiceFactory: @escaping (ChatServiceConfiguring) -> ChatStreamingService = { ChatService(configurationProvider: $0) },
+        chatServiceFactory: ((ChatServiceConfiguration) -> ChatStreamingService)? = nil,
         repository: ChatSessionRepository? = nil
     ) {
         let resolvedRuntimeConfiguration = ChatRuntimeConfigurationResolver(settingsManager: settingsManager)
@@ -249,7 +249,7 @@ final class ChatSessionsViewModel: ObservableObject {
             let s = chatSessions[index]
             deletedSessionIDs.insert(s.id)
             pendingOrderingUpdates.removeValue(forKey: s.id)
-            viewModelCache.removeValue(forKey: s.id)
+            viewModelCache.removeValue(forKey: s.id)?.invalidateForDeletion()
             unbindActivity(for: s.id)
             repository.delete(s) // SwiftData cascades to remove related messages.
         }
@@ -307,7 +307,7 @@ final class ChatSessionsViewModel: ObservableObject {
         let validIDs = Set(sessions.map(\.id)).union([draftSession.id])
         let staleKeys = viewModelCache.keys.filter { !validIDs.contains($0) }
         for key in staleKeys {
-            viewModelCache.removeValue(forKey: key)
+            viewModelCache.removeValue(forKey: key)?.invalidateForDeletion()
             unbindActivity(for: key)
         }
 
@@ -410,7 +410,8 @@ final class ChatSessionsViewModel: ObservableObject {
     }
 
     private func shouldPersist(_ session: ChatSession) -> Bool {
-        session.id != draftSession.id || !session.messages.isEmpty
+        guard !deletedSessionIDs.contains(session.id) else { return false }
+        return session.id != draftSession.id || !session.messages.isEmpty
     }
 
     private func handlePersistedSessions(_ sessionIDs: Set<UUID>) {

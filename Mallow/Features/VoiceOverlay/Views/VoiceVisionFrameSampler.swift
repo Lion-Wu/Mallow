@@ -13,6 +13,7 @@ struct VoiceVisionEncodedSample: Sendable {
 
 final class VoiceVisionFrameSampler {
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private let jpegColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private var recentEncodedFingerprints: [VoiceVisionVisualFingerprint] = []
 
     func resetVisualHistory() {
@@ -53,21 +54,12 @@ final class VoiceVisionFrameSampler {
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
 
-        guard let cgImage = ciContext.createCGImage(image, from: image.extent.integral) else { return nil }
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else { return nil }
-
-        let options = [
-            kCGImageDestinationLossyCompressionQuality as String: VoiceVisionCaptureTuning.jpegCompressionQuality
-        ] as CFDictionary
-        CGImageDestinationAddImage(destination, cgImage, options)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
+        let options: [CIImageRepresentationOption: Any] = [
+            CIImageRepresentationOption(
+                rawValue: kCGImageDestinationLossyCompressionQuality as String
+            ): VoiceVisionCaptureTuning.jpegCompressionQuality
+        ]
+        return ciContext.jpegRepresentation(of: image, colorSpace: jpegColorSpace, options: options)
     }
 
     private func visualFingerprint(from pixelBuffer: CVPixelBuffer) -> VoiceVisionVisualFingerprint? {

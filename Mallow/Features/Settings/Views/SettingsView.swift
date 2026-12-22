@@ -73,7 +73,9 @@ struct SettingsView: View {
             macSettingsContent
                 .overlay(WindowSizeReader().allowsHitTesting(false))
         )
-        .sheet(isPresented: $showingDataManagement) {
+        .sheet(isPresented: $showingDataManagement, onDismiss: {
+            viewModel.refreshFromSettingsManager()
+        }) {
             NavigationStack {
                 DataManagementView(commitEdits: viewModel.commitPendingEdits)
             }
