@@ -20,11 +20,11 @@ final class SettingsPersistenceController {
 
     func attach(
         context: ModelContext,
-        chatAPIKeyForPreset: (UUID?) -> String,
+        chatAPIKeyForPreset: @MainActor (UUID?) async -> String,
         defaultHapticFeedbackEnabled: Bool,
         defaultAPIAdvancedSettings: APIAdvancedSettings,
         deferSave: Bool = false
-    ) throws -> SettingsPersistenceLoad? {
+    ) async throws -> SettingsPersistenceLoad? {
         guard self.context !== context else { return nil }
         self.context = context
         self.entity = nil
@@ -36,9 +36,11 @@ final class SettingsPersistenceController {
         )
         entity = loadedEntity
 
+        let apiKey = await chatAPIKeyForPreset(loadedEntity.selectedChatServerPresetID)
+        guard self.context === context else { return nil }
         let loadedState = AppSettingsStore.loadedState(
             from: loadedEntity,
-            chatAPIKey: chatAPIKeyForPreset(loadedEntity.selectedChatServerPresetID),
+            chatAPIKey: apiKey,
             defaultAPIAdvancedSettings: defaultAPIAdvancedSettings
         )
         if !deferSave {

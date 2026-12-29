@@ -66,6 +66,7 @@ final class SettingsViewModel: ObservableObject {
     private var syncDepth = 0
     private var didSyncAfterStoreLoad = false
     private var editingContextID: ObjectIdentifier?
+    private var editingChatServerPresetID: UUID?
 
     var isSynchronizingFromManager: Bool { syncDepth > 0 }
 
@@ -181,13 +182,15 @@ final class SettingsViewModel: ObservableObject {
     @Published var voiceServerPresetName = ""
 
     // Chat server presets
+    @Published private(set) var isChangingChatServerPreset = false
     @Published var chatServerPresetList: [PresetSummary] = []
     @Published var selectedChatServerPresetID: UUID? {
         didSet {
             guard !isSynchronizingFromManager else { return }
-            commitChatServerEdits()
-            settingsManager.selectChatServerPreset(selectedChatServerPresetID)
-            refreshFromSettingsManager()
+            let id = selectedChatServerPresetID
+            changeChatServerPreset {
+                await self.settingsManager.selectChatServerPreset(id)
+            }
         }
     }
     @Published var chatServerPresetName = ""
@@ -359,8 +362,10 @@ final class SettingsViewModel: ObservableObject {
     // MARK: - Networking (List Models)
 
     func fetchAvailableModels() {
-        guard commitChatServerEdits() else { return }
-        settingsManager.fetchAvailableChatModels(forceRefresh: true)
+        settingsManager.enqueueChatServerEdit {
+            guard await self.saveChatServerEdits() else { return }
+            self.settingsManager.fetchAvailableChatModels(forceRefresh: true)
+        }
     }
 
     private func bindModelCatalogUpdates() {
@@ -386,7 +391,9 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func refreshFromSettingsManager() {
+        if !hasCurrentEditingContext() { isChangingChatServerPreset = false }
         editingContextID = settingsManager.context.map(ObjectIdentifier.init)
+        editingChatServerPresetID = settingsManager.selectedChatServerPresetID
         let s = settingsManager.serverSettings
         let c = settingsManager.chatSettings
         let v = settingsManager.voiceSettings
@@ -534,14 +541,31 @@ final class SettingsViewModel: ObservableObject {
         return true
     }
 
-    @discardableResult
-    func commitChatServerEdits() -> Bool {
-        guard !isSynchronizingFromManager else { return true }
-        guard hasCurrentEditingContext() else {
+    func commitChatServerEdits() {
+        guard !isSynchronizingFromManager, !isChangingChatServerPreset else { return }
+        settingsManager.enqueueChatServerEdit { _ = await self.saveChatServerEdits() }
+    }
+
+    func changeChatServerPreset(saveEdits: Bool = true, _ change: @escaping @MainActor () async -> Void) {
+        guard !isChangingChatServerPreset else { return }
+        isChangingChatServerPreset = true
+        settingsManager.enqueueChatServerEdit {
+            defer {
+                self.refreshFromSettingsManager()
+                self.isChangingChatServerPreset = false
+            }
+            guard self.editingChatServerPresetID == self.settingsManager.selectedChatServerPresetID else { return }
+            if saveEdits, !(await self.saveChatServerEdits()) { return }
+            await change()
+        }
+    }
+
+    private func saveChatServerEdits() async -> Bool {
+        guard hasCurrentEditingContext(), editingChatServerPresetID == settingsManager.selectedChatServerPresetID else {
             refreshFromSettingsManager()
             return false
         }
-        let didCommit = settingsManager.commitSelectedChatServerSettings(
+        let didCommit = await settingsManager.commitSelectedChatServerSettings(
             name: chatServerPresetName,
             apiURL: apiURL,
             selectedModel: selectedModel,

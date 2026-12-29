@@ -36,13 +36,24 @@ struct DataManagementView: View {
                 coordinator.resetDataAndRetry()
             }
         } message: { Text("DATA_CLEAR_WARNING") }
-        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip]) { result in
+        .fileImporter(isPresented: $showingImporter, allowedContentTypes: DataBackupDocument.readableContentTypes) { result in
             switch result {
             case .success(let url): model.importBackup(url, environment: environment, commitEdits: commitEdits)
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
         }
         .dataExportPresentation(model: model, source: .backup)
+        .sheet(item: $model.passwordPrompt) { prompt in
+            BackupPasswordView(prompt: prompt, model: model) { password in
+                switch prompt {
+                case .export:
+                    model.passwordPrompt = nil
+                    model.exportBackup(password: password, environment: environment, commitEdits: commitEdits)
+                case .unlock(let url):
+                    model.importBackup(url, password: password, environment: environment, commitEdits: commitEdits)
+                }
+            }
+        }
         .sheet(item: $model.preview) { preview in
             DataImportPreviewView(preview: preview, progressMessage: model.progressMessage(for: .mergeImport), errorMessage: model.errorMessage) {
                 model.preview = nil
@@ -136,10 +147,21 @@ struct DataManagementView: View {
 
     private var transferButtons: some View {
         Group {
-            Button { model.exportBackup(environment: environment, commitEdits: commitEdits) } label: {
+            Menu {
+                Button("DATA_BACKUP_STANDARD_ZIP", systemImage: "doc.zipper") {
+                    model.exportBackup(password: nil, environment: environment, commitEdits: commitEdits)
+                }
+                Button("DATA_BACKUP_ENCRYPTED_ZIP", systemImage: "lock.doc") {
+                    model.passwordPrompt = .export
+                }
+            } label: {
                 DataOperationButtonLabel(title: "DATA_ACTION_EXPORT", systemImage: "square.and.arrow.up",
                     progressMessage: model.progressMessage(for: .exportBackup))
             }
+            .menuOrder(.fixed)
+            #if os(macOS)
+            .fixedSize()
+            #endif
             Button { showingImporter = true } label: {
                 DataOperationButtonLabel(title: "DATA_ACTION_IMPORT", systemImage: "square.and.arrow.down",
                     progressMessage: model.progressMessage(for: .readImport))
@@ -368,6 +390,14 @@ struct DataImportPreviewView: View {
         NavigationStack {
             Form {
                 summary
+                if !preview.removedCredentialIDs.isEmpty {
+                    Section {
+                        Text("DATA_BACKUP_SERVER_CHANGED")
+                        ForEach(preview.merged.chatServers.filter { preview.removedCredentialIDs.contains($0.id) }, id: \.id) {
+                            Text(verbatim: $0.name).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Section { changeLinks }
                 if let errorMessage {
                     Section { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
@@ -381,7 +411,7 @@ struct DataImportPreviewView: View {
                     Button(action: confirm) {
                         DataOperationButtonLabel(title: "DATA_ACTION_MERGE", progressMessage: progressMessage)
                     }
-                    .disabled(isBusy || preview.count(.added) + preview.count(.updated) + preview.count(.branch) == 0)
+                    .disabled(isBusy || preview.count(.added) + preview.count(.updated) + preview.count(.branch) == 0 && preview.documents.isEmpty)
                 }
             }
             .disabled(isBusy)
@@ -447,7 +477,19 @@ struct DataImportPreviewView: View {
                 }.navigationTitle("DATA_SETTINGS_AND_PRESETS")
             } label: { previewRow("DATA_SETTINGS_AND_PRESETS", count: otherChanges.count) }
         }
-        if affectedSessions.isEmpty && otherChanges.isEmpty {
+        if !preview.documents.isEmpty {
+            NavigationLink {
+                List(preview.documents, id: \.destination) { file in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: file.destination)
+                        if file.source != file.destination {
+                            Text(verbatim: file.source).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }.navigationTitle("STORAGE_DOCUMENTS")
+            } label: { previewRow("STORAGE_DOCUMENTS", count: preview.documents.count) }
+        }
+        if affectedSessions.isEmpty && otherChanges.isEmpty && preview.documents.isEmpty {
             Text("DATA_IMPORT_ALREADY_PRESENT")
         }
         if !skippedCategories.isEmpty {
@@ -749,6 +791,154 @@ struct DataRecoveryIssueSections: View {
             Text(content ?? issue.name).textSelection(.enabled)
             if let error { Text(error).foregroundStyle(.red) }
         }
+    }
+}
+
+enum BackupPasswordPrompt: Identifiable, Hashable {
+    case export
+    case unlock(URL)
+
+    var id: Self { self }
+}
+
+private struct BackupPasswordView: View {
+    private enum Field { case password, confirmation }
+
+    let prompt: BackupPasswordPrompt
+    @ObservedObject var model: DataManagementModel
+    let submit: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focus: Field?
+    @State private var password = ""
+    @State private var confirmation = ""
+    #if !os(macOS)
+    @State private var contentHeight: CGFloat?
+    #endif
+
+    private var canSubmit: Bool {
+        !model.isBusy && BackupZIP.validPassword(password) && (prompt != .export || password == confirmation)
+    }
+
+    var body: some View {
+        Group {
+            #if os(macOS)
+            content
+                .frame(width: 400)
+                .fixedSize(horizontal: false, vertical: true)
+                .presentationSizing(.fitted)
+            #else
+            ScrollView {
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(idealHeight: contentHeight)
+            .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+            .presentationDetents([contentHeight.map { .height($0) } ?? .medium])
+            #endif
+        }
+        .interactiveDismissDisabled(model.isBusy)
+        .onAppear { focus = .password }
+        .onChange(of: model.passwordRejected) { _, rejected in
+            if rejected {
+                password = ""
+                focus = .password
+            }
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    if prompt == .export {
+                        Text("DATA_BACKUP_SET_PASSWORD")
+                    } else {
+                        Text("DATA_BACKUP_UNLOCK")
+                    }
+                } icon: {
+                    Image(systemName: "lock.doc").foregroundStyle(.tint)
+                }
+                .font(.title2.bold())
+                switch prompt {
+                case .export:
+                    Text("DATA_BACKUP_PASSWORD_NOTE")
+                        .foregroundStyle(.secondary)
+                case .unlock(let url):
+                    Text(verbatim: url.lastPathComponent)
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                SecureField("DATA_BACKUP_PASSWORD", text: $password)
+                    .textContentType(prompt == .export ? .newPassword : .password)
+                    .focused($focus, equals: .password)
+                    .submitLabel(prompt == .export ? .next : .continue)
+                    .onSubmit {
+                        if prompt == .export { focus = .confirmation }
+                        else { confirm() }
+                    }
+                if prompt == .export {
+                    SecureField("DATA_BACKUP_CONFIRM_PASSWORD", text: $confirmation)
+                        .textContentType(.newPassword)
+                        .focused($focus, equals: .confirmation)
+                        .submitLabel(.done)
+                        .onSubmit(confirm)
+                }
+                feedback.font(.footnote)
+            }
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.large)
+            .privacySensitive()
+            .autocorrectionDisabled()
+            #if !os(macOS)
+            .textInputAutocapitalization(.never)
+            #endif
+
+            HStack {
+                if model.isBusy {
+                    ProgressView().controlSize(.small).accessibilityLabel(Text("DATA_READING_IMPORT"))
+                }
+                Spacer()
+                Button("COMMON_ACTION_CANCEL", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(action: confirm) {
+                    if prompt == .export { Text("DATA_ACTION_EXPORT") }
+                    else { Text("COMMON_ACTION_CONTINUE") }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSubmit)
+            }
+            .buttonStyle(.bordered)
+            #if !os(macOS)
+            .controlSize(.large)
+            #endif
+        }
+        .disabled(model.isBusy)
+        .padding(24)
+    }
+
+    @ViewBuilder
+    private var feedback: some View {
+        if prompt == .export {
+            if !confirmation.isEmpty && confirmation != password && (focus != .confirmation || !password.hasPrefix(confirmation)) {
+                Text("DATA_BACKUP_PASSWORD_MISMATCH").foregroundStyle(.red)
+            } else {
+                Text("DATA_BACKUP_PASSWORD_LENGTH").foregroundStyle(.secondary)
+            }
+        } else if model.passwordRejected && password.isEmpty {
+            Text("DATA_BACKUP_INVALID_PASSWORD").foregroundStyle(.red)
+        } else if !password.isEmpty && !BackupZIP.validPassword(password) {
+            Text("DATA_BACKUP_PASSWORD_LENGTH").foregroundStyle(.secondary)
+        }
+    }
+
+    private func confirm() {
+        guard canSubmit else { return }
+        submit(password)
     }
 }
 

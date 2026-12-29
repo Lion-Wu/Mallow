@@ -1,30 +1,57 @@
 import SwiftData
+import Synchronization
 import XCTest
 @testable import Mallow
 
 @MainActor
 final class SettingsPresetMutationControllerTests: XCTestCase {
-    func testChatServerCreatePersistsAPIKeyAndDeleteClearsSelectedKey() throws {
+    func testAttachReadsSelectedKeyOnceOffMainThreadForEachStore() async throws {
+        let reads = Mutex<[String]>([])
+        let manager = SettingsManager(chatAPIKeyStore: ChatAPIKeyStore(loadString: { _, account in
+            XCTAssertFalse(Thread.isMainThread)
+            reads.withLock { $0.append(account) }
+            return "test-key"
+        }))
+        var expected: [String] = []
+        for _ in 0..<2 {
+            let harness = try makeHarness()
+            let selected = ChatServerPreset(name: "Selected")
+            harness.context.insert(selected)
+            harness.context.insert(ChatServerPreset(name: "Other"))
+            harness.appSettings.selectedChatServerPresetID = selected.id
+            try harness.context.save()
+
+            let attached = await manager.attach(context: harness.context)
+            XCTAssertTrue(attached)
+            XCTAssertEqual(manager.chatSettings.apiKey, "test-key")
+            expected.append(ChatAPIKeyStore.account(forChatServerPresetID: selected.id))
+            XCTAssertEqual(reads.withLock { $0 }, expected)
+        }
+    }
+
+    func testChatServerCreatePersistsAPIKeyAndDeleteClearsSelectedKey() async throws {
         let harness = try makeHarness()
-        var storedKeys: [String: String] = [:]
-        var savedKeys: [(String, String)] = []
-        var deletedAccounts: [String] = []
+        let storedKeys = Mutex<[String: String]>([:])
+        let deletedAccounts = Mutex<[String]>([])
         let apiKeyStore = ChatAPIKeyStore(
             service: "test.service",
-            loadString: { _, account in storedKeys[account] },
+            loadString: { _, account in
+                XCTAssertFalse(Thread.isMainThread)
+                return storedKeys.withLock { $0[account] }
+            },
             saveString: { value, _, account in
-                storedKeys[account] = value
-                savedKeys.append((value, account))
+                storedKeys.withLock { $0[account] = value }
                 return .success(())
             },
             deleteString: { _, account in
-                storedKeys.removeValue(forKey: account)
-                deletedAccounts.append(account)
+                storedKeys.withLock { $0[account] = nil }
+                deletedAccounts.withLock { $0.append(account) }
                 return .success(())
             }
         )
         let manager = SettingsManager(chatAPIKeyStore: apiKeyStore)
-        XCTAssertTrue(manager.attach(context: harness.context))
+        let attached = await manager.attach(context: harness.context)
+        XCTAssertTrue(attached)
         let initialPresetID = try XCTUnwrap(manager.selectedChatServerPresetID)
 
         manager.chatSettings = ChatSettings(
@@ -32,25 +59,24 @@ final class SettingsPresetMutationControllerTests: XCTestCase {
             selectedModel: "model-a",
             apiKey: "secret"
         )
-        let preset = try XCTUnwrap(manager.createChatServerPreset(name: "Local"))
-        let expectedAccount = apiKeyStore.account(forChatServerPresetID: preset.id)
-        XCTAssertEqual(savedKeys.last?.0, "secret")
-        XCTAssertEqual(savedKeys.last?.1, expectedAccount)
-        XCTAssertEqual(storedKeys[expectedAccount], "secret")
+        let created = await manager.createChatServerPreset(name: "Local")
+        let preset = try XCTUnwrap(created)
+        let expectedAccount = ChatAPIKeyStore.account(forChatServerPresetID: preset.id)
+        XCTAssertEqual(storedKeys.withLock { $0 }, [expectedAccount: "secret"])
 
-        manager.selectChatServerPreset(preset.id)
+        await manager.selectChatServerPreset(preset.id)
         XCTAssertEqual(manager.selectedChatServerPresetID, preset.id)
         XCTAssertEqual(harness.appSettings.selectedChatServerPresetID, preset.id)
 
-        manager.deleteChatServerPreset(preset.id)
+        await manager.deleteChatServerPreset(preset.id)
         XCTAssertFalse(manager.chatServerPresets.contains(where: { $0.id == preset.id }))
         XCTAssertEqual(manager.selectedChatServerPresetID, initialPresetID)
         XCTAssertEqual(harness.appSettings.selectedChatServerPresetID, initialPresetID)
         XCTAssertEqual(manager.chatSettings.apiKey, "")
-        XCTAssertNil(storedKeys[expectedAccount])
-        XCTAssertEqual(deletedAccounts, [expectedAccount])
+        XCTAssertNil(storedKeys.withLock { $0[expectedAccount] })
+        XCTAssertEqual(deletedAccounts.withLock { $0 }, [expectedAccount])
 
-        manager.deleteChatServerPreset(initialPresetID)
+        await manager.deleteChatServerPreset(initialPresetID)
         XCTAssertTrue(manager.chatServerPresets.isEmpty)
         XCTAssertNil(manager.selectedChatServerPresetID)
         XCTAssertNil(harness.appSettings.selectedChatServerPresetID)

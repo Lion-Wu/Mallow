@@ -42,6 +42,10 @@
   "packages": [
     {
       "kind": "local",
+      "path": "Packages/Minizip",
+    },
+    {
+      "kind": "local",
       "path": "Packages/SwiftStreamingMarkdown",
     },
   ],
@@ -179,6 +183,8 @@
                 { "path": "<PROJECT>/Mallow/Features/DataManagement/DataManagementBrowserViews.swift", "target-membership": [ "Mallow/compile-sources" ] },
                 { "path": "<PROJECT>/Mallow/Features/DataManagement/DataManagementStore.swift", "target-membership": [ "Mallow/compile-sources" ] },
                 { "path": "<PROJECT>/Mallow/Features/DataManagement/DataBackupArchive.swift", "target-membership": [ "Mallow/compile-sources" ] },
+                { "path": "<PROJECT>/Mallow/Features/DataManagement/BackupZIP.swift", "target-membership": [ "Mallow/compile-sources" ] },
+                { "path": "<PROJECT>/Mallow/Features/DataManagement/DocumentImport.swift", "target-membership": [ "Mallow/compile-sources" ] },
               ],
             }, {
               "kind": "group",
@@ -638,6 +644,11 @@
         "resources",
       ],
       "package-product-members": [
+        {
+          "package": "Minizip",
+          "product-name": "Minizip",
+          "build-phase": { "build-phase": "frameworks" },
+        },
         {
           "package": "SwiftStreamingMarkdown",
           "product-name": "SwiftStreamingMarkdown",

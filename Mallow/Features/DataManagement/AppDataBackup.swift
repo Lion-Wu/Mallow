@@ -38,6 +38,7 @@ nonisolated struct DataStoreFileVersion: Equatable, Sendable {
 nonisolated enum DataBackupError: LocalizedError {
     case integrityCheckFailed
     case unsupportedFormat
+    case invalidEncryptedBackup
     case duplicateIdentity
     case invalidRelationships
     case activityInProgress
@@ -47,6 +48,7 @@ nonisolated enum DataBackupError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .integrityCheckFailed: String(localized: "RECOVERY_DATABASE_CHECK_FAILED", defaultValue: "The database structure check failed. Export the original data before attempting recovery.")
+        case .invalidEncryptedBackup: String(localized: "DATA_BACKUP_INVALID_PASSWORD", defaultValue: "The password is incorrect or the backup is damaged.")
         case .unsupportedFormat: String(localized: "DATA_BACKUP_UNSUPPORTED", defaultValue: "This file is not a supported Mallow backup.")
         case .duplicateIdentity: String(localized: "DATA_BACKUP_DUPLICATE_RECORDS", defaultValue: "The backup contains ambiguous duplicate records.")
         case .invalidRelationships: String(localized: "DATA_BACKUP_INVALID_RELATIONSHIPS", defaultValue: "The backup contains invalid conversation relationships.")
@@ -61,8 +63,7 @@ nonisolated struct DataBackupReadResult: Sendable {
     let snapshot: AppDataBackup
     var categories: [DataRecoveryCategory]
     let sourceRevision: SHA256.Digest
-
-
+    var documents: [String: StagedDocument] = [:]
 }
 
 nonisolated struct AppDataBackup: Equatable, Sendable {
@@ -75,19 +76,28 @@ nonisolated struct AppDataBackup: Equatable, Sendable {
     var prompts: [SystemPromptPresetBackup]
     var credentials: [DataBackupCredential]
 
-    static func recover(from url: URL, keychain: Data, allowSourceSidecarCreation: Bool = false) throws -> DataBackupReadResult {
+    static func recover(from url: URL, credentials: [DataBackupCredential] = [], allowSourceSidecarCreation: Bool = false) throws -> DataBackupReadResult {
         // Opening a private copy can checkpoint its WAL when the reader closes.
         // Keep the revision of the original staged bytes for the live-store check.
         let revision = try sourceRevision(at: url)
         let configuration = ModelConfiguration(schema: StartupPersistentStore.schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: StartupPersistentStore.schema, configurations: [configuration])
         let context = ModelContext(container)
-        let categories = try StartupDataRecovery.reconstruct(sourceURL: url, context: context,
+        var categories = try StartupDataRecovery.reconstruct(sourceURL: url, context: context,
             allowSourceSidecarCreation: allowSourceSidecarCreation, persist: false)
         var snapshot = try AppDataBackup(context: context, credentials: [])
-        let credentials = DataBackupCredentials.recover(keychain, presetIDs: Set(snapshot.chatServers.map(\.id)))
-        snapshot.credentials = credentials.values
-        return DataBackupReadResult(snapshot: snapshot, categories: categories + [credentials.category], sourceRevision: revision)
+        if !credentials.isEmpty {
+            let presets = Set(snapshot.chatServers.map(\.id))
+            snapshot.credentials = credentials.filter { presets.contains($0.presetID) }
+            var category = DataRecoveryCategory(id: "Credentials", title: String(localized: "DATA_API_KEYS", defaultValue: "API Keys"))
+            category.recovered = snapshot.credentials.count
+            category.skipped = credentials.count - category.recovered
+            if category.skipped > 0 {
+                category.problems.append(String(localized: "DATA_API_KEY_PRESET_MISSING", defaultValue: "This key has no matching server preset, so it cannot be included in the merge."))
+            }
+            categories.append(category)
+        }
+        return DataBackupReadResult(snapshot: snapshot, categories: categories, sourceRevision: revision)
     }
 
     static func sourceRevision(at url: URL) throws -> SHA256.Digest {

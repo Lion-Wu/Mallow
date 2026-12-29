@@ -11,24 +11,31 @@ import SwiftData
 extension SettingsManager {
     // SwiftData context injected from the app or root view.
     @discardableResult
-    func attach(context: ModelContext) -> Bool {
+    func attach(context: ModelContext) async -> Bool {
+        guard self.context !== context else { return true }
         let loaded: SettingsPersistenceLoad
         do {
-            guard let attached = try persistence.attach(
+            let chatPresets = try SettingsPresetStore.fetch(ChatServerPreset.self, from: context)
+            guard let attached = try await persistence.attach(
                 context: context,
-                chatAPIKeyForPreset: { [chatAPIKeyStore] in chatAPIKeyStore.load(for: $0) },
+                chatAPIKeyForPreset: { [chatAPIKeyStore] id in
+                    // Use the same selection as preset repair, including a missing or stale ID.
+                    let selected = SettingsPresetStore.selected(in: chatPresets, id: id) ?? chatPresets.first
+                    guard let selected else { return "" }
+                    return await chatAPIKeyStore.load(for: selected.id)
+                },
                 defaultHapticFeedbackEnabled: SettingsDefaults.hapticFeedbackEnabled,
                 defaultAPIAdvancedSettings: SettingsDefaults.apiAdvancedSettings,
                 deferSave: true
             ) else {
-                return true
+                return false
             }
             loaded = attached
 
             isCoalescingPersistenceWrites = true
             applyLoadedState(loaded.loadedState)
             applyPendingStoredPreferences()
-            try reloadAndRepairPresetStoresAfterAttach()
+            try reloadAndRepairPresetStoresAfterAttach(chatPresets: chatPresets)
         } catch {
             isCoalescingPersistenceWrites = false
             // Startup initialization is one transaction. Discard changes

@@ -7,10 +7,10 @@
 
 import Foundation
 
-struct ChatAPIKeyStore {
-    typealias Loader = (String, String) -> String?
-    typealias Saver = (String, String, String) -> Result<Void, KeychainStoreError>
-    typealias Deleter = (String, String) -> Result<Void, KeychainStoreError>
+actor ChatAPIKeyStore {
+    typealias Loader = @Sendable (String, String) -> String?
+    typealias Saver = @Sendable (String, String, String) -> Result<Void, KeychainStoreError>
+    typealias Deleter = @Sendable (String, String) -> Result<Void, KeychainStoreError>
 
     struct WriteFailure: LocalizedError, Equatable {
         let reason: String?
@@ -62,13 +62,13 @@ struct ChatAPIKeyStore {
         self.deleteString = deleteString
     }
 
-    func account(forChatServerPresetID id: UUID) -> String {
+    static func account(forChatServerPresetID id: UUID) -> String {
         "\(Self.accountPrefix)\(id.uuidString)"
     }
 
     func load(for presetID: UUID?) -> String {
         guard let presetID else { return "" }
-        return (loadString(service, account(forChatServerPresetID: presetID)) ?? "")
+        return (loadString(service, Self.account(forChatServerPresetID: presetID)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -77,10 +77,15 @@ struct ChatAPIKeyStore {
         write(apiKey, for: presetID) == .updated
     }
 
-    func write(_ apiKey: String, for presetID: UUID?) -> WriteResult {
+    func replace(_ apiKey: String, for presetID: UUID?) -> (previous: String, result: WriteResult) {
+        let previous = load(for: presetID)
+        return (previous, write(apiKey, for: presetID, previous: previous))
+    }
+
+    func write(_ apiKey: String, for presetID: UUID?, previous: String? = nil) -> WriteResult {
         guard let presetID else { return .failed(WriteFailure(reason: nil)) }
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let account = account(forChatServerPresetID: presetID)
+        let account = Self.account(forChatServerPresetID: presetID)
 
         // Always issue a delete for an empty target. A failed Keychain read is
         // indistinguishable from a missing item, while SecItemDelete already
@@ -94,8 +99,7 @@ struct ChatAPIKeyStore {
             }
         }
 
-        let current = (loadString(service, account) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = previous ?? load(for: presetID)
         guard current != trimmed else { return .unchanged }
 
         switch saveString(trimmed, service, account) {
@@ -108,7 +112,7 @@ struct ChatAPIKeyStore {
 
     @discardableResult
     func delete(for presetID: UUID) -> Bool {
-        switch deleteString(service, account(forChatServerPresetID: presetID)) {
+        switch deleteString(service, Self.account(forChatServerPresetID: presetID)) {
         case .success:
             return true
         case .failure:

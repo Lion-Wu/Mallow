@@ -20,12 +20,17 @@ nonisolated struct DataImportPreview: Identifiable, Sendable {
     let incoming: DataBackupReadResult
     let merged: AppDataBackup
     let changes: [DataImportChange]
+    let documents: [DocumentImport]
+
+    var removedCredentialIDs: Set<UUID> {
+        Set(original.snapshot.credentials.map(\.presetID)).subtracting(merged.credentials.map(\.presetID))
+    }
 
     func count(_ kind: DataImportChange.Kind) -> Int { changes.filter { $0.kind == kind }.count }
 }
 
 nonisolated enum DataBackupMerge {
-    static func preview(current currentSource: DataBackupReadResult, incoming incomingSource: DataBackupReadResult) throws -> DataImportPreview {
+    static func preview(current currentSource: DataBackupReadResult, incoming incomingSource: DataBackupReadResult, documentsDirectory: URL? = nil) throws -> DataImportPreview {
         let current = currentSource.snapshot
         let incoming = incomingSource.snapshot
         try current.validateRelationships()
@@ -60,12 +65,23 @@ nonisolated enum DataBackupMerge {
         merged.voiceServers = merge(current.voiceServers, incoming.voiceServers, id: \.id, category: String(localized: "DATA_VOICE_SERVER_PRESETS", defaultValue: "Voice Server Presets"), name: { $0.name })
         merged.voicePresets = merge(current.voicePresets, incoming.voicePresets, id: \.id, category: String(localized: "DATA_VOICE_PRESETS", defaultValue: "Voice Presets"), name: { $0.name })
         merged.prompts = merge(current.prompts, incoming.prompts, id: \.id, category: String(localized: "DATA_SYSTEM_PROMPT_PRESETS", defaultValue: "System Prompt Presets"), name: { $0.name })
-        merged.credentials = merge(current.credentials, incoming.credentials, id: \.presetID, category: String(localized: "DATA_API_KEYS", defaultValue: "API Keys"), name: { credential in
+        // A preset ID alone cannot authorize sending a local key to a different server.
+        let incomingURLs = Dictionary(uniqueKeysWithValues: incoming.chatServers.map { ($0.id, $0.apiURL) })
+        let moved = Set(current.chatServers.compactMap { preset -> UUID? in
+            guard let url = incomingURLs[preset.id], url != preset.apiURL else { return nil }
+            return preset.id
+        })
+        let retained = current.credentials.filter { !moved.contains($0.presetID) }
+        merged.credentials = merge(retained, incoming.credentials, id: \.presetID, category: String(localized: "DATA_API_KEYS", defaultValue: "API Keys"), name: { credential in
             merged.chatServers.first { $0.id == credential.presetID }?.name ?? credential.presetID.uuidString
         })
         if var imported = incoming.settings.first {
             // App settings are a singleton even when two installations assigned different IDs.
             if let existing = current.settings.first { imported.id = existing.id }
+            if let id = imported.selectedChatServerPresetID,
+               let preset = merged.chatServers.first(where: { $0.id == id }) {
+                imported.apiURL = preset.apiURL
+            }
             merged.settings = merge(current.settings, [imported], id: \.id, category: String(localized: "SETTINGS_TITLE", defaultValue: "Settings"), name: { _ in String(localized: "SETTINGS_TITLE", defaultValue: "Settings") })
         }
 
@@ -175,7 +191,8 @@ nonisolated enum DataBackupMerge {
             }
         }
         try merged.validateRelationships()
-        return DataImportPreview(original: currentSource, incoming: incomingSource, merged: merged, changes: changes)
+        let documents = try DocumentImport.plan(incomingSource.documents, in: documentsDirectory)
+        return DataImportPreview(original: currentSource, incoming: incomingSource, merged: merged, changes: changes, documents: documents)
     }
 
     private static func sameContent(_ lhs: ChatMessageBackup, _ rhs: ChatMessageBackup) -> Bool {

@@ -163,7 +163,6 @@ nonisolated enum DataManagementStore {
         let catalog = includeCatalog ? try catalog(at: url, revision: revision) : nil
         let thumbnails = includeThumbnails ? try attachmentThumbnails(at: url) : nil
         let cleanupReport = includeCleanupReport ? try scanDatabase(at: url,
-            keychain: Data(contentsOf: root.appendingPathComponent("Keychain.plist")),
             sourceRevision: revision) : nil
         return Snapshot(catalog: catalog, thumbnails: thumbnails, cleanupReport: cleanupReport)
     }
@@ -218,10 +217,10 @@ nonisolated enum DataManagementStore {
             unassignedMessageBytes: messages.filter { $0.sessionID == nil }.reduce(0) { $0 + $1.bytes }, checkedAt: Date())
     }
 
-    private static func scanDatabase(at url: URL, keychain: Data, sourceRevision: SHA256.Digest) throws -> DataCleanupReport {
+    private static func scanDatabase(at url: URL, sourceRevision: SHA256.Digest) throws -> DataCleanupReport {
         // Use the import parser so cleanup identifies the same unreadable records.
-        let read = try AppDataBackup.recover(from: url, keychain: keychain, allowSourceSidecarCreation: true)
-        let categories = read.categories.filter { $0.id != "Credentials" }
+        let read = try AppDataBackup.recover(from: url, allowSourceSidecarCreation: true)
+        let categories = read.categories
         return DataCleanupReport(revision: sourceRevision,
             issues: categories.flatMap(\.issues),
             unreadableCategories: categories.filter(\.hasUnknownLoss).map(\.title))

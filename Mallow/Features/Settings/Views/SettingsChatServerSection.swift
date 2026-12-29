@@ -71,5 +71,6 @@ struct SettingsChatServerSection: View {
         } header: {
             SettingsSectionHeader("SETTINGS_CHAT_SERVER")
         }
+        .disabled(viewModel.isChangingChatServerPreset)
     }
 }

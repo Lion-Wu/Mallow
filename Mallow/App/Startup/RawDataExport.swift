@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 nonisolated protocol BackgroundDiscardable: Sendable {
     func discard()
@@ -18,30 +17,27 @@ nonisolated struct RawDataExport: BackgroundDiscardable {
 
     /// Copies owned data without opening or interpreting a possibly damaged store.
     static func prepare(
-        sources: [String: URL], keychain: Data,
+        sources: [String: URL],
         temporaryDirectory: URL = FileManager.default.temporaryDirectory
     ) throws -> RawDataExport {
-        try stage(sources: sources, keychain: keychain, temporaryDirectory: temporaryDirectory).archive()
+        try stage(sources: sources, temporaryDirectory: temporaryDirectory).archive()
     }
 
     struct StagedSnapshot: BackgroundDiscardable {
         let directory: URL
         var contentsName: String = RawDataExport.contentsName
 
-        func archive() throws -> RawDataExport {
+        // Credentials stay in memory until written to the encrypted ZIP.
+        var credentials: [DataBackupCredential]?
+
+        func archive(password: String? = nil) throws -> RawDataExport {
             let manager = FileManager.default
             var keepArchive = false
             defer { if !keepArchive { discard() } }
             try Task.checkCancellation()
             let contents = directory.appendingPathComponent(contentsName, isDirectory: true)
             let archive = directory.appendingPathComponent(contentsName + ".zip")
-            var coordinationError: NSError?
-            var copyResult: Result<Void, Error> = .failure(CocoaError(.fileReadUnknown))
-            NSFileCoordinator().coordinate(readingItemAt: contents, options: .forUploading, error: &coordinationError) { snapshot in
-                copyResult = Result { try manager.copyItem(at: snapshot, to: archive) }
-            }
-            if let coordinationError { throw coordinationError }
-            try copyResult.get()
+            try BackupZIP.write(contents: contents, credentials: credentials, to: archive, password: password)
             try manager.removeItem(at: contents)
             keepArchive = true
             return RawDataExport(url: archive)
@@ -90,7 +86,7 @@ nonisolated struct RawDataExport: BackgroundDiscardable {
     }
 
     static func stage(
-        sources: [String: URL], keychain: Data?,
+        sources: [String: URL], credentials: [DataBackupCredential]? = nil,
         temporaryDirectory: URL = FileManager.default.temporaryDirectory
     ) throws -> StagedSnapshot {
         let manager = FileManager.default
@@ -116,27 +112,13 @@ nonisolated struct RawDataExport: BackgroundDiscardable {
         ]
         try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
             .write(to: contents.appendingPathComponent("Manifest.json"))
-        if let keychain {
-            let keychainURL = contents.appendingPathComponent("Keychain.plist")
-            #if os(iOS) || os(visionOS)
-            try keychain.write(to: keychainURL, options: [.atomic, .completeFileProtectionUnlessOpen])
-            #else
-            try keychain.write(to: keychainURL, options: [.atomic])
-            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keychainURL.path)
-            #endif
-        }
         keepArchive = true
-        return StagedSnapshot(directory: directory)
+        return StagedSnapshot(directory: directory, credentials: credentials)
     }
 
+    // Emergency exports must work even when the database or Keychain is unavailable.
     static func applicationSnapshot() throws -> RawDataExport {
-        try stageApplicationSnapshot().archive()
-    }
-
-    static func stageApplicationSnapshot() throws -> StagedSnapshot {
-        let sources = try applicationSources()
-        let keychain = try keychainSnapshot(service: Bundle.main.bundleIdentifier ?? "Mallow")
-        return try stage(sources: sources, keychain: keychain)
+        try stage(sources: applicationSources()).archive()
     }
 
     static func applicationSources() throws -> [String: URL] {
@@ -146,48 +128,8 @@ nonisolated struct RawDataExport: BackgroundDiscardable {
         }
         let manager = FileManager.default
         var sources = StartupPersistentStore.exportSources()
-        let journal = StartupPersistentStore.defaultURL.deletingLastPathComponent().appendingPathComponent(DataImportTransaction.fileName)
-        if manager.fileExists(atPath: journal.path) { sources["Stores/" + DataImportTransaction.fileName] = journal }
         sources["Documents"] = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
         return sources
-    }
-
-    static func keychainSnapshot(service: String) throws -> Data {
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching([
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecMatchLimit: kSecMatchLimitAll,
-            kSecReturnAttributes: true,
-            kSecReturnPersistentRef: true
-        ] as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            return try PropertyListSerialization.data(fromPropertyList: [], format: .xml, options: 0)
-        }
-        guard status == errSecSuccess else { throw KeychainStoreError(status: status) }
-        guard let items = result as? [[String: Any]] else { throw KeychainStoreError(status: errSecDecode) }
-        // macOS password queries cannot combine all matches with returned data.
-        // Persistent references identify exact records during this read only.
-        let records: [[String: Any]] = try items.map { item in
-            guard let account = item[kSecAttrAccount as String] as? String,
-                  let reference = item[kSecValuePersistentRef as String] as? Data else {
-                throw KeychainStoreError(status: errSecDecode)
-            }
-            var value: CFTypeRef?
-            let readStatus = SecItemCopyMatching([
-                kSecValuePersistentRef: reference,
-                kSecMatchLimit: kSecMatchLimitOne,
-                kSecReturnData: true
-            ] as CFDictionary, &value)
-            guard readStatus == errSecSuccess else { throw KeychainStoreError(status: readStatus) }
-            guard let data = value as? Data else { throw KeychainStoreError(status: errSecDecode) }
-            return [
-                kSecAttrService as String: service,
-                kSecAttrAccount as String: account,
-                kSecValueData as String: data
-            ]
-        }
-        return try PropertyListSerialization.data(fromPropertyList: records, format: .xml, options: 0)
     }
 
     func discard() { Self.remove(url.deletingLastPathComponent()) }

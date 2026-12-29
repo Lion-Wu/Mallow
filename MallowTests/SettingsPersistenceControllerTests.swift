@@ -4,7 +4,7 @@ import XCTest
 
 final class SettingsPersistenceControllerTests: XCTestCase {
     @MainActor
-    func testAttachLoadsAndKeepsSingleBinding() throws {
+    func testAttachLoadsAndKeepsSingleBinding() async throws {
         let presetID = UUID()
         let container = try ModelContainer(
             for: AppSettings.self,
@@ -22,7 +22,7 @@ final class SettingsPersistenceControllerTests: XCTestCase {
         try context.save()
 
         let controller = SettingsPersistenceController()
-        let load = try controller.attach(
+        let load = try await controller.attach(
             context: context,
             chatAPIKeyForPreset: { id in id == presetID ? "secret-key" : "" },
             defaultHapticFeedbackEnabled: true,
@@ -36,7 +36,7 @@ final class SettingsPersistenceControllerTests: XCTestCase {
         XCTAssertEqual(settings.hapticFeedbackEnabled, true)
         XCTAssertNotNil(settings.apiAdvancedSettingsJSON)
 
-        let secondAttach = try controller.attach(
+        let secondAttach = try await controller.attach(
             context: context,
             chatAPIKeyForPreset: { _ in "other-key" },
             defaultHapticFeedbackEnabled: false,
@@ -47,7 +47,7 @@ final class SettingsPersistenceControllerTests: XCTestCase {
     }
 
     @MainActor
-    func testAttachReloadsStateWhenResetProvidesNewContext() throws {
+    func testAttachReloadsStateWhenResetProvidesNewContext() async throws {
         let firstContainer = try ModelContainer(
             for: AppSettings.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
@@ -65,13 +65,13 @@ final class SettingsPersistenceControllerTests: XCTestCase {
         try secondContext.save()
 
         let controller = SettingsPersistenceController()
-        _ = try controller.attach(
+        _ = try await controller.attach(
             context: firstContext,
             chatAPIKeyForPreset: { _ in "" },
             defaultHapticFeedbackEnabled: true,
             defaultAPIAdvancedSettings: .defaults
         )
-        let reloaded = try controller.attach(
+        let reloaded = try await controller.attach(
             context: secondContext,
             chatAPIKeyForPreset: { _ in "" },
             defaultHapticFeedbackEnabled: true,

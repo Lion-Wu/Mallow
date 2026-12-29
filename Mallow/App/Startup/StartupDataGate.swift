@@ -15,7 +15,7 @@ import AppKit
 @MainActor
 final class StartupDataCoordinator: ObservableObject {
     typealias ContainerFactory = @Sendable () throws -> ModelContainer
-    typealias ContainerPreparer = @MainActor (ModelContainer) -> Void
+    typealias ContainerPreparer = @MainActor (ModelContainer) async -> Void
 
     enum LaunchState {
         case loading
@@ -41,7 +41,7 @@ final class StartupDataCoordinator: ObservableObject {
     private let ownershipDirectory: URL?
     private var storeOwnership: PersistentStoreOwnership?
     var onWillResetPersistentStore: (() -> Void)?
-    var onWillClearAllAppData: (() -> Void)?
+    var onWillClearAllAppData: (() -> Task<Void, Never>?)?
 
     init(
         prepareContainer: @escaping ContainerPreparer = { _ in },
@@ -76,7 +76,7 @@ final class StartupDataCoordinator: ObservableObject {
         resetError = nil
         isResettingStore = true
         activeOperationID = UUID()
-        onWillClearAllAppData?()
+        let pendingEdit = onWillClearAllAppData?()
         onWillResetPersistentStore?()
         container?.mainContext.autosaveEnabled = false
         container?.mainContext.rollback()
@@ -84,6 +84,7 @@ final class StartupDataCoordinator: ObservableObject {
 
         Task {
             do {
+                await pendingEdit?.value
                 // Invalidate the live store before removing any of its files.
                 try container?.erase()
                 try await Self.resetPersistentStoreAsync().get()
@@ -185,24 +186,16 @@ final class StartupDataCoordinator: ObservableObject {
         catch { recoveryError = Self.formatErrorMessage(error) }
     }
 
-    func installImportedStore(_ plan: DataRecoveryPlan, credentials: [DataBackupCredential], validateSource: () throws -> Void) async throws {
+    func installImportedStore(_ plan: DataRecoveryPlan, preview: DataImportPreview, validateSource: () throws -> Void) async throws {
         guard case .ready = launchState, !isBusy else { throw CocoaError(.userCancelled) }
         try Task.checkCancellation()
         try validateSource()
         importCleanupError = nil
-        do { try DataImportTransaction.begin(operationID: plan.id, credentials: credentials) }
+        do { try await replacePersistentStore(with: plan, importing: preview) }
         catch {
-            if DataImportTransaction.hasPendingTransaction {
-                onWillResetPersistentStore?()
-                launchState = .failed(Self.formatErrorMessage(error))
-            }
-            throw error
-        }
-        do { try await replacePersistentStore(with: plan) }
-        catch {
-            // Restore credentials only when replacement did not commit.
+            // Roll back documents and credentials only when replacement did not commit.
             // A committed replacement never restores the previous database.
-            do { try DataImportTransaction.recoverInterruptedImport() }
+            do { try await Task.detached { try DataImportTransaction.recoverInterruptedImport() }.value }
             catch {
                 launchState = .failed(Self.formatErrorMessage(error))
                 throw error
@@ -215,11 +208,9 @@ final class StartupDataCoordinator: ObservableObject {
             }
             throw error
         }
-        do { try DataImportTransaction.finish() }
-        catch { importCleanupError = Self.formatErrorMessage(error) }
     }
 
-    private func replacePersistentStore(with plan: DataRecoveryPlan) async throws {
+    private func replacePersistentStore(with plan: DataRecoveryPlan, importing preview: DataImportPreview? = nil) async throws {
         onWillResetPersistentStore?()
         isResettingStore = true
         defer { isResettingStore = false }
@@ -228,13 +219,18 @@ final class StartupDataCoordinator: ObservableObject {
             // Once installation begins, wait for it even if the presenting task is
             // cancelled. The candidate files must outlive the database commit.
             let result = await Self.makeContainerAsync {
+                if let preview { try DataImportTransaction.begin(operationID: plan.id, preview: preview) }
                 try StartupPersistentStore.replace(with: plan)
                 return try Self.makeContainer()
             }
             let container = try result.get()
+            if preview != nil {
+                do { try await Task.detached { try DataImportTransaction.finish() }.value }
+                catch { importCleanupError = Self.formatErrorMessage(error) }
+            }
             // Allow preparation to report a read failure for the new container.
             isResettingStore = false
-            prepareContainer(container)
+            await prepareContainer(container)
             guard case .loading = launchState else { throw CocoaError(.fileReadCorruptFile) }
             launchState = .ready(container)
         } catch {
@@ -268,16 +264,14 @@ final class StartupDataCoordinator: ObservableObject {
                 }
             }
             // Complete the confirmed reset before an import can restore old keys.
-            do { try DataImportTransaction.recoverInterruptedImport() }
-            catch {
-                self?.launchState = .failed(Self.formatErrorMessage(error))
-                return
+            let result = await Self.makeContainerAsync {
+                try DataImportTransaction.recoverInterruptedImport()
+                return try factory()
             }
-            let result = await Self.makeContainerAsync(using: factory)
             guard let self, self.activeOperationID == operationID else { return }
             switch result {
             case .success(let container):
-                self.prepareContainer(container)
+                await self.prepareContainer(container)
                 guard self.activeOperationID == operationID else { return }
                 guard case .loading = self.launchState else { return }
                 self.launchState = .ready(container)

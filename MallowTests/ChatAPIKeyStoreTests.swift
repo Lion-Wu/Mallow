@@ -1,31 +1,34 @@
+import Synchronization
 import XCTest
 @testable import Mallow
 
+@MainActor
 final class ChatAPIKeyStoreTests: XCTestCase {
-    func testStoresTrimmedKeyUsingPresetScopedAccount() throws {
+    func testStoresTrimmedKeyUsingPresetScopedAccount() async throws {
         let presetID = UUID()
-        var saved: [(value: String, service: String, account: String)] = []
+        let saved = Mutex<(value: String, service: String, account: String)?>(nil)
         let store = ChatAPIKeyStore(
             service: "test.service",
             loadString: { _, _ in nil },
             saveString: { value, service, account in
-                saved.append((value, service, account))
+                XCTAssertFalse(Thread.isMainThread)
+                saved.withLock { $0 = (value, service, account) }
                 return .success(())
             },
             deleteString: { _, _ in .success(()) }
         )
 
-        store.save("  secret-token  ", for: presetID)
+        await store.save("  secret-token  ", for: presetID)
 
-        let write = try XCTUnwrap(saved.first)
+        let write = try XCTUnwrap(saved.withLock { $0 })
         XCTAssertEqual(write.value, "secret-token")
         XCTAssertEqual(write.service, "test.service")
-        XCTAssertEqual(write.account, store.account(forChatServerPresetID: presetID))
+        XCTAssertEqual(write.account, ChatAPIKeyStore.account(forChatServerPresetID: presetID))
     }
 
-    func testEmptyKeyDeletesExistingPresetAccount() throws {
+    func testEmptyKeyDeletesExistingPresetAccount() async throws {
         let presetID = UUID()
-        var deleted: [(service: String, account: String)] = []
+        let deleted = Mutex<(service: String, account: String)?>(nil)
         let store = ChatAPIKeyStore(
             service: "test.service",
             loadString: { _, _ in "existing-token" },
@@ -34,19 +37,20 @@ final class ChatAPIKeyStoreTests: XCTestCase {
                 return .failure(KeychainStoreError(status: -1))
             },
             deleteString: { service, account in
-                deleted.append((service, account))
+                XCTAssertFalse(Thread.isMainThread)
+                deleted.withLock { $0 = (service, account) }
                 return .success(())
             }
         )
 
-        store.save("   ", for: presetID)
+        await store.save("   ", for: presetID)
 
-        let deletion = try XCTUnwrap(deleted.first)
+        let deletion = try XCTUnwrap(deleted.withLock { $0 })
         XCTAssertEqual(deletion.service, "test.service")
-        XCTAssertEqual(deletion.account, store.account(forChatServerPresetID: presetID))
+        XCTAssertEqual(deletion.account, ChatAPIKeyStore.account(forChatServerPresetID: presetID))
     }
 
-    func testWriteReportsKeychainFailure() {
+    func testWriteReportsKeychainFailure() async {
         let presetID = UUID()
         let store = ChatAPIKeyStore(
             service: "test.service",
@@ -55,7 +59,7 @@ final class ChatAPIKeyStoreTests: XCTestCase {
             deleteString: { _, _ in .failure(KeychainStoreError(status: -50)) }
         )
 
-        guard case .failed(let failure) = store.write("new-token", for: presetID) else {
+        guard case .failed(let failure) = await store.write("new-token", for: presetID) else {
             return XCTFail("Expected a Keychain write failure")
         }
         XCTAssertTrue(

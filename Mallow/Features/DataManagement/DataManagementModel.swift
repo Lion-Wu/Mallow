@@ -20,6 +20,8 @@ final class DataManagementModel: ObservableObject {
     @Published private(set) var progress: OperationProgress?
     var isBusy: Bool { progress != nil }
     @Published var errorMessage: String?
+    @Published var passwordPrompt: BackupPasswordPrompt?
+    @Published private(set) var passwordRejected = false
     @Published private(set) var preparedExport: DataPreparedExport?
     @Published var preview: DataImportPreview? {
         didSet { if preview == nil { updateStoredDataIfNeeded() } }
@@ -55,7 +57,7 @@ final class DataManagementModel: ObservableObject {
     }
 
     private func updateStoredDataIfNeeded() {
-        guard needsStorageUpdate, !isBusy, preview == nil,
+        guard needsStorageUpdate, !isBusy, preview == nil, passwordPrompt == nil,
               let environment = observedEnvironment,
               !environment.chatSessionsViewModel.hasDataTransferBlockingActivity else { return }
         run(.loadCatalog, clearsError: false) {
@@ -87,14 +89,14 @@ final class DataManagementModel: ObservableObject {
         }
     }
 
-    func exportBackup(environment: AppEnvironment, commitEdits: @escaping () -> Void) {
+    func exportBackup(password: String?, environment: AppEnvironment, commitEdits: @escaping () -> Void) {
         run(.exportBackup, message: String(localized: "DATA_PREPARING_EXPORT", defaultValue: "Preparing Export...")) {
             commitEdits()
-            let snapshot = try await environment.stageRawDataExport()
+            let snapshot = try await environment.stageRawDataExport(includeAPIKeys: password != nil)
             self.progress?.message = String(localized: "DATA_COMPRESSING", defaultValue: "Compressing Data...")
             do {
                 self.preparedExport = try await Self.background {
-                    try DataPreparedExport(archive: snapshot.archive(), source: .backup)
+                    try DataPreparedExport(archive: snapshot.archive(password: password), source: .backup)
                 }
             } catch {
                 snapshot.discardInBackground()
@@ -117,21 +119,35 @@ final class DataManagementModel: ObservableObject {
         if let error { errorMessage = error.localizedDescription }
     }
 
-    func importBackup(_ url: URL, environment: AppEnvironment, commitEdits: @escaping () -> Void) {
+    func importBackup(_ url: URL, password: String? = nil, environment: AppEnvironment, commitEdits: @escaping () -> Void) {
         run(.readImport, message: String(localized: "DATA_READING_IMPORT", defaultValue: "Reading Import File...")) {
-            let incoming = try await Self.background {
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                var coordinationError: NSError?
-                var result: Result<DataBackupReadResult, Error> = .failure(DataBackupError.unsupportedFormat)
-                NSFileCoordinator().coordinate(readingItemAt: url, error: &coordinationError) { readableURL in
-                    result = Result {
-                        try DataBackupArchive.read(readableURL)
+            self.passwordRejected = false
+            let incoming: DataBackupReadResult
+            do {
+                incoming = try await Self.background {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    var coordinationError: NSError?
+                    var result: Result<DataBackupReadResult, Error> = .failure(DataBackupError.unsupportedFormat)
+                    NSFileCoordinator().coordinate(readingItemAt: url, error: &coordinationError) { readableURL in
+                        result = Result {
+                            try DataBackupArchive.read(readableURL, password: password)
+                        }
                     }
+                    if let coordinationError { throw coordinationError }
+                    return try result.get()
                 }
-                if let coordinationError { throw coordinationError }
-                return try result.get()
+            } catch is DataBackupArchive.PasswordRequired {
+                self.passwordPrompt = .unlock(url)
+                return
+            } catch DataBackupError.invalidEncryptedBackup {
+                self.passwordRejected = true
+                return
+            } catch {
+                self.passwordPrompt = nil
+                throw error
             }
+            self.passwordPrompt = nil
             commitEdits()
             self.progress?.message = String(localized: "DATA_COMPARING", defaultValue: "Comparing Data...")
             let current = try await self.readCurrentData(environment: environment)
@@ -145,7 +161,9 @@ final class DataManagementModel: ObservableObject {
             commitEdits()
             @MainActor func requireUnchangedSource() async throws -> AppEnvironment.DataManagementReadVersion {
                 try environment.validateDataImportAvailability()
-                guard let version = try await environment.validatedDataImportSource(reviewed.original) else {
+                let documents = try await Self.background { try DocumentImport.plan(reviewed.incoming.documents) }
+                guard documents == reviewed.documents,
+                      let version = try await environment.validatedDataImportSource(reviewed.original) else {
                     let current = try await self.readCurrentData(environment: environment)
                     self.preview = try await Self.background { try DataBackupMerge.preview(current: current, incoming: reviewed.incoming) }
                     throw DataBackupError.dataChanged
@@ -158,9 +176,8 @@ final class DataManagementModel: ObservableObject {
             defer { plan.discardInBackground() }
             try Task.checkCancellation()
             let version = try await requireUnchangedSource()
-            let changedCredentials = reviewed.merged.credentials.filter { !reviewed.original.snapshot.credentials.contains($0) }
-            try await coordinator.installImportedStore(plan, credentials: changedCredentials) {
-                try environment.requireCurrentDataImportSource(version, reviewed: reviewed.original)
+            try await coordinator.installImportedStore(plan, preview: reviewed) {
+                try environment.requireCurrentDataImportSource(version)
             }
             self.preview = nil
         }
@@ -235,7 +252,7 @@ final class DataManagementModel: ObservableObject {
                 return
             }
             do {
-                try environment.synchronizeDataManagementChanges(mutation)
+                try await environment.synchronizeDataManagementChanges(mutation)
                 try await self.readStoredData(environment: environment)
                 self.usage = try await Self.background { try DataStorageInspector.measure() }
                 completion()
@@ -250,7 +267,7 @@ final class DataManagementModel: ObservableObject {
         let thumbnails = includeThumbnails || attachmentThumbnails != nil
         let cleanup = includeCleanupReport || cleanupReport != nil
         needsStorageUpdate = false
-        let staged = try await environment.stageDataManagementRead(includeKeychain: cleanup)
+        let staged = try await environment.stageDataManagementRead()
         defer { staged.discardInBackground() }
         let snapshot = try await Self.background {
             try DataManagementStore.snapshot(at: staged.directory.appendingPathComponent(staged.contentsName),
@@ -262,12 +279,13 @@ final class DataManagementModel: ObservableObject {
     }
 
     private func readCurrentData(environment: AppEnvironment) async throws -> DataBackupReadResult {
-        let staged = try await environment.stageDataManagementRead(includeKeychain: true)
+        let staged = try await environment.stageDataManagementRead(includeAPIKeys: true)
         defer { staged.discardInBackground() }
         return try await Self.background {
+            guard let credentials = staged.credentials else { throw DataBackupError.unsupportedFormat }
             let contents = staged.directory.appendingPathComponent(staged.contentsName)
             return try AppDataBackup.recover(from: contents.appendingPathComponent("default.store"),
-                keychain: Data(contentsOf: contents.appendingPathComponent("Keychain.plist")), allowSourceSidecarCreation: true)
+                credentials: credentials, allowSourceSidecarCreation: true)
         }
     }
 

@@ -23,7 +23,7 @@ struct MallowApp: App {
         let startupCoordinator = StartupDataCoordinator { [weak appEnvironment, weak onboardingCoordinator] container in
             onboardingCoordinator?.reload()
             if onboardingCoordinator?.hasAccepted == true {
-                appEnvironment?.start(with: container)
+                await appEnvironment?.start(with: container)
             }
         }
         let handleStoreReadFailure: (Error) -> Void = { [weak startupCoordinator, weak appEnvironment] error in
@@ -35,6 +35,7 @@ struct MallowApp: App {
         startupCoordinator.onWillClearAllAppData = { [weak appEnvironment, weak onboardingCoordinator] in
             onboardingCoordinator?.requireConsent()
             appEnvironment?.prepareForClearingAllAppData()
+            return appEnvironment?.settingsManager.pendingChatServerEdit
         }
         startupCoordinator.onWillResetPersistentStore = { [weak appEnvironment] in
             appEnvironment?.quiescePersistentStore()
@@ -78,7 +79,7 @@ struct MallowApp: App {
             }
         }
         .commands {
-            AppMenuCommands(appEnvironment.chatSessionsViewModel, isAppAccessAllowed: onboardingCoordinator.hasAccepted)
+            AppMenuCommands(appEnvironment.chatSessionsViewModel, isAppAccessAllowed: onboardingCoordinator.hasAccepted && appEnvironment.didStart)
         }
         #endif
     }
@@ -94,10 +95,14 @@ struct MallowApp: App {
             },
             readyContent: { container in
                 if onboardingCoordinator.hasAccepted {
-                    readyContent(container)
+                    if appEnvironment.didStart {
+                        readyContent(container)
+                    } else {
+                        StartupLoadingView(title: loadingTitle)
+                    }
                 } else {
                     AppOnboardingView(coordinator: onboardingCoordinator) {
-                        appEnvironment.start(with: container)
+                        Task { await appEnvironment.start(with: container) }
                     }
                 }
             }

@@ -48,17 +48,19 @@ extension SettingsViewModel {
     }
 
     func addChatServerPreset() {
-        guard commitChatServerEdits(), let preset = settingsManager.createChatServerPreset() else { return }
-        settingsManager.selectChatServerPreset(preset.id)
-        refreshFromSettingsManager()
-        AppHaptics.trigger(.success)
+        changeChatServerPreset {
+            guard let preset = await self.settingsManager.createChatServerPreset() else { return }
+            await self.settingsManager.selectChatServerPreset(preset.id)
+            AppHaptics.trigger(.success)
+        }
     }
 
     func deleteSelectedChatServerPreset() {
-        guard let id = settingsManager.selectedChatServerPresetID else { return }
-        settingsManager.deleteChatServerPreset(id)
-        refreshFromSettingsManager()
-        AppHaptics.trigger(.warning)
+        changeChatServerPreset(saveEdits: false) {
+            guard let id = self.settingsManager.selectedChatServerPresetID else { return }
+            await self.settingsManager.deleteChatServerPreset(id)
+            AppHaptics.trigger(.warning)
+        }
     }
 
     // MARK: - Voice presets

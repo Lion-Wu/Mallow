@@ -9,13 +9,15 @@ import Foundation
 
 extension SettingsManager {
     func updateChatSettings(apiURL: String, selectedModel: String) {
-        _ = commitSelectedChatServerSettings(
-            name: selectedChatServerPreset?.name ?? "",
-            apiURL: apiURL,
-            selectedModel: selectedModel,
-            apiKey: chatSettings.apiKey,
-            apiFormatPreference: chatModelCapabilities.selectedChatAPIFormatPreference()
-        )
+        do {
+            try persistChatServerSettings(
+                name: selectedChatServerPreset?.name ?? "",
+                settings: ChatSettings(apiURL: apiURL, selectedModel: selectedModel, apiKey: chatSettings.apiKey),
+                apiFormatPreference: chatModelCapabilities.selectedChatAPIFormatPreference()
+            )
+        } catch {
+            reportSettingsWriteFailure(error)
+        }
     }
 
     /// Commits the complete selected voice-server draft as one transaction.
@@ -81,16 +83,44 @@ extension SettingsManager {
         selectedModel: String,
         apiKey: String,
         apiFormatPreference: ChatAPIFormatPreference
-    ) -> Bool {
-        let trimmedAPIKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let previousSettings = chatSettings
+    ) async -> Bool {
         let nextSettings = ChatSettings(
             apiURL: apiURL,
             selectedModel: selectedModel,
-            apiKey: trimmedAPIKey
+            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         )
-        let settingsChanged = nextSettings != previousSettings
-        let keyChanged = trimmedAPIKey != previousSettings.apiKey
+        let id = selectedChatServerPresetID
+        var rollbackKey: String?
+        if nextSettings.apiKey != chatSettings.apiKey, let context, entity != nil {
+            let change = await chatAPIKeyStore.replace(nextSettings.apiKey, for: id)
+            guard self.context === context else { return false }
+            if let failure = change.result.failure {
+                reportSettingsWriteFailure(failure)
+                return false
+            }
+            if change.result.didUpdate { rollbackKey = change.previous }
+        }
+        do {
+            try persistChatServerSettings(name: name, settings: nextSettings, apiFormatPreference: apiFormatPreference)
+            return true
+        } catch {
+            if let rollbackKey, let failure = await chatAPIKeyStore.write(rollbackKey, for: id).failure {
+                print("Failed to restore the previous API key after a settings transaction error: \(failure.localizedDescription)")
+            }
+            reportSettingsWriteFailure(error)
+            return false
+        }
+    }
+
+    private func persistChatServerSettings(
+        name: String,
+        settings nextSettings: ChatSettings,
+        apiFormatPreference: ChatAPIFormatPreference
+    ) throws {
+        let apiURL = nextSettings.apiURL
+        let selectedModel = nextSettings.selectedModel
+        let settingsChanged = nextSettings != chatSettings
+        let keyChanged = nextSettings.apiKey != chatSettings.apiKey
         let nextFormatRaw = apiFormatPreference == .automatic ? nil : apiFormatPreference.rawValue
         let selectedPreset = selectedChatServerPreset
         let presetChanged = selectedPreset.map {
@@ -101,26 +131,10 @@ extension SettingsManager {
                 || keyChanged
         } ?? false
 
-        guard settingsChanged || presetChanged else { return true }
-
+        guard settingsChanged || presetChanged else { return }
         guard let entity, context != nil else {
             if settingsChanged { chatSettings = nextSettings }
-            return true
-        }
-
-        let previousStoredAPIKey = keyChanged
-            ? chatAPIKeyStore.load(for: selectedChatServerPresetID)
-            : previousSettings.apiKey
-        var keyWriteResult = ChatAPIKeyStore.WriteResult.unchanged
-        if keyChanged {
-            keyWriteResult = chatAPIKeyStore.write(
-                trimmedAPIKey,
-                for: selectedChatServerPresetID
-            )
-            if let failure = keyWriteResult.failure {
-                reportSettingsWriteFailure(failure)
-                return false
-            }
+            return
         }
 
         if presetChanged, let selectedPreset {
@@ -146,15 +160,7 @@ extension SettingsManager {
                 try persistence.saveContextOrThrow(label: "commit chat server settings")
             } catch {
                 persistence.rollbackPendingChanges()
-                if keyWriteResult.didUpdate,
-                   let restoreFailure = chatAPIKeyStore.write(
-                       previousStoredAPIKey,
-                       for: selectedChatServerPresetID
-                   ).failure {
-                    print("Failed to restore the previous API key after a settings transaction error: \(restoreFailure.localizedDescription)")
-                }
-                reportSettingsWriteFailure(error)
-                return false
+                throw error
             }
         }
 
@@ -163,7 +169,6 @@ extension SettingsManager {
         if presetChanged {
             chatServerPresets = chatServerPresets.sorted { $0.updatedAt > $1.updatedAt }
         }
-        return true
     }
 
     func createVoiceServerPreset(name: String = String(localized: "PRESET_TITLE_NEW", defaultValue: "New Preset")) -> VoiceServerPreset? {
@@ -230,35 +235,35 @@ extension SettingsManager {
         saveContext(label: "select voice server preset")
     }
 
-    func createChatServerPreset(name: String = String(localized: "PRESET_TITLE_NEW", defaultValue: "New Preset")) -> ChatServerPreset? {
+    func createChatServerPreset(name: String = String(localized: "PRESET_TITLE_NEW", defaultValue: "New Preset")) async -> ChatServerPreset? {
         guard let context else { return nil }
-        let preset = ChatServerPresetStore.create(
+        let format = chatModelCapabilities.selectedChatAPIFormatPreference()
+        let preset = ChatServerPreset(
             name: name,
             apiURL: chatSettings.apiURL,
             selectedModel: chatSettings.selectedModel,
-            apiFormatPreference: chatModelCapabilities.selectedChatAPIFormatPreference(),
-            context: context,
-            save: { _ in }
+            apiFormatPreferenceRaw: format == .automatic ? nil : format.rawValue
         )
 
         let keyWriteResult: ChatAPIKeyStore.WriteResult
         if chatSettings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             keyWriteResult = .unchanged
         } else {
-            keyWriteResult = chatAPIKeyStore.write(chatSettings.apiKey, for: preset.id)
+            keyWriteResult = await chatAPIKeyStore.write(chatSettings.apiKey, for: preset.id)
+            guard self.context === context else { return nil }
         }
         if let failure = keyWriteResult.failure {
-            persistence.rollbackPendingChanges()
             reportSettingsWriteFailure(failure)
             return nil
         }
 
+        context.insert(preset)
         do {
             try persistence.saveContextOrThrow(label: "create chat server preset")
         } catch {
             persistence.rollbackPendingChanges()
             if keyWriteResult.didUpdate,
-               let cleanupFailure = chatAPIKeyStore.write("", for: preset.id).failure {
+               let cleanupFailure = await chatAPIKeyStore.write("", for: preset.id).failure {
                 print("Failed to remove an API key after preset creation was rolled back: \(cleanupFailure.localizedDescription)")
             }
             reportSettingsWriteFailure(error)
@@ -269,63 +274,56 @@ extension SettingsManager {
         return preset
     }
 
-    func deleteChatServerPreset(_ id: UUID) {
-        guard let context else { return }
+    func deleteChatServerPreset(_ id: UUID) async {
+        guard let context, let target = chatServerPresets.first(where: { $0.id == id }) else { return }
         let previousSelectedID = selectedChatServerPresetID
-        let previousAPIKey = chatAPIKeyStore.load(for: id)
-        guard SettingsPresetStore.delete(
-            id: id,
-            from: chatServerPresets,
-            selectedID: &selectedChatServerPresetID,
-            appSettings: entity,
-            selectionKeyPath: \.selectedChatServerPresetID,
-            context: context,
-            save: { _ in }
-        ) else { return }
-
         let remainingPresets = chatServerPresets.filter { $0.id != id }
-        var nextSettings = chatSettings
-        if previousSelectedID == id, let entity,
-           let preset = SettingsPresetStore.selected(in: remainingPresets, id: selectedChatServerPresetID) {
-            nextSettings = chatSettings(for: preset)
-            if nextSettings != chatSettings {
-                entity.apiURL = nextSettings.apiURL
-                entity.selectedModel = nextSettings.selectedModel
-            }
-        }
-
-        let keyWriteResult = chatAPIKeyStore.write("", for: id)
-        if let failure = keyWriteResult.failure {
-            persistence.rollbackPendingChanges()
-            selectedChatServerPresetID = previousSelectedID
+        let replacement = previousSelectedID == id ? remainingPresets.first : nil
+        let replacementKey = await chatAPIKeyStore.load(for: replacement?.id)
+        guard self.context === context else { return }
+        let change = await chatAPIKeyStore.replace("", for: id)
+        guard self.context === context else { return }
+        if let failure = change.result.failure {
             reportSettingsWriteFailure(failure)
             return
+        }
+
+        context.delete(target)
+        var nextSettings = chatSettings
+        if previousSelectedID == id {
+            entity?.selectedChatServerPresetID = replacement?.id
+            if let replacement {
+                nextSettings = chatSettings(for: replacement, apiKey: replacementKey)
+                entity?.apiURL = nextSettings.apiURL
+                entity?.selectedModel = nextSettings.selectedModel
+            }
         }
 
         do {
             try persistence.saveContextOrThrow(label: "delete chat server preset")
         } catch {
             persistence.rollbackPendingChanges()
-            selectedChatServerPresetID = previousSelectedID
-            if keyWriteResult.didUpdate,
-               let restoreFailure = chatAPIKeyStore.write(previousAPIKey, for: id).failure {
+            if change.result.didUpdate,
+               let restoreFailure = await chatAPIKeyStore.write(change.previous, for: id).failure {
                 print("Failed to restore an API key after preset deletion was rolled back: \(restoreFailure.localizedDescription)")
             }
             reportSettingsWriteFailure(error)
             return
         }
 
+        if previousSelectedID == id { selectedChatServerPresetID = replacement?.id }
         chatServerPresets = remainingPresets
         if nextSettings != chatSettings { chatSettings = nextSettings }
     }
 
-    func selectChatServerPreset(_ id: UUID?) {
-        guard context != nil, let entity else { return }
-        guard selectedChatServerPresetID != id else { return }
+    func selectChatServerPreset(_ id: UUID?) async {
+        guard let context, let entity, selectedChatServerPresetID != id else { return }
+        let apiKey = await chatAPIKeyStore.load(for: id)
+        guard self.context === context else { return }
         selectedChatServerPresetID = id
         entity.selectedChatServerPresetID = id
         if let preset = SettingsPresetStore.selected(in: chatServerPresets, id: id) {
-            let nextSettings = chatSettings(for: preset)
+            let nextSettings = chatSettings(for: preset, apiKey: apiKey)
             if nextSettings != chatSettings {
                 chatSettings = nextSettings
                 entity.apiURL = nextSettings.apiURL
@@ -337,7 +335,7 @@ extension SettingsManager {
 
     func applySelectedChatServerPresetToChatSettings() {
         guard let preset = selectedChatServerPreset else { return }
-        let nextSettings = chatSettings(for: preset)
+        let nextSettings = chatSettings(for: preset, apiKey: chatSettings.apiKey)
         guard nextSettings != chatSettings else { return }
         chatSettings = nextSettings
         saveChatSettings(nextSettings)
@@ -351,11 +349,11 @@ extension SettingsManager {
         saveServerSettings(nextSettings)
     }
 
-    private func chatSettings(for preset: ChatServerPreset) -> ChatSettings {
+    private func chatSettings(for preset: ChatServerPreset, apiKey: String) -> ChatSettings {
         ChatSettings(
             apiURL: preset.apiURL,
             selectedModel: preset.selectedModel,
-            apiKey: chatAPIKeyStore.load(for: preset.id)
+            apiKey: apiKey
         )
     }
 }

@@ -7,6 +7,7 @@
 
 import Foundation
 import Security
+import Synchronization
 
 struct KeychainStoreError: LocalizedError, Equatable {
     let status: OSStatus
@@ -20,6 +21,10 @@ struct KeychainStoreError: LocalizedError, Equatable {
 }
 
 enum KeychainStore {
+    // Detect app-owned writes across an asynchronous snapshot without calling Security on the main actor.
+    private static let generation = Mutex<UInt64>(0)
+    static var revision: UInt64 { generation.withLock { $0 } }
+
     /// Delete every app-owned password, including orphaned accounts.
     static func deleteAll(service: String) throws {
         var query: [String: Any] = [
@@ -32,6 +37,7 @@ enum KeychainStore {
         query[kSecMatchLimit as String] = kSecMatchLimitAll
         #endif
         let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess { generation.withLock { $0 &+= 1 } }
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainStoreError(status: status)
         }
@@ -46,6 +52,11 @@ enum KeychainStore {
     }
 
     static func loadString(service: String, account: String) -> String? {
+        try? readString(service: service, account: account)
+    }
+
+    /// Transaction recovery must distinguish missing items from inaccessible ones.
+    static func readString(service: String, account: String) throws -> String? {
         var query = baseQuery(service: service, account: account)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnData as String] = kCFBooleanTrue
@@ -53,10 +64,12 @@ enum KeychainStore {
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
 
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainStoreError(status: status) }
+        guard let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw KeychainStoreError(status: errSecDecode)
         }
-        return String(data: data, encoding: .utf8)
+        return value
     }
 
     @discardableResult
@@ -68,29 +81,28 @@ enum KeychainStore {
         let data = Data(value.utf8)
 
         let itemQuery = baseQuery(service: service, account: account)
-        let attributes: [String: Any] = [
-            kSecValueData as String: data
-        ]
+        var attributes: [String: Any] = [kSecValueData as String: data]
+        #if os(iOS) || os(visionOS)
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        #endif
         let updateStatus = SecItemUpdate(
             itemQuery as CFDictionary,
             attributes as CFDictionary
         )
         if updateStatus == errSecSuccess {
+            generation.withLock { $0 &+= 1 }
             return .success(())
         }
         guard updateStatus == errSecItemNotFound else {
             return .failure(KeychainStoreError(status: updateStatus))
         }
 
-        var addQuery = baseQuery(service: service, account: account)
-        addQuery[kSecValueData as String] = data
-#if os(iOS)
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-#endif
+        let addQuery = itemQuery.merging(attributes) { _, value in value }
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             return .failure(KeychainStoreError(status: addStatus))
         }
+        generation.withLock { $0 &+= 1 }
         return .success(())
     }
 
@@ -101,6 +113,7 @@ enum KeychainStore {
     ) -> Result<Void, KeychainStoreError> {
         let query = baseQuery(service: service, account: account)
         let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess { generation.withLock { $0 &+= 1 } }
         guard status == errSecSuccess || status == errSecItemNotFound else {
             return .failure(KeychainStoreError(status: status))
         }

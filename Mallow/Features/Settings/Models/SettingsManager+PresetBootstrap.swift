@@ -8,7 +8,7 @@
 import Foundation
 
 extension SettingsManager {
-    func reloadAndRepairPresetStoresAfterAttach() throws {
+    func reloadAndRepairPresetStoresAfterAttach(chatPresets: [ChatServerPreset]) throws {
         guard let context, let entity else { return }
         let defaultName = String(localized: "COMMON_DEFAULT", defaultValue: "Default")
 
@@ -22,7 +22,7 @@ extension SettingsManager {
         }
         applySelectedVoiceServerPresetToServerSettings()
 
-        chatServerPresets = try SettingsPresetStore.fetch(ChatServerPreset.self, from: context)
+        chatServerPresets = chatPresets
         selectedChatServerPresetID = bootstrapPresetStore(
             presets: &chatServerPresets,
             appSettings: entity,

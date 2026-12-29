@@ -33,7 +33,7 @@ final class AppEnvironment: ObservableObject {
     private var boundModelContainer: ModelContainer?
     private var settingsModelContext: ModelContext?
     private var sessionsModelContext: ModelContext?
-    private var didStart = false
+    @Published private(set) var didStart = false
     private var connectionMonitoringActive: Bool?
     private var subscriptions: Set<AnyCancellable> = []
 
@@ -129,8 +129,8 @@ final class AppEnvironment: ObservableObject {
     }
 
     /// Binds the only persistent container before the data-backed UI is published.
-    func start(with container: ModelContainer) {
-        guard bindModelContainer(container) else { return }
+    func start(with container: ModelContainer) async {
+        guard await bindModelContainer(container) else { return }
 
         guard !didStart else { return }
         didStart = true
@@ -140,14 +140,14 @@ final class AppEnvironment: ObservableObject {
     /// Reset Data replaces the container, so the same app-scoped environment
     /// must accept a new persistent container.
     @discardableResult
-    func bindModelContainer(_ container: ModelContainer) -> Bool {
+    func bindModelContainer(_ container: ModelContainer) async -> Bool {
         guard boundModelContainer !== container else { return true }
 
         // Settings and conversations use isolated contexts backed by the same
         // container. A settings transaction can no longer flush or roll back a
         // throttled chat write, and separate app scenes cannot rebind each other.
         let settingsContext = ModelContext(container)
-        guard settingsManager.attach(context: settingsContext) else { return false }
+        guard await settingsManager.attach(context: settingsContext) else { return false }
 
         let sessionsContext = ModelContext(container)
         guard chatSessionsViewModel.attach(context: sessionsContext) else {
@@ -162,41 +162,50 @@ final class AppEnvironment: ObservableObject {
         return true
     }
 
-    func stageRawDataExport() async throws -> RawDataExport.StagedSnapshot {
-        return try await stageDataSnapshot(sources: RawDataExport.applicationSources(), includeKeychain: true)
+    func stageRawDataExport(includeAPIKeys: Bool) async throws -> RawDataExport.StagedSnapshot {
+        return try await stageDataSnapshot(sources: RawDataExport.applicationSources(), includeAPIKeys: includeAPIKeys)
     }
 
-    func stageDataManagementRead(includeKeychain: Bool = false) async throws -> RawDataExport.StagedSnapshot {
+    func stageDataManagementRead(includeAPIKeys: Bool = false) async throws -> RawDataExport.StagedSnapshot {
         let current = StartupPersistentStore.defaultURL
         let sources = Dictionary(uniqueKeysWithValues: ["", "-wal", "-shm", ".images"].map {
             ("default.store" + $0, URL(fileURLWithPath: current.path + $0))
         })
-        return try await stageDataSnapshot(sources: sources, includeKeychain: includeKeychain)
+        return try await stageDataSnapshot(sources: sources, includeAPIKeys: includeAPIKeys)
     }
 
-    private func stageDataSnapshot(sources: [String: URL], includeKeychain: Bool) async throws -> RawDataExport.StagedSnapshot {
+    private func stageDataSnapshot(sources: [String: URL], includeAPIKeys: Bool) async throws -> RawDataExport.StagedSnapshot {
+        await settingsManager.pendingChatServerEdit?.value
         try flushForDataManagement()
         guard let containerID = boundModelContainer.map(ObjectIdentifier.init) else { throw ChatSessionRepositoryReadError.contextUnavailable }
         let lease = ChatImageStore.retainFiles(at: StartupPersistentStore.defaultURL)
         let imageDirectoryPath = ChatImageStore.directory(for: StartupPersistentStore.defaultURL).path
         let backgroundSources = sources.filter { $0.key == "Documents" || $0.value.path == imageDirectoryPath }
-        // Fix the database (and keychain only when needed) before yielding to another app-owned writer.
-        // Images are immutable and the lease defers deletion until copying finishes.
-        let keychainData = includeKeychain
-            ? try RawDataExport.keychainSnapshot(service: Bundle.main.bundleIdentifier ?? "Mallow")
-            : nil
-        let staged = try RawDataExport.stage(
-            sources: sources.filter { backgroundSources[$0.key] == nil },
-            keychain: keychainData
-        )
+        // Pin the database and preset identities before yielding. An intervening
+        // key change invalidates the snapshot rather than mixing two revisions.
+        let presetIDs: Set<UUID>?
+        if includeAPIKeys {
+            guard let settingsModelContext else { throw ChatSessionRepositoryReadError.contextUnavailable }
+            presetIDs = Set(try settingsModelContext.fetch(FetchDescriptor<ChatServerPreset>()).map(\.id))
+        } else {
+            presetIDs = nil
+        }
+        let revision = KeychainStore.revision
+        let staged = try RawDataExport.stage(sources: sources.filter { backgroundSources[$0.key] == nil })
         let worker = Task.detached(priority: .userInitiated) {
-            try withExtendedLifetime(lease) { try staged.append(sources: backgroundSources) }
+            var snapshot = staged
+            if let presetIDs { snapshot.credentials = try DataBackupCredentials.read(presetIDs: presetIDs) }
+            try withExtendedLifetime(lease) { try snapshot.append(sources: backgroundSources) }
+            return snapshot
         }
         do {
-            try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            let snapshot = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            guard !includeAPIKeys || (settingsManager.pendingChatServerEdit == nil && revision == KeychainStore.revision) else {
+                throw DataBackupError.dataChanged
+            }
             try Task.checkCancellation()
             guard boundModelContainer.map(ObjectIdentifier.init) == containerID else { throw DataBackupError.dataChanged }
-            return staged
+            return snapshot
         } catch {
             staged.discardInBackground()
             throw error
@@ -211,20 +220,21 @@ final class AppEnvironment: ObservableObject {
         fileprivate let containerID: ObjectIdentifier
         fileprivate let files: DataStoreFileVersion
         fileprivate let lease: ChatImageStore.ReadLease
+        fileprivate let keychainRevision = KeychainStore.revision
     }
 
     func validatedDataImportSource(_ reviewed: DataBackupReadResult) async throws -> DataManagementReadVersion? {
-        guard let version = try await validatedDataManagementSource(reviewed.sourceRevision),
-              try dataManagementCredentialsMatch(reviewed) else { return nil }
+        guard let version = try await validatedDataManagementSource(reviewed.sourceRevision) else { return nil }
+        let ids = Set(reviewed.snapshot.chatServers.map(\.id))
+        let current = try await Task.detached(priority: .userInitiated) {
+            try DataBackupCredentials.read(presetIDs: ids)
+        }.value
+        guard current == reviewed.snapshot.credentials, version.keychainRevision == KeychainStore.revision else { return nil }
         return version
     }
 
-    private func dataManagementCredentialsMatch(_ reviewed: DataBackupReadResult) throws -> Bool {
-        let keychain = try RawDataExport.keychainSnapshot(service: Bundle.main.bundleIdentifier ?? "Mallow")
-        return DataBackupCredentials.recover(keychain, presetIDs: Set(reviewed.snapshot.chatServers.map(\.id))).values == reviewed.snapshot.credentials
-    }
-
     private func validatedDataManagementSource(_ revision: SHA256.Digest) async throws -> DataManagementReadVersion? {
+        await settingsManager.pendingChatServerEdit?.value
         try flushForDataManagement()
         guard let containerID = boundModelContainer.map(ObjectIdentifier.init) else { throw ChatSessionRepositoryReadError.contextUnavailable }
         let storeURL = StartupPersistentStore.defaultURL
@@ -250,13 +260,14 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
-    func requireCurrentDataImportSource(_ version: DataManagementReadVersion, reviewed: DataBackupReadResult) throws {
+    func requireCurrentDataImportSource(_ version: DataManagementReadVersion) throws {
         try validateDataImportAvailability()
         try requireCurrentDataManagementSource(version)
-        guard try dataManagementCredentialsMatch(reviewed) else { throw DataBackupError.dataChanged }
+        guard version.keychainRevision == KeychainStore.revision else { throw DataBackupError.dataChanged }
     }
 
     private func flushForDataManagement() throws {
+        guard settingsManager.pendingChatServerEdit == nil else { throw DataBackupError.dataChanged }
         guard boundModelContainer != nil else { throw ChatSessionRepositoryReadError.contextUnavailable }
         if let failure = settingsManager.settingsWriteFailure { throw NSError(domain: "DataTransferSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: failure.message]) }
         try chatSessionsViewModel.flushForDataTransfer()
@@ -298,14 +309,14 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
-    func synchronizeDataManagementChanges(_ mutation: DataManagementMutation) throws {
+    func synchronizeDataManagementChanges(_ mutation: DataManagementMutation) async throws {
         guard let container = boundModelContainer else { throw ChatSessionRepositoryReadError.contextUnavailable }
         if mutation.changesSettings {
             // Replace the settings projection after a committed maintenance write.
             // Its editing-context identity also prevents stale settings forms from
             // writing their previous values back over the deletion.
             let updatedSettingsContext = ModelContext(container)
-            guard settingsManager.attach(context: updatedSettingsContext) else {
+            guard await settingsManager.attach(context: updatedSettingsContext) else {
                 throw DataBackupError.integrityCheckFailed
             }
             settingsModelContext = updatedSettingsContext

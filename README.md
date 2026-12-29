@@ -79,15 +79,17 @@ open Mallow.xcodeproj
 3. For device builds, set your development team and bundle identifier in **Signing & Capabilities**.
 4. Choose **Product → Run** to launch or **Product → Test** to run `MallowTests`.
 
-Dependency versions are pinned in `Package.resolved`. Local packages live in `Packages/` and include their own tests:
+Remote dependency versions are pinned in `Package.resolved`. Local packages live in `Packages/`.
 
 - **SwiftStreamingMarkdown:** Adapted streaming Markdown renderer.
 - **HighlightSwift:** Code highlighting.
 - **MallowRaTeX:** Formula rendering for visionOS. iOS, iPadOS, and macOS use upstream RaTeX 0.1.15.
+- **Minizip:** Streaming ZIP backups with optional WinZip AES encryption.
 
 ## Acknowledgments
 
 - [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)
+- [minizip-ng](https://github.com/zlib-ng/minizip-ng)
 - [SwiftStreamingMarkdown](https://github.com/microsoft/SwiftStreamingMarkdown)
 - [HighlightSwift](https://github.com/appstefan/highlightswift)
 - [RaTeX](https://github.com/erweixin/RaTeX)

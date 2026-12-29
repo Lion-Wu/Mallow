@@ -20,8 +20,6 @@ final class ChatSession {
     var updatedAt: Date
     var lastMessageAt: Date?
     var lastMessageID: UUID?
-    /// Kept empty for compatibility with the version 1 store.
-    var sidebarPreviewText: String
     var activeRootMessageID: UUID?
 
     // MARK: - Relation
@@ -41,7 +39,6 @@ final class ChatSession {
         self.updatedAt = Date()
         self.lastMessageAt = nil
         self.lastMessageID = nil
-        self.sidebarPreviewText = ""
         self.activeRootMessageID = nil
         self.messages = []
     }

@@ -93,6 +93,9 @@ final class SettingsManager: ObservableObject {
     let persistence = SettingsPersistenceController()
     var pendingPreferences = PendingStoredPreferences()
     let chatAPIKeyStore: ChatAPIKeyStore
+    private(set) var pendingChatServerEdit: Task<Void, Never>?
+    private var chatServerEditCount = 0
+
     let modelCatalogController = SettingsModelCatalogController(noticePublisher: AppErrorCenter.shared)
     let presetApplyController = SettingsPresetApplyController()
     var onPersistentStoreReadFailure: ((Error) -> Void)?
@@ -122,6 +125,18 @@ final class SettingsManager: ObservableObject {
 
         presetApplyController.onStatusChange = { [weak self] status in
             self?.presetApplyStatus = status
+        }
+    }
+
+    // Keep a preset's Keychain operation and SwiftData commit ordered across UI callbacks.
+    func enqueueChatServerEdit(_ edit: @escaping @MainActor () async -> Void) {
+        let previous = pendingChatServerEdit
+        chatServerEditCount += 1
+        pendingChatServerEdit = Task { [context] in
+            await previous?.value
+            if self.context === context { await edit() }
+            chatServerEditCount -= 1
+            if chatServerEditCount == 0 { pendingChatServerEdit = nil }
         }
     }
 

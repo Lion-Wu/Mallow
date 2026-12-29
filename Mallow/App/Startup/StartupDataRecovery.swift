@@ -86,13 +86,6 @@ nonisolated enum StartupPersistentStore {
             guard let data = message.messageDocumentData else { throw CocoaError(.fileReadCorruptFile) }
             _ = try JSONDecoder().decode(ChatMessageDocument.self, from: data)
         }
-        // Older builds copied message bodies into session rows. Retire those
-        // copies after document validation without changing activity timestamps.
-        let obsolete = FetchDescriptor<ChatSession>(predicate: #Predicate { $0.sidebarPreviewText != "" })
-        for session in try context.fetch(obsolete) {
-            session.sidebarPreviewText = ""
-        }
-        if context.hasChanges { try context.save() }
         // Defer orphaned-image sweeping off the cold-launch critical path so
         // opening the store does not block UI readiness on a second SQLite scan.
         let imageDirectory = ChatImageStore.directory(for: url)

@@ -2,6 +2,7 @@
 
 | Dependency | Version | Use | License and notice |
 | --- | --- | --- | --- |
+| [minizip-ng](https://github.com/zlib-ng/minizip-ng) | `4.2.2` | Streaming ZIP backups and WinZip AES | [zlib](Packages/Minizip/LICENSE) |
 | [SwiftStreamingMarkdown](https://github.com/microsoft/SwiftStreamingMarkdown) | `0.6.0` | Markdown and streaming rendering | MIT — [LICENSE](Packages/SwiftStreamingMarkdown/LICENSE) |
 | [HighlightSwift](https://github.com/appstefan/highlightswift) | `99c431b` | Code highlighting | MIT — [LICENSE](Packages/HighlightSwift/LICENSE.md) |
 | [RaTeX](https://github.com/erweixin/RaTeX) | `0.1.15` | LaTeX rendering | MIT — [LICENSE](Packages/MallowRaTeX/RaTeX-LICENSE) |

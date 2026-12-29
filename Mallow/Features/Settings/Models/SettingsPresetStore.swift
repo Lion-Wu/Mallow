@@ -158,26 +158,6 @@ enum ChatServerPresetStore {
         let raw = preset.apiFormatPreferenceRaw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return ChatAPIFormatPreference(rawValue: raw) ?? .automatic
     }
-
-    static func create(
-        name: String,
-        apiURL: String,
-        selectedModel: String,
-        apiFormatPreference: ChatAPIFormatPreference,
-        context: ModelContext,
-        save: (String) -> Void
-    ) -> ChatServerPreset {
-        SettingsPresetStore.insert(
-            ChatServerPreset(
-                name: name,
-                apiURL: apiURL,
-                selectedModel: selectedModel,
-                apiFormatPreferenceRaw: apiFormatPreference == .automatic ? nil : apiFormatPreference.rawValue
-            ),
-            context: context,
-            save: save
-        )
-    }
 }
 
 @MainActor

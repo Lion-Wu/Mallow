@@ -1,7 +1,6 @@
 import XCTest
 import SwiftData
 import SQLite3
-import Security
 import CoreData
 @testable import Mallow
 
@@ -101,7 +100,7 @@ final class StartupDataRecoveryTests: XCTestCase {
         }
     }
 
-    func testRawExportIncludesUnreadableBytesSidecarsAndKeychain() throws {
+    func testRawExportPreservesUnreadableBytesAndSidecarsWithoutKeychain() throws {
         try withFixture { fixture in
             let source = fixture.root.appendingPathComponent("raw", isDirectory: true)
             try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
@@ -114,7 +113,6 @@ final class StartupDataRecoveryTests: XCTestCase {
                 "broken.store.images/" + String(repeating: "a", count: 64) + ".image": Data([10, 255, 11])
             ]
             for (name, bytes) in files { try bytes.write(to: source.appendingPathComponent(name)) }
-            let keychain = try PropertyListSerialization.data(fromPropertyList: [["acct": "synthetic-key", "v_Data": Data("synthetic-secret".utf8)]], format: .xml, options: 0)
             let crashReports = source.appendingPathComponent("CrashReporter")
             try FileManager.default.createDirectory(at: crashReports, withIntermediateDirectories: true)
             try Data("unrelated report".utf8).write(to: crashReports.appendingPathComponent("report.plist"))
@@ -122,7 +120,7 @@ final class StartupDataRecoveryTests: XCTestCase {
             XCTAssertEqual(Set(sources.keys), Set([
                 "Stores/broken.store", "Stores/broken.store-wal", "Stores/broken.store-shm", "Stores/broken.store.images"
             ]))
-            let archive = try RawDataExport.prepare(sources: sources, keychain: keychain, temporaryDirectory: fixture.root)
+            let archive = try RawDataExport.prepare(sources: sources, temporaryDirectory: fixture.root)
             XCTAssertGreaterThan(try Data(contentsOf: archive.url).count, 0)
             #if os(macOS)
             let unpacked = fixture.root.appendingPathComponent("unpacked")
@@ -133,8 +131,7 @@ final class StartupDataRecoveryTests: XCTestCase {
             unzip.waitUntilExit()
             XCTAssertEqual(unzip.terminationStatus, 0)
             let contents = unpacked.appendingPathComponent("Mallow Data")
-            var expected = Dictionary(uniqueKeysWithValues: files.map { ("Stores/" + $0.key, $0.value) })
-            expected["Keychain.plist"] = keychain
+            let expected = Dictionary(uniqueKeysWithValues: files.map { ("Stores/" + $0.key, $0.value) })
             for (name, bytes) in expected { XCTAssertEqual(try Data(contentsOf: contents.appendingPathComponent(name)), bytes) }
             let entries = try XCTUnwrap(FileManager.default.enumerator(atPath: unpacked.path)?.allObjects as? [String])
             let names = try entries.filter {
@@ -153,28 +150,160 @@ final class StartupDataRecoveryTests: XCTestCase {
         }
     }
 
-    nonisolated func testRawExportReadsAllRealKeychainItems() async throws {
+    @concurrent nonisolated func testBackupReadsOnlySelectedKeychainItems() async throws {
         let service = "ExportValidation-" + UUID().uuidString
-        let credentials = ["first": "synthetic-secret-1", "second": "synthetic-secret-2"]
+        let first = DataBackupCredential(presetID: UUID(), value: "synthetic-secret-1")
+        let second = DataBackupCredential(presetID: UUID(), value: "synthetic-secret-2")
         defer {
-            for account in credentials.keys {
+            for key in [first, second] {
+                let account = ChatAPIKeyStore.account(forChatServerPresetID: key.presetID)
                 XCTAssertNoThrow(try KeychainStore.delete(service: service, account: account).get())
             }
         }
-        let empty = try RawDataExport.keychainSnapshot(service: service)
-        XCTAssertEqual(try PropertyListSerialization.propertyList(from: empty, format: nil) as? [String], [])
-        for (account, value) in credentials {
-            try KeychainStore.saveString(value, service: service, account: account).get()
+        XCTAssertEqual(try DataBackupCredentials.read(presetIDs: [first.presetID], service: service), [])
+        for key in [first, second] {
+            let account = ChatAPIKeyStore.account(forChatServerPresetID: key.presetID)
+            try KeychainStore.saveString(key.value, service: service, account: account).get()
         }
-        let snapshot = try RawDataExport.keychainSnapshot(service: service)
-        let decoded = try XCTUnwrap(PropertyListSerialization.propertyList(from: snapshot, format: nil) as? [[String: Any]])
-        XCTAssertEqual(decoded.count, credentials.count)
-        for item in decoded {
-            XCTAssertEqual(Set(item.keys), Set([kSecAttrService as String, kSecAttrAccount as String, kSecValueData as String]))
-            XCTAssertEqual(item[kSecAttrService as String] as? String, service)
-            let account = try XCTUnwrap(item[kSecAttrAccount as String] as? String)
-            let expected = try XCTUnwrap(credentials[account])
-            XCTAssertEqual(item[kSecValueData as String] as? Data, Data(expected.utf8))
+        XCTAssertEqual(try DataBackupCredentials.read(presetIDs: [first.presetID], service: service), [first])
+    }
+
+    func testBackupPasswordMinimumCountsCharacters() {
+        XCTAssertFalse(BackupZIP.validPassword("1234567"))
+        XCTAssertFalse(BackupZIP.validPassword(" 1234567 "))
+        XCTAssertFalse(BackupZIP.validPassword(String(repeating: "🙂", count: 7)))
+        XCTAssertTrue(BackupZIP.validPassword("12345678"))
+        XCTAssertTrue(BackupZIP.validPassword(String(repeating: "猫", count: 8)))
+    }
+
+    func testEncryptedBackupRoundTripAndCredentialIsolation() throws {
+        try withFixture { fixture in
+            let store = StartupPersistentStore.defaultURL.lastPathComponent
+            let sources = ["Stores/" + store: fixture.source, "Stores/" + store + ".images": ChatImageStore.directory(for: fixture.source)]
+            let plain = try RawDataExport.prepare(sources: sources, temporaryDirectory: fixture.root)
+            defer { plain.discard() }
+            XCTAssertEqual(plain.url.pathExtension, "zip")
+            let unprotected = try DataBackupArchive.read(plain.url)
+            XCTAssertTrue(unprotected.snapshot.credentials.isEmpty)
+            let id = try XCTUnwrap(unprotected.snapshot.chatServers.first?.id)
+            let secret = UUID().uuidString
+            let password = "38479261"
+            let keys = [DataBackupCredential(presetID: id, value: secret)]
+            let staged = try RawDataExport.stage(sources: sources, credentials: keys, temporaryDirectory: fixture.root)
+            let contents = staged.directory.appendingPathComponent(staged.contentsName)
+            XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: contents.path)), ["Stores", "Manifest.json"])
+            XCTAssertThrowsError(try BackupContents(directory: contents).receive("Credentials.json", size: 2) { _ in
+                XCTFail("The unencrypted reader must reject credentials before reading their contents.")
+            })
+            let encrypted = try staged.archive(password: password)
+            defer { encrypted.discard() }
+            XCTAssertEqual(encrypted.url.pathExtension, "zip")
+            XCTAssertThrowsError(try DataBackupArchive.read(encrypted.url)) { error in
+                XCTAssertTrue(error is DataBackupArchive.PasswordRequired)
+            }
+            let bytes = try Data(contentsOf: encrypted.url)
+            XCTAssertTrue(bytes.starts(with: [0x50, 0x4b, 0x03, 0x04]))
+            // WinZip AES extra field, vendor "AE", strength 3 (AES-256), deflate.
+            XCTAssertNotNil(bytes.range(of: Data([0x41, 0x45, 0x03, 0x08, 0x00])))
+            XCTAssertNil(bytes.range(of: Data(secret.utf8)))
+            XCTAssertNil(bytes.range(of: Data(password.utf8)))
+            for wrong in ["short", "38479262"] {
+                XCTAssertThrowsError(try DataBackupArchive.read(encrypted.url, password: wrong)) { error in
+                    guard case DataBackupError.invalidEncryptedBackup = error else {
+                        return XCTFail("Expected a password prompt, received \(error)")
+                    }
+                }
+            }
+            let restored = try DataBackupArchive.read(encrypted.url, password: password)
+            XCTAssertEqual(restored.snapshot.credentials, keys)
+            XCTAssertEqual(restored.snapshot.messages.count, unprotected.snapshot.messages.count)
+            XCTAssertEqual(restored.snapshot.messages.count, 3)
+            let unchanged = try DataBackupMerge.preview(current: restored, incoming: unprotected)
+            XCTAssertEqual(unchanged.merged.credentials, restored.snapshot.credentials)
+            var incoming = unprotected.snapshot
+            incoming.chatServers[0].apiURL = "https://different.example.test"
+            let moved = try DataBackupMerge.preview(current: restored, incoming: DataBackupReadResult(
+                snapshot: incoming, categories: [], sourceRevision: unprotected.sourceRevision))
+            XCTAssertTrue(moved.merged.credentials.isEmpty)
+            XCTAssertEqual(moved.removedCredentialIDs, [id])
+            // Change only the last byte of the first entry's AES authentication code.
+            // The ZIP data descriptor follows it, leaving the compressed contents intact.
+            var damaged = bytes
+            let descriptor = try XCTUnwrap(bytes.range(of: Data([0x50, 0x4b, 0x07, 0x08])))
+            damaged[descriptor.lowerBound - 1] ^= 1
+            try damaged.write(to: encrypted.url)
+            XCTAssertThrowsError(try DataBackupArchive.read(encrypted.url, password: password)) { error in
+                guard case DataBackupError.invalidEncryptedBackup = error else {
+                    return XCTFail("Expected authentication failure, received \(error)")
+                }
+            }
+            try bytes.dropLast().write(to: encrypted.url)
+            XCTAssertThrowsError(try DataBackupArchive.read(encrypted.url, password: password))
+        }
+    }
+
+    func testDocumentMergePreservesConflictsAndSkipsRepeatedImports() throws {
+        try withFixture { fixture in
+            let manager = FileManager.default
+            let source = fixture.root.appendingPathComponent("Incoming")
+            let live = fixture.root.appendingPathComponent("Local")
+            for folder in [source, live] {
+                try manager.createDirectory(at: folder.appendingPathComponent("Notes"), withIntermediateDirectories: true)
+                try Data("same".utf8).write(to: folder.appendingPathComponent("same.txt"))
+            }
+            let path = "Notes/Report.pdf"
+            let copy = "Notes/Report (2).pdf"
+            try Data("local".utf8).write(to: live.appendingPathComponent(path))
+            try Data("other".utf8).write(to: source.appendingPathComponent(path))
+            try Data("new".utf8).write(to: source.appendingPathComponent("Notes/new.txt"))
+            let store = "Stores/" + StartupPersistentStore.defaultURL.lastPathComponent
+            let sources = [store: fixture.source, store + ".images": ChatImageStore.directory(for: fixture.source), "Documents": source]
+            let plain = try RawDataExport.prepare(sources: sources, temporaryDirectory: fixture.root)
+            defer { plain.discard() }
+            let incoming = try DataBackupArchive.read(plain.url)
+            let current = try AppDataBackup.recover(from: fixture.source, allowSourceSidecarCreation: true)
+            let preview = try DataBackupMerge.preview(current: current, incoming: incoming, documentsDirectory: live)
+            XCTAssertEqual(Set(preview.documents.map(\.destination)), [copy, "Notes/new.txt"])
+            for item in preview.documents { try item.install(from: incoming.documents, in: live) }
+            XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent(path)), Data("local".utf8))
+            XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent(copy)), Data("other".utf8))
+
+            let staged = try RawDataExport.stage(sources: sources, credentials: [], temporaryDirectory: fixture.root)
+            let password = String(repeating: "密钥🔐", count: 16)
+            let encrypted = try staged.archive(password: password)
+            defer { encrypted.discard() }
+            let again = try DataBackupArchive.read(encrypted.url, password: password)
+            XCTAssertEqual(again.documents.count, 3)
+            let repeated = try DataBackupMerge.preview(current: current, incoming: again, documentsDirectory: live)
+            XCTAssertTrue(repeated.documents.isEmpty)
+            XCTAssertEqual(repeated.merged.messages.count, current.snapshot.messages.count)
+
+            // A file replaced by the user after installation must survive rollback.
+            try Data("changed".utf8).write(to: live.appendingPathComponent("Notes/new.txt"), options: .atomic)
+            let journal = try JSONEncoder().encode(preview.documents)
+            for item in try JSONDecoder().decode([DocumentImport].self, from: journal) { try item.rollback(in: live) }
+            XCTAssertFalse(manager.fileExists(atPath: live.appendingPathComponent(copy).path))
+            XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent("Notes/new.txt")), Data("changed".utf8))
+            XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent(path)), Data("local".utf8))
+        }
+    }
+
+    func testDocumentImportRejectsUnsafePathsAndDoesNotOverwriteLateChanges() throws {
+        try withFixture { fixture in
+            let root = fixture.root.appendingPathComponent("Local")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            let doc = StagedDocument()
+            try Data("incoming".utf8).write(to: doc.url)
+            XCTAssertThrowsError(try DocumentImport.plan(["../outside": doc], in: root))
+            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: fixture.root)
+            XCTAssertThrowsError(try DocumentImport.plan(["link/outside": doc], in: root))
+            let files = ["file": doc]
+            let addition = try XCTUnwrap(DocumentImport.plan(files, in: root).first)
+            let target = root.appendingPathComponent("file")
+            try Data("local".utf8).write(to: target)
+            XCTAssertThrowsError(try addition.install(from: files, in: root))
+            try addition.rollback(in: root)
+            XCTAssertEqual(try Data(contentsOf: target), Data("local".utf8))
         }
     }
 
