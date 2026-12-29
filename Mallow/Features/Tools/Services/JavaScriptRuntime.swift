@@ -164,13 +164,16 @@ enum JavaScriptRuntime {
 #if canImport(WebKit)
 @MainActor
 private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
-    private let contentWorld = WKContentWorld.world(name: "MallowJavaScriptRuntime")
+    // Keep one clean view to avoid tearing down WebKit's helper processes after every call.
+    // Concurrent executions always own separate views.
+    private static var idleWebView: WKWebView?
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<JavaScriptExecutionResult, Error>?
     private var timeoutTask: Task<Void, Never>?
     private var executionScript = ""
-    private var didAllowInitialLoad = false
-    private var didStartEvaluation = false
+    private var documentLoad: WKNavigation?
+    private var awaitingDocumentPolicy = false
+    private var completedResult: Result<JavaScriptExecutionResult, Error>?
 
     func execute(
         code: String,
@@ -200,23 +203,37 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
     }
 
     private func startWebView() {
+        let webView = Self.idleWebView ?? Self.makeWebView()
+        Self.idleWebView = nil
+        self.webView = webView
+        webView.navigationDelegate = self
+        loadDocument(Self.sandboxDocument, in: webView)
+    }
+
+    private static func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = self
-        self.webView = webView
-        webView.loadHTMLString(Self.sandboxDocument, baseURL: nil)
+        return WKWebView(frame: .zero, configuration: configuration)
+    }
+
+    private func loadDocument(_ html: String, in webView: WKWebView) {
+        awaitingDocumentPolicy = true
+        documentLoad = webView.loadHTMLString(html, baseURL: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !didStartEvaluation, self.webView === webView else { return }
-        didStartEvaluation = true
+        guard let navigation, navigation === documentLoad, self.webView === webView else { return }
+        documentLoad = nil
+        if let completedResult {
+            finish(completedResult, reusable: true)
+            return
+        }
         // Use the callback API with weak self so timeout/cancellation immediately
         // releases the WKWebView and terminates a wedged WebContent process.
-        webView.evaluateJavaScript(executionScript, in: nil, in: contentWorld) { [weak self] result in
+        webView.evaluateJavaScript(executionScript, in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
                 self?.handleEvaluationResult(result)
             }
@@ -224,15 +241,14 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
     }
 
     private func handleEvaluationResult(_ result: Result<Any, Error>) {
-        guard continuation != nil else { return }
+        guard continuation != nil, let webView else { return }
         switch result {
         case let .success(payload):
-            do {
-                let executionResult = try JavaScriptRuntime.decodeBridgeEnvelope(payload)
-                finish(.success(executionResult))
-            } catch {
-                finish(.failure(error))
-            }
+            let decoded = Result { try JavaScriptRuntime.decodeBridgeEnvelope(payload) }
+            guard Self.idleWebView == nil else { return finish(decoded) }
+            // Discard the script's document and globals before returning the view to the idle slot.
+            completedResult = decoded
+            loadDocument("", in: webView)
         case let .failure(error):
             finish(.failure(Self.scriptError(from: error)))
         }
@@ -255,24 +271,30 @@ private final class JavaScriptWebSession: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        guard !didAllowInitialLoad,
+        guard awaitingDocumentPolicy,
+              navigationAction.targetFrame?.isMainFrame == true,
               navigationAction.navigationType == .other,
               let url = navigationAction.request.url,
               url.absoluteString == "about:blank" else {
             decisionHandler(.cancel)
             return
         }
-        didAllowInitialLoad = true
+        awaitingDocumentPolicy = false
         decisionHandler(.allow)
     }
 
-    private func finish(_ result: Result<JavaScriptExecutionResult, Error>) {
+    private func finish(_ result: Result<JavaScriptExecutionResult, Error>, reusable: Bool = false) {
         guard let continuation else { return }
         self.continuation = nil
         timeoutTask?.cancel()
         timeoutTask = nil
-        webView?.stopLoading()
         webView?.navigationDelegate = nil
+        if reusable && Self.idleWebView == nil {
+            Self.idleWebView = webView
+        } else {
+            webView?.stopLoading()
+        }
+        documentLoad = nil
         webView = nil
         continuation.resume(with: result)
     }

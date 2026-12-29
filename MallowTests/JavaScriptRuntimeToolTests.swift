@@ -7,6 +7,23 @@ import MapKit
 #endif
 
 final class JavaScriptRuntimeToolTests: XCTestCase {
+    func testSequentialExecutionsUseFreshDocuments() async throws {
+        let first = try await run("""
+        this.previousValue = input.value;
+        Array.prototype.previousValue = input.value;
+        console.log(input.value);
+        input.value;
+        """, input: ["value": 17])
+        XCTAssertEqual(first.payload["result"], .number(17))
+        XCTAssertEqual(first.payload["output"], .string("17"))
+
+        let next = try await run("""
+        [typeof this.previousValue, typeof [].previousValue, input.value];
+        """, input: ["value": 42])
+        XCTAssertEqual(next.payload["result"], .array([.string("undefined"), .string("undefined"), .number(42)]))
+        XCTAssertEqual(next.payload["output"], .string(""))
+    }
+
     func testLocalsCanShadowLockedGlobalsAndReturnFinalExpression() async throws {
         let result = try await run("""
         const top = 28;
